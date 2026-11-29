@@ -91,4 +91,4 @@ jobs:
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$commit" \
             -f state="$result" -f context=check -f target_url="$target_url" >/dev/null
           [[ "$result" == success ]] || exit 1
-          gh pr merge "$pr" --squash --match-head-commit "$commit"
+          gh pr merge "$pr" --auto --squash --match-head-commit "$commit"
