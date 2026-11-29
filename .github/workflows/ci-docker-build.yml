@@ -11,8 +11,10 @@ on:
         type: string
 
 permissions:
+  actions: write
   contents: write
   packages: write
+  pull-requests: write
 
 env:
   REGISTRY: ghcr.io
