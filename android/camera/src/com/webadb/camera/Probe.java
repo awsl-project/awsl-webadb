@@ -7,7 +7,25 @@ import android.os.Looper;
 import org.json.JSONObject;
 
 public final class Probe {
+    // Android 17 framework code (e.g. WindowManagerGlobal.getWindowManagerService) reads
+    // ApplicationSharedMemory, which system_server normally injects into app processes.
+    // A bare app_process helper never receives it, so create a private instance.
+    private static void initSharedMemory() throws Exception {
+        Class<?> memory;
+        try {
+            memory = Class.forName("com.android.internal.os.ApplicationSharedMemory");
+        } catch (ClassNotFoundException absent) {
+            return;
+        }
+        try {
+            memory.getMethod("getInstance").invoke(null);
+        } catch (java.lang.reflect.InvocationTargetException missing) {
+            memory.getMethod("setInstance", memory).invoke(null, memory.getMethod("create").invoke(null));
+        }
+    }
+
     static Context context() throws Exception {
+        initSharedMemory();
         if (Looper.getMainLooper() == null) Looper.prepareMainLooper();
         Class<?> threadClass = Class.forName("android.app.ActivityThread");
         Object thread = threadClass.getMethod("systemMain").invoke(null);
