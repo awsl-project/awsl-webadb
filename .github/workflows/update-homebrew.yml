@@ -17,6 +17,7 @@ permissions:
   actions: write
   contents: write
   pull-requests: write
+  statuses: write
 
 concurrency:
   group: update-homebrew
@@ -71,7 +72,7 @@ jobs:
               --body-file .release/homebrew-pr.md)"
           fi
           commit="$(git rev-parse HEAD)"
-          # GITHUB_TOKEN-created PRs do not trigger pull_request workflows.
+          # GITHUB_TOKEN-created PR workflows require approval. Run the check explicitly.
           gh workflow run check.yml --ref "$branch"
           run_id=""
           for attempt in {1..20}; do
@@ -81,5 +82,13 @@ jobs:
             sleep 3
           done
           [[ -n "$run_id" ]] || { echo "Check workflow did not start"; exit 1; }
-          gh run watch "$run_id" --exit-status
+          target_url="https://github.com/$GITHUB_REPOSITORY/actions/runs/$run_id"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$commit" \
+            -f state=pending -f context=check -f target_url="$target_url" >/dev/null
+          result=success
+          if ! gh run watch "$run_id" --exit-status; then result=failure; fi
+          # workflow_dispatch checks do not satisfy PR rules; publish the verified result.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$commit" \
+            -f state="$result" -f context=check -f target_url="$target_url" >/dev/null
+          [[ "$result" == success ]] || exit 1
           gh pr merge "$pr" --squash --match-head-commit "$commit"
