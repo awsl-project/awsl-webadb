@@ -27,6 +27,8 @@ bun run start
 
 原屏镜像使用 scrcpy 4.1。独立应用会话通过 Android VirtualDevice、VirtualTouchscreen、ImageReader 和 UiAutomation 提供黑屏手机上的画面与操作，当前真机验收环境为 Android 16。独立窗口和文件摄像头需要 ROM 实现相应系统接口并允许 ADB shell 创建虚拟设备；不支持时返回错误，不尝试 root。应用本身也可能限制多屏、截图或音频捕获。
 
+WebADB 创建的虚拟屏在支持 `setDisplayCutout()` 的 ROM 上统一声明 1 像素顶部安全区。应用可按虚拟屏边界布局，截图与输入使用相同坐标。缺少该接口的 ROM 沿用原显示配置。
+
 可配置 `PORT`、`HOST`、`ADB_SERVER_HOST`、`ADB_SERVER_PORT`、`STATIC_DIR` 与 `ALLOWED_ORIGINS`。默认仅监听本机；需要可信局域网访问时显式设置 `HOST=0.0.0.0`。局域网使用本机 IP 或主机名访问；自定义域名和生产反向代理请配置允许的完整来源，例如 `ALLOWED_ORIGINS=https://webadb.example.com`；多个来源用逗号分隔。本服务提供完整 ADB 控制能力，远程访问应使用具备身份验证的 HTTPS 代理。
 
 ## 构建独立程序

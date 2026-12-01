@@ -112,6 +112,20 @@ public final class CameraServer implements AutoCloseable {
                 .put("frontCameraId", front == null ? JSONObject.NULL : front.getId());
     }
 
+    private VirtualDisplay createVirtualDisplay(int width, int height, Surface surface, int flags) {
+        try {
+            // A nonzero top inset keeps apps from using the physical phone's status-bar height.
+            android.view.DisplayCutout cutout = new android.view.DisplayCutout(
+                    new android.graphics.Rect(0, 1, 0, 0),
+                    java.util.List.of(new android.graphics.Rect(width / 2 - 1, 0, width / 2 + 1, 1)));
+            android.hardware.display.VirtualDisplayConfig config = new android.hardware.display.VirtualDisplayConfig.Builder(
+                    "WebADB", width, height, 320).setSurface(surface).setFlags(flags).setDisplayCutout(cutout).build();
+            return device.createVirtualDisplay(config, Runnable::run, null);
+        } catch (NoSuchMethodError unsupported) {
+            return device.createVirtualDisplay(width, height, 320, surface, flags, Runnable::run, null);
+        }
+    }
+
     private VirtualDisplay createDisplay(int width, int height) {
         if (width < 320 || height < 320 || width > 2560 || height > 2560)
             throw new IllegalArgumentException("应用显示尺寸无效");
@@ -123,7 +137,7 @@ public final class CameraServer implements AutoCloseable {
         android.media.ImageReader reader = createReader(width, height);
         VirtualDisplay result;
         try {
-            result = device.createVirtualDisplay(width, height, 320, reader.getSurface(), flags, Runnable::run, null);
+            result = createVirtualDisplay(width, height, reader.getSurface(), flags);
             if (result == null) throw new IllegalStateException("创建应用显示失败");
         } catch (RuntimeException error) { reader.close(); throw error; }
         int id = result.getDisplay().getDisplayId();
