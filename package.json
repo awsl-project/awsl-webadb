@@ -1,6 +1,6 @@
 {
   "name": "awsl-webadb",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "private": true,
   "type": "module",
   "scripts": {
@@ -65,8 +65,8 @@
     "fast-uri": "3.1.9",
     "file-type": "21.3.4",
     "filelist": "2.0.2",
-    "glob": "14.0.3",
-    "minimatch": "11.0.4",
+    "glob": "14.0.6",
+    "minimatch": "11.0.5",
     "qs": "6.17.1",
     "serialize-javascript": "7.1.4",
     "shell-quote": "1.12.0"
