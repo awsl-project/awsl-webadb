@@ -11,6 +11,11 @@ assert.equal(cached.length, new Set(cached).size, "Duplicate precache entries");
 assert.ok(cached.includes("index.html"), "Missing offline entry page");
 assert.ok(cached.every(file => !/^(?:api|ws)(?:\/|$)/.test(file)), "Dynamic endpoints must not be precached");
 assert.equal(manifest.display, "standalone");
+for (const [tag] of html.matchAll(/<meta\b[^>]*>/gi)) {
+  if (/\bname=["']apple-mobile-web-app-status-bar-style["']/i.test(tag))
+    assert.match(tag, /\bcontent=["']default["']/i, "iOS PWA must use the default status bar above the page");
+}
+assert.match(html, /<div class="ios-pwa-status-strip" aria-hidden="true"><\/div>/);
 for (const key of ["id", "scope", "start_url"]) assert.equal(manifest[key], "/");
 for (const [purpose, sizes] of [["any", [192, 512]], ["maskable", [192, 512, 1024]]]) {
   for (const size of sizes)
