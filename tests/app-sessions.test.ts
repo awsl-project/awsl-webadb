@@ -388,3 +388,48 @@ test("same package on two users opens independent sessions and controls only its
     await f.cleanup();
   }
 });
+
+test("browser webcam negotiates its size and stale frames or cleanup cannot affect a replacement", async () => {
+  const f = await fixture();
+  try {
+    const path = "/api/system-camera?transportId=1";
+    const producerId = crypto.randomUUID();
+    const start = (width: number) =>
+      f.request(path, "POST", {
+        producerId,
+        sourceKind: "webcam",
+        sourceName: "本机摄像头",
+        aspect: "original",
+        sourceWidth: width,
+        sourceHeight: 1080,
+      });
+    const postFrame = () =>
+      fetch(f.url + "/api/system-camera/frame?transportId=1", {
+        method: "POST",
+        headers: { "Content-Type": "image/jpeg", "X-Source-Id": producerId },
+        body: new Uint8Array([255, 216, 255, 217]),
+      });
+    await f.camera("initial");
+    expect((await start(0)).status).toBe(400);
+    expect(f.sources[0].closed).toBe(false);
+    expect(await (await start(1920)).json()).toMatchObject({
+      managedBy: "browser",
+      sourceKind: "webcam",
+      width: 1280,
+      height: 720,
+      frames: 0,
+    });
+    expect(f.sources[0].closed).toBe(true);
+    expect((await postFrame()).ok).toBe(true);
+    expect((await f.state()).cameras[0].frames).toBeGreaterThan(0);
+    await f.camera("replacement");
+    expect((await postFrame()).status).toBe(409);
+    await f.request(path, "DELETE", { producerId });
+    expect((await f.state()).cameras[0]).toMatchObject({
+      enabled: true,
+      sourceName: "replacement",
+    });
+  } finally {
+    await f.cleanup();
+  }
+});

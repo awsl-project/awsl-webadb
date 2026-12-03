@@ -121,7 +121,7 @@ awsl-webadb serve
 
 Open **http://127.0.0.1:3000** and use another terminal for CLI commands. The web interface and Android service components are embedded; Bun and Node.js are not required.
 
-The server needs [ADB](https://developer.android.com/tools/releases/platform-tools), with USB debugging enabled and authorized on the phone. Camera streaming also requires [FFmpeg](https://ffmpeg.org/download.html); set its path with `--ffmpeg PATH`. On macOS, use `brew install --cask android-platform-tools` and `brew install ffmpeg`; on Linux, use your distribution package manager.
+The server needs [ADB](https://developer.android.com/tools/releases/platform-tools), with USB debugging enabled and authorized on the phone. File and URL streaming also requires [FFmpeg](https://ffmpeg.org/download.html); set its path with `--ffmpeg PATH`. On macOS, use `brew install --cask android-platform-tools` and `brew install ffmpeg`; on Linux, use your distribution package manager.
 
 ### 2. Homebrew
 
@@ -152,7 +152,7 @@ Supports Linux amd64 / arm64 with ADB and FFmpeg included. **Wi-Fi devices only;
 
 ### 4. Run from source
 
-Requires Bun 1.4.3 or later and ADB; camera streaming requires FFmpeg.
+Requires Bun 1.4.3 or later and ADB; file and URL streaming requires FFmpeg.
 
 ```bash
 git clone https://github.com/awsl-project/awsl-webadb.git
@@ -179,13 +179,15 @@ On desktop, use the install entry in Chrome / Edge's address bar, or Safari's **
 | Page inspection | Per-app JPEG screenshots, XML / JSON accessibility elements, element selection and clicks, coordinate input; shared web / CLI sessions |
 | Screen mirroring | View and control the phone's main screen with scrcpy 4.1; quality controls, in-page fullscreen, and proportional portrait / landscape fitting; fullscreen hides the titlebar and sidebar, keeping only an exit button |
 | File management | Directory navigation, search, sorting, upload / download progress and overwrite confirmation; streaming downloads in supported browsers |
-| Virtual camera | Images, looping videos and media URLs; explicit URL types, background streaming and state shared across clients |
+| Virtual camera | Images, looping videos, media URLs and the browser’s local camera, with status shared across web and CLI clients |
 | Aspect ratios | Original, 3:4, 4:3, 9:16, 16:9 and 1:1; preview and Android virtual camera share output dimensions |
 | Audio | Play phone audio output; microphone streaming is unsupported |
 | Server storage | App names and icons cached for 7 days; per-device favorites persist without expiration |
 | Deployment | One binary as server or client; two architectures each for Linux / macOS, plus a dual-architecture container |
 
 ## Camera and sessions
+
+To stream the camera of the computer or phone running the browser, open WebADB over HTTPS or localhost and select the target device. Open **Camera → Local camera** (本机摄像头), choose an aspect ratio, start streaming and grant camera access. You can close the panel while using an app. Closing the capture page ends the stream. Both the web UI and CLI can inspect or stop it.
 
 Virtual-camera input requires the **Android 16 VirtualCamera API**. Independent windows require ROM support for VirtualDevice with ADB shell access. Camera input applies only to WebADB app windows, leaving the main-screen camera unchanged. Front and rear cameras share one source, and the phone screen can stay off. Apps may restrict multiple displays, screenshots or audio capture.
 

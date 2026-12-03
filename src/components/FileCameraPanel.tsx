@@ -28,6 +28,8 @@ interface Props {
   enabled: boolean;
   camera?: CameraState;
   pending: boolean;
+  onCancelWebcam?: () => void;
+  onStartWebcam: (aspect: CameraAspect, facingMode: string) => Promise<void>;
   onStartFile: (
     file: File,
     kind: "image" | "video",
@@ -42,12 +44,13 @@ interface Props {
   onPause: (paused: boolean) => Promise<void>;
 }
 
-type SourceKind = "image" | "video" | "url";
+type SourceKind = "image" | "video" | "url" | "webcam";
 type MediaKind = "image" | "video" | "stream";
 const sources = [
   { value: "image", label: "图片", icon: Image },
   { value: "video", label: "视频", icon: Video },
   { value: "url", label: "媒体链接", icon: Link },
+  { value: "webcam", label: "本机摄像头", icon: Camera },
 ] as const;
 
 export function FileCameraPanel({
@@ -55,12 +58,16 @@ export function FileCameraPanel({
   enabled,
   camera,
   pending,
+  onCancelWebcam,
+  onStartWebcam,
   onStartFile,
   onStartUrl,
   onStop,
   onPause,
 }: Props) {
-  const [kind, setKind] = useState<SourceKind>("image");
+  const [kind, setKind] = useState<SourceKind>(
+    camera?.sourceKind === "webcam" ? "webcam" : "image",
+  );
   const [source, setSource] = useState<{
     file: File;
     url: string;
@@ -68,6 +75,8 @@ export function FileCameraPanel({
     width?: number;
     height?: number;
   } | null>(null);
+  const [facingMode, setFacingMode] = useState("");
+  const webcamAvailable = Boolean(navigator.mediaDevices?.getUserMedia);
   const [urlKind, setUrlKind] = useState<"" | MediaKind>("");
   const [url, setUrl] = useState("");
   const [aspect, setAspect] = useState<CameraAspect>(
@@ -120,26 +129,36 @@ export function FileCameraPanel({
   const canStart =
     running &&
     !pending &&
-    (kind === "url" ? Boolean(url.trim() && urlKind) : Boolean(selectedFile));
+    (kind === "webcam"
+      ? webcamAvailable
+      : kind === "url"
+        ? Boolean(url.trim() && urlKind)
+        : Boolean(selectedFile));
   const status = pending
     ? "正在准备来源"
     : enabled
       ? camera?.paused
         ? "已暂停"
-        : "后台推流中"
+        : camera?.sourceKind === "webcam"
+          ? "实时推流中"
+          : "后台推流中"
       : "未推流";
   const currentType =
-    camera?.sourceKind === "stream"
-      ? "实时视频流"
-      : camera?.sourceKind === "video"
-        ? "循环视频"
-        : "静态图片";
+    camera?.sourceKind === "webcam"
+      ? "本机摄像头"
+      : camera?.sourceKind === "stream"
+        ? "实时视频流"
+        : camera?.sourceKind === "video"
+          ? "循环视频"
+          : "静态图片";
   const start = () => {
     if (!canStart) return;
     void run(() =>
-      kind === "url"
-        ? onStartUrl(url.trim(), urlKind as MediaKind, aspect)
-        : onStartFile(selectedFile!.file, kind, aspect),
+      kind === "webcam"
+        ? onStartWebcam(aspect, facingMode)
+        : kind === "url"
+          ? onStartUrl(url.trim(), urlKind as MediaKind, aspect)
+          : onStartFile(selectedFile!.file, kind, aspect),
     );
   };
   return (
@@ -162,14 +181,44 @@ export function FileCameraPanel({
           >
             <TabsList className="w-full" aria-label="推流来源">
               {sources.map(({ value, label, icon: SourceIcon }) => (
-                <TabsTrigger key={value} value={value} disabled={pending}>
-                  <SourceIcon className="size-4" />
+                <TabsTrigger
+                  className="px-1 text-xs sm:text-sm"
+                  key={value}
+                  value={value}
+                  disabled={pending}
+                >
+                  <SourceIcon className="hidden size-4 min-[480px]:block" />
                   {label}
                 </TabsTrigger>
               ))}
             </TabsList>
             <TabsContent value={kind} className="mt-3">
-              {kind === "url" ? (
+              {kind === "webcam" ? (
+                <div className="grid gap-2 text-xs">
+                  <label htmlFor="webcam-facing">摄像头</label>
+                  <NativeSelect
+                    id="webcam-facing"
+                    value={facingMode}
+                    disabled={pending || !webcamAvailable}
+                    onChange={(event) =>
+                      setFacingMode(event.currentTarget.value)
+                    }
+                  >
+                    <NativeSelectOption value="">设备默认</NativeSelectOption>
+                    <NativeSelectOption value="environment">
+                      优先后置
+                    </NativeSelectOption>
+                    <NativeSelectOption value="user">
+                      优先前置
+                    </NativeSelectOption>
+                  </NativeSelect>
+                  <p className="m-0 leading-relaxed text-muted-foreground">
+                    {webcamAvailable
+                      ? "开始后请求摄像头权限。推流期间请保持此网页打开。"
+                      : "请通过 HTTPS 或本机 localhost 打开支持摄像头的浏览器。"}
+                  </p>
+                </div>
+              ) : kind === "url" ? (
                 <div className="space-y-4">
                   <label className="grid gap-2 text-xs">
                     <span>
@@ -350,7 +399,7 @@ export function FileCameraPanel({
               <img
                 className="size-full object-contain"
                 src={`/api/system-camera/frame?transportId=${camera.transportId}&t=${camera.lastFrameAt}`}
-                alt="后台实际推流画面"
+                alt="当前推流画面"
               />
             ) : selectedFile ? (
               selectedFile.kind === "image" ? (
@@ -383,13 +432,17 @@ export function FileCameraPanel({
               )
             ) : (
               <div className="flex flex-col items-center gap-3 text-[#9da5b4]">
-                {kind === "url" ? (
+                {kind === "webcam" ? (
+                  <Camera className="size-6" />
+                ) : kind === "url" ? (
                   <Link className="size-6" />
                 ) : (
                   <Image className="size-6" />
                 )}
                 <span className="text-xs">
-                  {kind === "url" ? "开始后显示实际画面" : "选择文件后预览"}
+                  {kind === "url" || kind === "webcam"
+                    ? "开始后显示实际画面"
+                    : "选择文件后预览"}
                 </span>
               </div>
             )}
@@ -427,11 +480,11 @@ export function FileCameraPanel({
           )}
           {pending ? "准备中" : enabled ? "切换并推流" : "开始推流"}
         </Button>
-        {enabled && (
+        {enabled && camera?.managedBy === "server" && (
           <Button
             variant="outline"
             className="flex-1 px-2 sm:flex-none sm:px-4"
-            disabled={pending || camera?.managedBy !== "server"}
+            disabled={pending}
             onClick={() => void run(() => onPause(!camera?.paused))}
           >
             {camera?.paused ? (
@@ -445,10 +498,10 @@ export function FileCameraPanel({
         <Button
           variant="outline"
           className="flex-1 px-2 text-destructive hover:text-destructive sm:flex-none sm:px-4"
-          disabled={!enabled || pending}
-          onClick={() => void run(onStop)}
+          disabled={!onCancelWebcam && (!enabled || pending)}
+          onClick={onCancelWebcam ?? (() => void run(onStop))}
         >
-          停止推流
+          {onCancelWebcam ? "取消启动" : "停止推流"}
         </Button>
       </footer>
     </section>

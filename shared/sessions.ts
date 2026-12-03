@@ -23,7 +23,7 @@ export interface CameraState {
   transportId: string;
   enabled: boolean;
   sourceName: string;
-  sourceKind: "image" | "video" | "stream" | "";
+  sourceKind: "image" | "video" | "stream" | "webcam" | "";
   managedBy: "browser" | "server";
   paused: boolean;
   error: string;

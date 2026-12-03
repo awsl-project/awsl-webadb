@@ -11,6 +11,7 @@ import {
 import type { DesktopWindowState } from "../components/DesktopWindow";
 import type { InstalledApp, MirrorViewport } from "../types";
 import { ANDROID_KEYS, videoPoint } from "../lib/android-input";
+import { startBrowserCamera } from "../lib/browser-camera";
 import { appSessions, sessionRequest } from "../lib/app-sessions";
 import type {
   AppSessionState,
@@ -54,6 +55,18 @@ export function useAppWindows(
   const [activeId, setActiveId] = useState("");
   const [camera, setCamera] = useState<CameraState>();
   const [cameraPending, setCameraPending] = useState(false);
+  const pendingCapture = useRef<AbortController | null>(null);
+  const browserCaptures = useRef(new Set<AbortController>());
+  useEffect(() => {
+    const stop = () => {
+      for (const capture of browserCaptures.current) capture.abort();
+    };
+    window.addEventListener("pagehide", stop);
+    return () => {
+      window.removeEventListener("pagehide", stop);
+      stop();
+    };
+  }, [transportId]);
   const windowsRef = useRef(windows);
   windowsRef.current = windows;
   const appsRef = useRef(apps);
@@ -545,6 +558,31 @@ export function useAppWindows(
     },
     [transportId],
   );
+  const startWebcam = (aspect: CameraAspect, facingMode: string) =>
+    cameraOperation(async () => {
+      const capture = new AbortController();
+      pendingCapture.current = capture;
+      browserCaptures.current.add(capture);
+      capture.signal.addEventListener(
+        "abort",
+        () => browserCaptures.current.delete(capture),
+        { once: true },
+      );
+      try {
+        await startBrowserCamera(
+          transportId,
+          aspect,
+          facingMode,
+          capture,
+          report,
+        );
+      } catch (error) {
+        capture.abort();
+        throw error;
+      } finally {
+        if (pendingCapture.current === capture) pendingCapture.current = null;
+      }
+    });
   const startCameraFile = useCallback(
     (file: File, kind: "image" | "video", aspect: CameraAspect) =>
       cameraOperation(async () => {
@@ -624,6 +662,10 @@ export function useAppWindows(
     cameraEnabled: camera?.enabled || false,
     camera,
     cameraPending,
+    cancelWebcam: pendingCapture.current
+      ? () => pendingCapture.current?.abort()
+      : undefined,
+    startWebcam,
     startCameraFile,
     startCameraUrl,
     pauseCamera,
