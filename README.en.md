@@ -180,6 +180,8 @@ awsl-webadb forget 192.168.1.88:37123
 
 On desktop, use the install entry in Chrome / Edge's address bar, or Safari's **Add to Dock**. On Android, use **Install app** in the browser menu; on iPhone / iPad, use Safari's **Share → Add to Home Screen**. Remote access requires HTTPS; `localhost` and `127.0.0.1` work locally. The PWA uses the running backend; only the interface is available offline.
 
+On iOS 27, if the status bar still blurs the toolbar after a server upgrade, remove the old Home Screen icon, open the updated site in Safari, and add it again. iOS can retain the status bar style set when the icon was added.
+
 ## Features
 
 | Capability | Details |
