@@ -1,3 +1,4 @@
+import { rememberedDevices } from "./remembered-devices";
 import { createOriginGuard } from "./request-origin";
 import { normalizeLocale } from "../shared/locale";
 import { existsSync } from "node:fs";
@@ -127,6 +128,28 @@ app.use("/api", (request, response, next) => {
   }
   response.setHeader("X-Content-Type-Options", "nosniff");
   next();
+});
+
+class ReconnectConnector extends AdbServerNodeTcpConnector {
+  override connect() {
+    return super.connect({ signal: AbortSignal.timeout(12_000) });
+  }
+}
+const connections = rememberedDevices(new AdbServerClient(new ReconnectConnector({ host: adbHost, port: adbPort })));
+server.once("close", () => connections.close());
+app.get("/api/connections", async (_req, res) => {
+  res.set("Cache-Control", "no-store").json(await connections.list());
+});
+app.post("/api/connections/:action", express.json({ limit: "2kb" }), async (req, res) => {
+  try {
+    const { action } = req.params;
+    if (action !== "connect" && action !== "disconnect" && action !== "remember" && action !== "forget")
+      throw new Error("未知设备操作");
+    await connections.change(action, req.body?.address);
+    res.json({ ok: true });
+  } catch (error) {
+    res.status(400).json({ message: error instanceof Error ? error.message : String(error) });
+  }
 });
 
 app.get("/camera-test.html", async (_req, res) =>

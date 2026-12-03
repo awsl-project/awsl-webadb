@@ -16,7 +16,9 @@ export function appDataDirectory() {
   );
 }
 
-function statePath(kind: "metadata" | "favorites", key: string) {
+type StateKind = "metadata" | "favorites" | "connections";
+
+function statePath(kind: StateKind, key: string) {
   return join(
     appDataDirectory(),
     kind,
@@ -37,8 +39,8 @@ async function readState(kind: "metadata" | "favorites", key: string) {
   }
 }
 
-async function writeState(
-  kind: "metadata" | "favorites",
+export async function writeState(
+  kind: StateKind,
   key: string,
   value: unknown,
 ) {
@@ -96,4 +98,8 @@ export async function readFavorites(device: string): Promise<string[] | null> {
 
 export function writeFavorites(device: string, packages: string[]) {
   return writeState("favorites", device, packages);
+}
+
+export function removeState(kind: StateKind, key: string) {
+  return rm(statePath(kind, key), { force: true });
 }

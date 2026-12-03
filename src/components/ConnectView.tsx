@@ -6,10 +6,16 @@ import { useState } from "react";
 import type { DeviceRecord } from "../types";
 import { isNetworkDevice } from "../utils";
 import { reloginHref, type DeviceConnectionError } from "../lib/device-health";
+import type {
+  ConnectionAction,
+  RememberedDevice,
+} from "../../shared/remembered-devices";
 import { parseDeviceAddress } from "../../shared/address";
 
 interface ConnectViewProps {
   devices: DeviceRecord[];
+  remembered: RememberedDevice[];
+  onManage: (action: ConnectionAction, address: string) => Promise<void>;
   selectedDevice: DeviceRecord | null;
   selectedTransportId: string;
   pendingAction: string;
@@ -24,6 +30,8 @@ interface ConnectViewProps {
 
 export function ConnectView({
   devices,
+  remembered,
+  onManage,
   selectedDevice,
   selectedTransportId,
   pendingAction,
@@ -47,6 +55,65 @@ export function ConnectView({
     unauthorized: "等待授权",
     offline: "离线",
   };
+
+  const missing = remembered.filter(
+    ({ address }) => !devices.some((d) => d.serial === address),
+  );
+  const labels: Record<RememberedDevice["state"], string> = {
+    online: "已连接",
+    connecting: "重连中",
+    offline: "离线 · 等待重试",
+    paused: "已暂停自动重连",
+    unauthorized: "需要授权 · 请在手机上确认或重新配对",
+  };
+  const actions = (
+    address: string,
+    saved?: RememberedDevice,
+    online = false,
+  ) => (
+    <div className="flex flex-wrap items-center gap-2 px-1 py-1">
+      {!saved && online && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => void onManage("remember", address)}
+        >
+          记住并自动重连
+        </Button>
+      )}
+      {saved && (
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onClick={() => void onManage("forget", address)}
+        >
+          移除记忆
+        </Button>
+      )}
+      {(!saved || !saved.paused) && (online || saved) && (
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onClick={() => void onManage("disconnect", address)}
+        >
+          {online ? "断开" : "暂停重连"}
+        </Button>
+      )}
+      {!online && saved && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => void onConnect(address)}
+        >
+          立即连接
+        </Button>
+      )}
+    </div>
+  );
 
   return (
     <section className="utility-page connect-page">
@@ -78,7 +145,9 @@ export function ConnectView({
           <span>{connectionError.message}</span>
           {connectionError.kind === "login" ? (
             <Button variant="link" size="xs" asChild>
-              <a href={reloginHref} target="_top">重新登录</a>
+              <a href={reloginHref} target="_top">
+                重新登录
+              </a>
             </Button>
           ) : null}
         </div>
@@ -91,7 +160,7 @@ export function ConnectView({
         <TabsList className="w-full" aria-label="连接方式">
           <TabsTrigger value="devices">
             <Icon name="usb" />
-            设备列表 <span>{devices.length}</span>
+            设备列表 <span>{devices.length + missing.length}</span>
           </TabsTrigger>
           <TabsTrigger value="wireless">
             <Icon name="wifi" />
@@ -101,54 +170,83 @@ export function ConnectView({
         {tab === "devices" ? (
           <TabsContent value="devices">
             <div className="connect-device-list">
-              {devices.map((device) => (
-                <Button
-                  variant="unstyled"
-                  size="unstyled"
-                  key={device.transportId.toString()}
-                  className={`device-card ${device.transportId.toString() === selectedTransportId ? "selected" : ""}`}
-                  onClick={() => onSelectDevice(device)}
-                  disabled={device.state !== "device" || busy}
-                  aria-pressed={
-                    device.transportId.toString() === selectedTransportId
-                  }
-                  type="button"
-                >
-                  <div className="device-card-top">
-                    <Icon
-                      aria-hidden="true"
-                      className="device-card-icon ui-icon"
-                      name={isNetworkDevice(device.serial) ? "wifi" : "usb"}
-                    />
-                    <div className="device-card-content">
-                      <div className="device-head">
-                        <strong>{device.model ?? device.serial}</strong>
-                        <span
-                          className={device.state === "device" ? "ok" : "warn"}
-                        >
-                          {stateLabels[device.state] ?? device.state}
+              {devices.map((device) => {
+                const saved = remembered.find(
+                  (r) => r.address === device.serial,
+                );
+                return (
+                  <div className="grid gap-1" key={device.serial}>
+                    <Button
+                      variant="unstyled"
+                      size="unstyled"
+                      className={`device-card ${device.transportId.toString() === selectedTransportId ? "selected" : ""}`}
+                      onClick={() => onSelectDevice(device)}
+                      disabled={device.state !== "device" || busy}
+                      aria-pressed={
+                        device.transportId.toString() === selectedTransportId
+                      }
+                      type="button"
+                    >
+                      <div className="device-card-top">
+                        <Icon
+                          aria-hidden="true"
+                          className="device-card-icon ui-icon"
+                          name={isNetworkDevice(device.serial) ? "wifi" : "usb"}
+                        />
+                        <div className="device-card-content">
+                          <div className="device-head">
+                            <strong>{device.model ?? device.serial}</strong>
+                            <span
+                              className={
+                                device.state === "device" ? "ok" : "warn"
+                              }
+                            >
+                              {saved &&
+                              device.state === "offline" &&
+                              saved.state !== "online"
+                                ? labels[saved.state]
+                                : (stateLabels[device.state] ?? device.state)}
+                            </span>
+                          </div>
+                          <p>{device.serial}</p>
+                        </div>
+                      </div>
+                      <div className="device-tags">
+                        <span>
+                          {saved
+                            ? "已记住"
+                            : isNetworkDevice(device.serial)
+                              ? "无线"
+                              : "USB"}
+                        </span>
+                        <span>
+                          {device.state === "unauthorized"
+                            ? isNetworkDevice(device.serial)
+                              ? "请确认调试授权或重新配对"
+                              : "请解锁手机并允许 USB 调试"
+                            : device.state === "offline"
+                              ? "请检查设备连接"
+                              : device.serial === selectedDevice?.serial
+                                ? "当前设备"
+                                : "点击切换"}
                         </span>
                       </div>
-                      <p>{device.serial}</p>
-                    </div>
+                    </Button>
+                    {parseDeviceAddress(device.serial) &&
+                      actions(device.serial, saved, device.state === "device")}
                   </div>
-                  <div className="device-tags">
-                    <span>
-                      {isNetworkDevice(device.serial) ? "无线" : "USB"}
-                    </span>
-                    <span>
-                      {device.state === "unauthorized"
-                        ? "请解锁手机并允许 USB 调试"
-                        : device.state === "offline"
-                          ? "请检查连接并重新插拔数据线"
-                          : device.serial === selectedDevice?.serial
-                            ? "当前设备"
-                            : "点击切换"}
-                    </span>
-                  </div>
-                </Button>
+                );
+              })}
+              {missing.map((saved) => (
+                <div className="device-card grid gap-2" key={saved.address}>
+                  <strong>{saved.address}</strong>
+                  <span className="text-sm text-muted-foreground">
+                    {labels[saved.state]}
+                  </span>
+                  {actions(saved.address, saved)}
+                </div>
               ))}
-              {!devices.length && !connectionError ? (
+              {!devices.length && !missing.length && !connectionError ? (
                 <div className="feature-empty">
                   <Icon aria-hidden="true" className="ui-icon" name="devices" />
                   <strong>

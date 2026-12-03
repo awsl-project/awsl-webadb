@@ -19,7 +19,7 @@
 }
 
 @supports (-webkit-touch-callout: none) {
-  @media (display-mode: standalone) and (hover: none) and (pointer: coarse) {
+  @media (display-mode: standalone) and (any-pointer: coarse) {
     .ios-pwa-status-strip {
       --panel: var(--oh-panel);
       display: block;

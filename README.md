@@ -164,6 +164,18 @@ bun run dev
 
 开发网页为 http://127.0.0.1:5173，后端为 http://127.0.0.1:3000。源码 CLI 使用 `bun run cli …`。构建与配置见[开发文档](docs/development.md)。
 
+### 无线设备自动重连
+
+在「连接 → 设备列表」中，对已授权的无线设备选择「记住并自动重连」。记录保存在服务端数据目录的 `connections/`。保留 Docker 数据卷重建容器后，服务端会自行连回手机，每台设备独立重试，最长间隔两分钟。主动断开会暂停重连，手动连回后恢复。「移除记忆」停止后续重试。若提示需要授权，请在手机上确认或重新配对；无线调试端口改变后，连接并记住新地址，再移除旧记录。
+
+```bash
+awsl-webadb connect 192.168.1.88:37123
+awsl-webadb remember 192.168.1.88:37123
+awsl-webadb remembered
+awsl-webadb disconnect 192.168.1.88:37123
+awsl-webadb forget 192.168.1.88:37123
+```
+
 ### 安装为 PWA
 
 电脑端通过 Chrome / Edge 地址栏的安装入口，或 Safari 的“添加到程序坞”安装；手机端通过浏览器菜单“安装应用”，iPhone / iPad 通过 Safari“分享 → 添加到主屏幕”。远程访问需要 HTTPS，本机可使用 `localhost` 或 `127.0.0.1`。PWA 复用已运行的服务端，离线时只能打开界面。

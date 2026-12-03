@@ -164,6 +164,18 @@ bun run dev
 
 The development UI runs at http://127.0.0.1:5173 and the backend at http://127.0.0.1:3000. Use `bun run cli …` for CLI commands. See the [development guide](docs/development.md) for builds and configuration.
 
+### Automatic wireless reconnection
+
+In the connection panel, select **记住并自动重连** for an authorized wireless device. The backend stores addresses under `connections/` in its data directory. Recreating the container with the same volume restores connections without a browser. Each device retries independently at intervals up to two minutes. Disconnect pauses retries until a manual reconnect. Forget removes the saved address. If authorization expires, approve debugging or pair again. If the wireless debugging port changes, connect to and remember the new address, then forget the old one.
+
+```bash
+awsl-webadb connect 192.168.1.88:37123
+awsl-webadb remember 192.168.1.88:37123
+awsl-webadb remembered
+awsl-webadb disconnect 192.168.1.88:37123
+awsl-webadb forget 192.168.1.88:37123
+```
+
 ### Install as a PWA
 
 On desktop, use the install entry in Chrome / Edge's address bar, or Safari's **Add to Dock**. On Android, use **Install app** in the browser menu; on iPhone / iPad, use Safari's **Share → Add to Home Screen**. Remote access requires HTTPS; `localhost` and `127.0.0.1` work locally. The PWA uses the running backend; only the interface is available offline.
