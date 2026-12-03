@@ -4,10 +4,13 @@ import { TRACKED_STATES } from "../types";
 import { adbClient } from "../lib/adb-client";
 import { checkDeviceHealth, DeviceConnectionError } from "../lib/device-health";
 import { formatError } from "../utils";
+import { sessionRequest } from "../lib/app-sessions";
+import type { ConnectionAction, RememberedDevice } from "../../shared/remembered-devices";
 import { parseDeviceAddress } from "../../shared/address";
 
 export function useDevices(onMessage: (msg: string) => void) {
   const [devices, setDevices] = useState<DeviceRecord[]>([]);
+  const [remembered, setRemembered] = useState<RememberedDevice[]>([]);
   const [selection, setSelection] = useState("");
   const [pendingAction, setPendingAction] = useState("");
   const [connectionError, setConnectionError] = useState<DeviceConnectionError | null>(null);
@@ -30,6 +33,8 @@ export function useDevices(onMessage: (msg: string) => void) {
       setRefreshing(true);
       const task = (async () => {
         try {
+          const saved = await sessionRequest<RememberedDevice[]>("/api/connections").catch(() => undefined);
+          if (mountedRef.current && saved) setRemembered(saved);
           await checkDeviceHealth();
           const next = await adbClient.getDevices(TRACKED_STATES);
           if (!mountedRef.current) return;
@@ -112,15 +117,7 @@ export function useDevices(onMessage: (msg: string) => void) {
       actionRef.current = true;
       setPendingAction("ADB Wi-Fi 连接");
       try {
-        try {
-          await adbClient.wireless.connect(parsed.address);
-        } catch (error) {
-          if (
-            !(error instanceof Error) ||
-            error.name !== "AlreadyConnectedError"
-          )
-            throw error;
-        }
+        await sessionRequest("/api/connections/connect", "POST", { address: parsed.address });
         const next = await adbClient.getDevices(TRACKED_STATES);
         const matched = next.find(
           (device) =>
@@ -143,6 +140,21 @@ export function useDevices(onMessage: (msg: string) => void) {
     },
     [onMessage],
   );
+
+  const manageConnection = async (action: ConnectionAction, address: string) => {
+    if (actionRef.current) return;
+    actionRef.current = true;
+    setPendingAction("更新设备连接");
+    try {
+      await sessionRequest("/api/connections/" + action, "POST", { address });
+    } catch (error) {
+      onMessage(formatError(error));
+    } finally {
+      actionRef.current = false;
+      setPendingAction("");
+      await refreshDevices(true);
+    }
+  };
 
   const pairWirelessDevice = useCallback(
     async (value: string, code: string) => {
@@ -188,6 +200,8 @@ export function useDevices(onMessage: (msg: string) => void) {
 
   return {
     devices,
+    remembered,
+    manageConnection,
     selectedDevice,
     selectedTransportId,
     setSelectedTransportId,

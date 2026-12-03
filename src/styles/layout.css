@@ -11,6 +11,7 @@
 }
 
 .app-shell {
+  height: var(--app-viewport-height, 100%);
   display: grid;
   padding: 0;
 }

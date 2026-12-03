@@ -111,7 +111,7 @@ docker run --rm \
 
 PWA 与页头共用 `public/pwa-icon.svg`。修改后运行 `bun run icons:generate`，统一输出普通图标、192 / 512 / 1024 自适应图标、Apple 120 / 152 / 167 / 180 图标、16 / 32 / 48 PNG 与 ICO，以及 Safari 固定标签单色图标；`bun run icons:check` 验证生成资源未过期。自适应与 Apple 图标使用不透明方形底色，标志完整保留在自适应安全区内。
 
-`index.html` 的 `.ios-pwa-status-strip` 位于 React 根节点外，仅在触屏 WebKit 的独立 PWA 中显示。固定的 11 px 空条使用主题面板色和 `background-clip: text`，通过顶部颜色采样尝试抑制 iOS 27 模糊，不占布局或拦截点击；这是待 iOS 27 真机验证的临时兼容方案。原安全区和状态栏元数据保持不变；后续若修改状态栏元数据，应删除主屏入口后重新添加。
+`index.html` 的 `.ios-pwa-status-strip` 位于 React 根节点外，仅在触屏 WebKit 的独立 PWA 中显示。固定的 11 px 空条使用主题面板色和 `background-clip: text`，通过顶部颜色采样尝试抑制 iOS 27 模糊，不占布局或拦截点击；这是待 iOS 27 真机验证的临时兼容方案。外接鼠标时用 `any-pointer: coarse` 检测触屏。工作台、镜像和弹层使用 `--app-viewport-height` 跟随可视区域高度，处理旋转、缩放和软键盘。原安全区和状态栏元数据保持不变；后续若修改状态栏元数据，应删除主屏入口后重新添加。
 
 PWA 在线启动时由反向代理处理首页认证。工作台通过 `/api/health` 区分登录跳转 / 401、403 和连接失败，点击「重新登录」会顶层打开同源 `/?webadb-login=1`。反向代理应像处理 `/` 一样处理这个入口，并从该浏览器会话完成登录。
 

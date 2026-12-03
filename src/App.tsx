@@ -665,6 +665,8 @@ export default function App() {
     ),
     connect: (
       <ConnectView
+        remembered={devicesHook.remembered}
+        onManage={devicesHook.manageConnection}
         connectionError={connectionError}
         refreshing={devicesHook.refreshing}
         onRefresh={() => void devicesHook.refreshDevices()}
@@ -732,12 +734,12 @@ export default function App() {
         className={cn(
           "flex min-h-0 flex-col gap-0 overflow-hidden bg-card p-0",
           isMobileLayout
-            ? "inset-0 h-dvh max-h-dvh w-full max-w-none sm:max-w-none translate-x-0 translate-y-0 rounded-none border-0"
+            ? "inset-0 h-[var(--app-viewport-height,100dvh)] max-h-[var(--app-viewport-height,100dvh)] w-full max-w-none sm:max-w-none translate-x-0 translate-y-0 rounded-none border-0"
             : activePanel === "apps"
-              ? "h-[min(810px,calc(100dvh-4rem))] w-[calc(100%-4rem)] max-w-6xl sm:max-w-6xl"
+              ? "h-[min(810px,calc(var(--app-viewport-height,100dvh)-4rem))] w-[calc(100%-4rem)] max-w-6xl sm:max-w-6xl"
               : activePanel === "camera"
-                ? "max-h-[min(760px,calc(100dvh-3rem))] w-[calc(100%-3rem)] max-w-[800px] sm:max-w-[800px]"
-                : "max-h-[min(760px,calc(100dvh-3rem))] w-[calc(100%-3rem)] max-w-[640px] sm:max-w-[640px]",
+                ? "max-h-[min(760px,calc(var(--app-viewport-height,100dvh)-3rem))] w-[calc(100%-3rem)] max-w-[800px] sm:max-w-[800px]"
+                : "max-h-[min(760px,calc(var(--app-viewport-height,100dvh)-3rem))] w-[calc(100%-3rem)] max-w-[640px] sm:max-w-[640px]",
         )}
       >
         <header className="flex shrink-0 items-center gap-3 border-b border-border px-5 py-3 pt-[max(0.75rem,env(safe-area-inset-top))]">

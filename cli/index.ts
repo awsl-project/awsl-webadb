@@ -34,6 +34,8 @@ awsl-webadb serve [--host 127.0.0.1] [--port 3000]
 服务端提供网页、API 和后台推流；客户端不需要打开浏览器。
 
 awsl-webadb devices
+awsl-webadb remembered
+awsl-webadb connect|remember|disconnect|forget HOST:PORT
 awsl-webadb users [--device 1]
 awsl-webadb apps [--device 1] [--user 999]
 awsl-webadb open com.miui.calculator [--device 1] [--user 0] [--width 1080 --height 1920]
@@ -67,8 +69,8 @@ const url = (
   process.env.WEBADB_URL ??
   "http://127.0.0.1:3000"
 ).replace(/\/$/, "");
-async function request(path: string, method = "GET", body?: object) {
-  const response = await fetch(`${url}/api/app-sessions${path}`, {
+async function request(path: string, method = "GET", body?: object, base = "/api/app-sessions") {
+  const response = await fetch(url + base + path, {
     method,
     headers: body ? { "Content-Type": "application/json" } : {},
     body: body ? JSON.stringify(body) : undefined,
@@ -134,6 +136,16 @@ async function main() {
     }
     process.env.NODE_ENV ??= "production";
     await import("../server/index");
+    return;
+  }
+  if (["remembered", "remember", "connect", "disconnect", "forget"].includes(command)) {
+    const list = command === "remembered";
+    if (!list && !id) throw new Error("请指定 HOST:PORT");
+    const response = await request(
+      list ? "" : "/" + command, list ? "GET" : "POST",
+      list ? undefined : { address: id }, "/api/connections",
+    );
+    console.log(JSON.stringify(await response.json(), null, 2));
     return;
   }
   if (command === "devices") {
