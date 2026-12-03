@@ -4,8 +4,11 @@ import {
 } from "../../shared/camera-formats";
 import { sessionRequest } from "./app-sessions";
 
+export const cameraStopRequested = Symbol("camera stop requested");
+
 export async function startBrowserCamera(
   transportId: string,
+  producerId: string,
   aspect: CameraAspect,
   facingMode: string,
   controller: AbortController,
@@ -16,7 +19,6 @@ export async function startBrowserCamera(
   const { signal } = controller;
   const query = "?transportId=" + encodeURIComponent(transportId);
   const path = "/api/system-camera";
-  const producerId = crypto.randomUUID();
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
@@ -39,7 +41,7 @@ export async function startBrowserCamera(
       clearTimeout(timer);
       stream?.getTracks().forEach((track) => track.stop());
       video.srcObject = null;
-      release();
+      if (signal.reason !== cameraStopRequested) release();
     },
     { once: true },
   );
@@ -85,19 +87,21 @@ export async function startBrowserCamera(
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) throw new Error("浏览器无法生成摄像头画面");
 
-    await sessionRequest(path + query, "POST", {
-      producerId,
-      sourceKind: "webcam",
-      sourceName: "本机摄像头",
-      aspect,
-      sourceWidth,
-      sourceHeight,
-    });
-    registered = true;
-    if (signal.aborted) {
-      release();
-      return;
+    try {
+      await sessionRequest(path + query, "POST", {
+        producerId,
+        sourceKind: "webcam",
+        sourceName: "本机摄像头",
+        aspect,
+        sourceWidth,
+        sourceHeight,
+      });
+    } finally {
+      // A missing response can still mean the server accepted this producer.
+      registered = true;
+      if (signal.aborted) release();
     }
+    if (signal.aborted) return;
 
     const send = async () => {
       const scale = Math.min(
