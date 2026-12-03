@@ -101,7 +101,9 @@ export function WorkspaceToolbar({
             camera?.enabled
               ? camera.paused
                 ? "推流已暂停"
-                : "后台推流中"
+                : camera.sourceKind === "webcam"
+                  ? "本机摄像头推流中"
+                  : "后台推流中"
               : "系统摄像头"
           }
           className={`${toolClass} ${camera?.enabled ? "text-[var(--oh-green)]" : ""}`}

@@ -15,3 +15,17 @@ export function cameraFormat(value: unknown = "original") {
     throw new Error("比例应为 original、3:4、4:3、9:16、16:9 或 1:1");
   return format;
 }
+
+export function browserCameraSize(
+  aspect: unknown,
+  width: number,
+  height: number,
+) {
+  const format = cameraFormat(aspect);
+  if (format.width) return { width: format.width, height: format.height };
+  if (![width, height].every((n) => Number.isSafeInteger(n) && n > 0))
+    throw new Error("无法读取本机摄像头尺寸");
+  const scale = Math.min(1, 1280 / Math.max(width, height));
+  const even = (n: number) => Math.max(2, Math.floor((n * scale) / 2) * 2);
+  return { width: even(width), height: even(height) };
+}

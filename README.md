@@ -121,7 +121,7 @@ awsl-webadb serve
 
 打开 **http://127.0.0.1:3000**，另开终端使用 CLI。程序内置网页和 Android 服务组件，无需安装 Bun 或 Node.js。
 
-服务端需要 [ADB](https://developer.android.com/tools/releases/platform-tools)，手机需开启并授权 USB 调试；摄像头推流还需 [FFmpeg](https://ffmpeg.org/download.html)，可用 `--ffmpeg PATH` 指定。macOS 使用 `brew install --cask android-platform-tools` 和 `brew install ffmpeg` 安装依赖，Linux 使用发行版包管理器。
+服务端需要 [ADB](https://developer.android.com/tools/releases/platform-tools)，手机需开启并授权 USB 调试；文件和媒体链接推流还需 [FFmpeg](https://ffmpeg.org/download.html)，可用 `--ffmpeg PATH` 指定。macOS 使用 `brew install --cask android-platform-tools` 和 `brew install ffmpeg` 安装依赖，Linux 使用发行版包管理器。
 
 ### 2. Homebrew
 
@@ -152,7 +152,7 @@ docker run --rm \
 
 ### 4. 源码运行
 
-需要 Bun 1.4.3 或更新版本，以及 ADB；摄像头推流需要 FFmpeg。
+需要 Bun 1.4.3 或更新版本，以及 ADB；文件和媒体链接推流需要 FFmpeg。
 
 ```bash
 git clone https://github.com/awsl-project/awsl-webadb.git
@@ -179,13 +179,15 @@ bun run dev
 | 页面读取 | 单应用 JPEG 截图、XML / JSON 无障碍元素、元素选择与点击、截图坐标操作；网页与 CLI 共用会话 |
 | 原屏镜像 | 基于 scrcpy 4.1 查看并操作手机主屏；画质切换、页面内部全屏，横竖屏等比适配；全屏隐藏顶栏和侧栏，仅保留退出按钮 |
 | 文件管理 | 目录导航、搜索、排序、上传、下载和进度；覆盖确认，支持的浏览器可流式保存大文件 |
-| 虚拟摄像头 | 图片、循环视频、媒体链接三种来源；明确链接类型，后台推流与跨客户端状态同步 |
+| 虚拟摄像头 | 图片、循环视频、媒体链接和浏览器本机摄像头，网页与 CLI 共享推流状态 |
 | 画面比例 | 原始、3:4、4:3、9:16、16:9、1:1；预览与 Android 虚拟相机使用相同输出尺寸 |
 | 声音 | 播放手机音频输出；不支持麦克风推流 |
 | 服务端存储 | 名称与图标缓存 7 天；收藏按设备永久保存，不设有效期 |
 | 单程序部署 | 一个二进制作为服务端或客户端；Linux / macOS 各两种架构，另有双架构容器 |
 
 ## 摄像头与会话
+
+网页可将访问 WebADB 的电脑或手机摄像头实时推送到 Android。通过 HTTPS 或本机 localhost 打开 WebADB，选择目标设备，在「摄像头 → 本机摄像头」中选择输出比例，点击「开始推流」并允许使用摄像头。收起面板后可继续操作应用，关闭采集网页会停止推流。网页和 CLI 都可以查看状态或停止推流。
 
 虚拟摄像头需要 **Android 16 VirtualCamera API**，独立窗口需要 ROM 支持 VirtualDevice 并允许 ADB shell 使用。摄像头输入仅作用于 WebADB 应用窗口，不替换手机主屏摄像头；前后摄像头共用来源，手机主屏可保持黑屏。部分应用可能限制多屏、截图或音频捕获。
 

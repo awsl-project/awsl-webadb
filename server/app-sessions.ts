@@ -18,6 +18,7 @@ import {
 } from "../src/lib/file-camera";
 import type { AdbConnection } from "../src/types";
 import { createTaskQueue } from "./task-queue";
+import { browserCameraSize, cameraFormat } from "../shared/camera-formats";
 import { PACKAGE_PATTERN, parseUserId } from "../shared/apps";
 import {
   CAMERA_HEIGHT,
@@ -600,8 +601,10 @@ export function installAppSessions(
             !camera.enabled ||
             camera.managedBy !== "browser" ||
             req.headers["x-source-id"] !== camera.producerId
-          )
-            throw new Error("此视频源已停止或已被接管");
+          ) {
+            res.status(409).json({ message: "此视频源已停止或已被接管" });
+            return;
+          }
           if (
             !Buffer.isBuffer(req.body) ||
             req.body.length < 4 ||
@@ -639,12 +642,19 @@ export function installAppSessions(
         }
         if (!/^[a-f0-9-]{36}$/.test(String(req.body.producerId)))
           throw new Error("视频源标识无效");
-        await setCamera(transportId, true, {
-          width: CAMERA_WIDTH,
-          height: CAMERA_HEIGHT,
-        });
+        const webcam = req.body.sourceKind === "webcam";
+        const aspect = webcam ? cameraFormat(req.body.aspect).value : "3:4";
+        const size = browserCameraSize(
+          aspect,
+          req.body.sourceWidth,
+          req.body.sourceHeight,
+        );
+        await setCamera(transportId, true, size);
         await stopSource(transportId);
-        camera.aspect = "3:4";
+        camera.aspect = aspect;
+        camera.frames = 0;
+        camera.lastFrameAt = 0;
+        camera.preview = undefined;
         camera.managedBy = "browser";
         camera.paused = false;
         camera.error = "";
@@ -653,7 +663,11 @@ export function installAppSessions(
           0,
           200,
         );
-        camera.sourceKind = req.body.sourceKind === "video" ? "video" : "image";
+        camera.sourceKind = webcam
+          ? "webcam"
+          : req.body.sourceKind === "video"
+            ? "video"
+            : "image";
         camera.lastSeen = Date.now();
         emit();
         res.json(

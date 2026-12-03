@@ -761,7 +761,7 @@ export default function App() {
               }
             >
               {activePanel === "camera"
-                ? `${selectedDeviceName || "尚未连接设备"} · 手动推流，后台运行`
+                ? selectedDeviceName || "尚未连接设备"
                 : `管理${panelTitle}`}
             </DialogDescription>
           </div>
@@ -787,6 +787,8 @@ export default function App() {
               enabled={appWindows.cameraEnabled}
               pending={appWindows.cameraPending}
               camera={appWindows.camera}
+              onCancelWebcam={appWindows.cancelWebcam}
+              onStartWebcam={appWindows.startWebcam}
               onStartFile={appWindows.startCameraFile}
               onStartUrl={appWindows.startCameraUrl}
               onStop={appWindows.stopSystemCamera}
