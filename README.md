@@ -40,7 +40,7 @@ awsl-webadb elements SESSION
 awsl-webadb click SESSION --text "确定"
 awsl-webadb click SESSION --resource-id com.example:id/button
 awsl-webadb click SESSION --description "搜索"
-awsl-webadb click SESSION --node e12
+awsl-webadb click SESSION --node NODE_ID
 awsl-webadb text SESSION "hello" --resource-id com.example:id/input
 
 # 不提供元素树的页面也可通过截图坐标操作
@@ -143,12 +143,13 @@ awsl-webadb serve
 ```bash
 docker run --rm \
   -p 127.0.0.1:3000:3000 \
-  -p 127.0.0.1:5037:5037 \
   -v awsl-webadb-data:/var/lib/awsl-webadb \
   ghcr.io/awsl-project/awsl-webadb:latest
 ```
 
 支持 Linux amd64 / arm64，内置 ADB 和 FFmpeg，**仅支持 Wi-Fi 设备，不支持 USB 直通**。数据卷保存授权、配对、收藏与缓存。容器内调用 CLI：`docker exec CONTAINER /app/awsl-webadb devices`。
+
+默认仅开放 Web 服务。若需让宿主机的 ADB 客户端直连容器，同时添加 `-e WEBADB_EXPOSE_ADB=1 -p 127.0.0.1:5037:5037`。
 
 ### 4. 源码运行
 

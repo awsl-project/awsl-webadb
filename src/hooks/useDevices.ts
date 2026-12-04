@@ -6,23 +6,25 @@ import { checkDeviceHealth, DeviceConnectionError } from "../lib/device-health";
 import { formatError } from "../utils";
 import { sessionRequest } from "../lib/app-sessions";
 import type { ConnectionAction, RememberedDevice } from "../../shared/remembered-devices";
+import { reconcileSelection, type DeviceSelection } from "../lib/device-selection";
 import { parseDeviceAddress } from "../../shared/address";
 
 export function useDevices(onMessage: (msg: string) => void) {
   const [devices, setDevices] = useState<DeviceRecord[]>([]);
   const [remembered, setRemembered] = useState<RememberedDevice[]>([]);
-  const [selection, setSelection] = useState("");
+  const [selection, setSelection] = useState<DeviceSelection>();
+  const selectedSerial = selection?.serial ?? "";
   const [pendingAction, setPendingAction] = useState("");
   const [connectionError, setConnectionError] = useState<DeviceConnectionError | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const refreshRef = useRef<Promise<void> | null>(null);
   const actionRef = useRef(false);
-  const preferredSerialRef = useRef("");
   const mountedRef = useRef(false);
   const selectedDevice =
     devices.find(
       (device) =>
-        device.transportId.toString() === selection &&
+        device.serial === selectedSerial &&
+        device.transportId === selection?.transportId &&
         device.state === "device",
     ) ?? null;
   const selectedTransportId = selectedDevice?.transportId.toString() ?? "";
@@ -40,27 +42,11 @@ export function useDevices(onMessage: (msg: string) => void) {
           if (!mountedRef.current) return;
           setDevices(next);
           setConnectionError(null);
-          setSelection((current) => {
-            const device =
-              next.find(
-                (item) =>
-                  item.state === "device" &&
-                  item.transportId.toString() === current,
-              ) ??
-              next.find(
-                (item) =>
-                  item.state === "device" &&
-                  item.serial === preferredSerialRef.current,
-              ) ??
-              next.find((item) => item.state === "device");
-            if (device) preferredSerialRef.current = device.serial;
-            return device?.transportId.toString() ?? "";
-          });
+          setSelection((current) => reconcileSelection(next, current));
           if (!silent) onMessage(`已同步 ${next.length} 台设备`);
         } catch (error) {
           if (!mountedRef.current) return;
           setDevices([]);
-          setSelection("");
           const connectionError = error instanceof DeviceConnectionError
             ? error
             : new DeviceConnectionError("network", formatError(error));
@@ -83,8 +69,7 @@ export function useDevices(onMessage: (msg: string) => void) {
         (item) => item.transportId.toString() === id && item.state === "device",
       );
       if (!device) return;
-      preferredSerialRef.current = device.serial;
-      setSelection(id);
+      setSelection(reconcileSelection(devices, device));
     },
     [devices],
   );
@@ -124,10 +109,7 @@ export function useDevices(onMessage: (msg: string) => void) {
             device.serial === parsed.address && device.state === "device",
         );
         setDevices(next);
-        if (matched) {
-          preferredSerialRef.current = matched.serial;
-          setSelection(matched.transportId.toString());
-        }
+        setSelection(reconcileSelection(next, matched ?? { serial: parsed.address }));
         onMessage(matched ? "已连接设备" : "连接请求已发送，等待设备授权");
         return matched ?? null;
       } catch (error) {
@@ -200,6 +182,7 @@ export function useDevices(onMessage: (msg: string) => void) {
 
   return {
     devices,
+    selectedSerial,
     remembered,
     manageConnection,
     selectedDevice,

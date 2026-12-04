@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AdbConnection, InstalledApp } from "../types";
 import { PACKAGE_PATTERN, appKey } from "../../shared/apps";
+import { fetchAppMetadata } from "../lib/app-metadata";
 import { formatError } from "../utils";
 
 export function useApps(
@@ -13,7 +14,7 @@ export function useApps(
   const [appsError, setAppsError] = useState("");
   const requestRef = useRef<AbortController | null>(null);
   const actionRef = useRef(false);
-  const metadataRequests = useRef(new Set<string>());
+  const metadataRequests = useRef(new Map<string, number>());
   const localeRef = useRef("zh-CN");
   const appsRef = useRef(apps);
   appsRef.current = apps;
@@ -45,7 +46,7 @@ export function useApps(
         if (!current()) return;
         const nextApps: InstalledApp[] = data.apps;
         localeRef.current = data.locale;
-        metadataRequests.current.clear();
+        metadataRequests.current = new Map();
         setApps(nextApps);
         setAppsError((data.warnings ?? []).join("；"));
         if (current() && !silent)
@@ -67,14 +68,15 @@ export function useApps(
       const controller = requestRef.current;
       if (!selectedTransportId || !controller || controller.signal.aborted)
         return;
+      const requests = metadataRequests.current;
       const requested = new Set(packages);
       const pending = appsRef.current.filter(
         (app) =>
           requested.has(appKey(app)) &&
           !app.metadataReady &&
-          !metadataRequests.current.has(appKey(app)),
+          (requests.get(appKey(app)) ?? 0) <= Date.now(),
       );
-      for (const app of pending) metadataRequests.current.add(appKey(app));
+      for (const app of pending) requests.set(appKey(app), Infinity);
       let index = 0;
       const current = () =>
         !controller.signal.aborted && deviceRef.current === selectedTransportId;
@@ -89,15 +91,12 @@ export function useApps(
               locale: localeRef.current,
             });
             try {
-              const response = await fetch(`/api/app-metadata?${params}`, {
-                signal: AbortSignal.any([
-                  controller.signal,
-                  AbortSignal.timeout(30_000),
-                ]),
-              });
-              if (!response.ok) continue;
-              const metadata = await response.json();
+              const metadata = await fetchAppMetadata(
+                `/api/app-metadata?${params}`,
+                controller.signal,
+              );
               if (!current()) return;
+              if (!metadata) continue;
               params.set("v", String(metadata.version));
               setApps((previous) =>
                 previous.map((item) =>
@@ -115,6 +114,7 @@ export function useApps(
               );
             } catch {
               if (!current()) return;
+              requests.set(appKey(app), Date.now() + 30_000);
             }
           }
         }),

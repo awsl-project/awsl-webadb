@@ -5,7 +5,6 @@ services:
       dockerfile: Dockerfile
     ports:
       - "127.0.0.1:3000:3000"
-      - "127.0.0.1:5037:5037"
     environment:
       HOST: 0.0.0.0
       PORT: 3000

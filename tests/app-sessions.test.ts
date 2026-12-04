@@ -4,7 +4,12 @@ import { installAppSessions } from "../server/app-sessions";
 import type { AdbServerClient } from "@yume-chan/adb";
 import type { CameraUrlSource } from "../server/camera-source";
 
-async function fixture() {
+async function fixture(
+  prepareSource = async (_url: string) => {},
+  openCameraFile = async (_path: string): Promise<CameraUrlSource> => {
+    throw new Error("unused");
+  },
+) {
   let failures = 0,
     displayId = 0,
     closeDelay = 0;
@@ -73,6 +78,7 @@ async function fixture() {
       };
     },
     openCameraUrl: async (url: string, _kind: string, aspect: string) => {
+      await prepareSource(url);
       let timer: ReturnType<typeof setInterval>,
         paused = false,
         pending = false;
@@ -103,9 +109,7 @@ async function fixture() {
       sources.push(source);
       return source;
     },
-    openCameraFile: async () => {
-      throw new Error("unused");
-    },
+    openCameraFile,
   };
   const app = express();
   const dispose = installAppSessions(
@@ -167,6 +171,111 @@ async function fixture() {
     },
   };
 }
+
+for (const operation of ["stop", "replace", "webcam"]) {
+  test(`slow camera preparation cannot undo a later ${operation}`, async () => {
+    const started = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<void>();
+    const f = await fixture(async (url) => {
+      if (url !== "slow") return;
+      started.resolve();
+      await ready.promise;
+    });
+    try {
+      const slow = f.camera("slow");
+      await started.promise;
+      const path = "/api/system-camera?transportId=1";
+      const next =
+        operation === "stop"
+          ? await f.request(path, "DELETE")
+          : operation === "replace"
+            ? await f.camera("fast")
+            : await f.request(path, "POST", {
+                producerId: crypto.randomUUID(),
+                sourceName: "webcam",
+              });
+      expect(next.ok).toBe(true);
+      ready.resolve();
+      expect((await slow).status).toBe(409);
+      const [camera] = (await f.state()).cameras;
+      expect(camera.enabled).toBe(operation !== "stop");
+      expect(camera.sourceName).toBe(
+        operation === "stop" ? "" : operation === "replace" ? "fast" : "webcam",
+      );
+      expect(f.sources.find((source) => source.name === "slow")?.closed).toBe(
+        true,
+      );
+    } finally {
+      ready.resolve();
+      await f.cleanup();
+    }
+  });
+}
+
+test("explicit stop during helper rebuild takes effect after replacement", async () => {
+  const f = await fixture();
+  try {
+    const old = await (await f.camera("A")).json();
+    f.closeDelay(150);
+    const replacing = f.camera("B", "16:9");
+    const deadline = Date.now() + 1000;
+    while ((await f.state()).cameras[0].width !== 1280) {
+      if (Date.now() > deadline)
+        throw new Error("helper rebuild did not start");
+      await Bun.sleep(2);
+    }
+    const stop = await f.request("/api/system-camera?transportId=1", "DELETE", {
+      producerId: old.producerId,
+      cancelPending: true,
+    });
+    expect((await replacing).ok).toBe(true);
+    expect(stop.ok).toBe(true);
+    expect((await f.state()).cameras[0].enabled).toBe(false);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a stopped file upload discards its decoder and temporary file", async () => {
+  const decoding = Promise.withResolvers<string>();
+  const ready = Promise.withResolvers<void>();
+  let closed = false;
+  const f = await fixture(undefined, async (path) => {
+    decoding.resolve(path);
+    await ready.promise;
+    return {
+      close: async () => {
+        closed = true;
+      },
+    } as CameraUrlSource;
+  });
+  try {
+    const upload = fetch(
+      f.url + "/api/system-camera/file?transportId=1&kind=image",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: "test",
+      },
+    );
+    const path = await decoding.promise;
+    expect(await Bun.file(path).text()).toBe("test");
+    expect(
+      (await f.request("/api/system-camera?transportId=1", "DELETE")).ok,
+    ).toBe(true);
+    ready.resolve();
+    expect((await upload).status).toBe(409);
+    // File removal completes asynchronously after the HTTP response is sent.
+    for (let n = 0; n < 50 && (await Bun.file(path).exists()); n++)
+      await Bun.sleep(5);
+    expect(await Bun.file(path).exists()).toBe(false);
+    expect(closed).toBe(true);
+    expect((await f.state()).cameras[0].enabled).toBe(false);
+  } finally {
+    ready.resolve();
+    await f.cleanup();
+  }
+});
 
 test("camera replacement failure restores the old live source and pause control", async () => {
   const f = await fixture();

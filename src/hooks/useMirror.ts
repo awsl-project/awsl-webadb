@@ -61,6 +61,7 @@ export function useMirror(
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mirrorSessionRef = useRef<MirrorSession | null>(null);
   const activePointerIdRef = useRef<bigint | null>(null);
+  const lastTouchPoint = useRef<ReturnType<typeof videoPoint>>(null);
   const clipboardSequenceRef = useRef(0n);
   const clipboardSyncTokenRef = useRef(0);
   const clipboardWriteWarningRef = useRef(false);
@@ -79,6 +80,7 @@ export function useMirror(
     mirrorSessionRef.current = null;
     clipboardSyncTokenRef.current += 1;
     activePointerIdRef.current = null;
+    lastTouchPoint.current = null;
     setMirrorRunning(false);
     setMirrorViewport(null);
 
@@ -388,39 +390,50 @@ export function useMirror(
         return;
       }
 
-      const point = getTouchPosition(event);
-      if (!point) {
-        return;
-      }
-
-      await controller
-        .injectTouch({
-          action,
-          pointerId: getPointerId(event),
-          pressure: action === AndroidMotionEventAction.Up ? 0 : 1,
-          actionButton:
-            action === AndroidMotionEventAction.Up
-              ? AndroidMotionEventButton.None
-              : AndroidMotionEventButton.Primary,
-          buttons:
-            action === AndroidMotionEventAction.Up
-              ? AndroidMotionEventButton.None
-              : AndroidMotionEventButton.Primary,
-          ...point,
-        })
-        .catch((error) => onMessage(formatError(error)));
+      const released =
+        action === AndroidMotionEventAction.Up ||
+        action === AndroidMotionEventAction.Cancel;
+      const point =
+        getTouchPosition(event) ?? (released ? lastTouchPoint.current : null);
+      if (!point) return;
+      lastTouchPoint.current = released ? null : point;
+      const button = released
+        ? AndroidMotionEventButton.None
+        : AndroidMotionEventButton.Primary;
+      const message = {
+        ...point,
+        action,
+        pointerId: getPointerId(event),
+        pressure: released ? 0 : 1,
+        actionButton: button,
+        buttons: button,
+      };
+      const writes = [controller.injectTouch(message)];
+      // scrcpy 4.1 releases its pointer slot only on UP, even after Android receives CANCEL.
+      if (action === AndroidMotionEventAction.Cancel)
+        writes.push(
+          controller.injectTouch({
+            ...message,
+            action: AndroidMotionEventAction.Up,
+          }),
+        );
+      await Promise.all(writes).catch((error) => onMessage(formatError(error)));
     },
     [getTouchPosition, onMessage],
   );
 
   const handlePointerDown = useCallback(
     async (event: ReactPointerEvent<HTMLCanvasElement>) => {
-      if (!mirrorRunning || event.button !== 0) {
+      if (
+        !mirrorRunning ||
+        event.button !== 0 ||
+        activePointerIdRef.current !== null
+      ) {
         return;
       }
 
-      activePointerIdRef.current = getPointerId(event);
       event.currentTarget.setPointerCapture(event.pointerId);
+      activePointerIdRef.current = getPointerId(event);
       await sendTouch(event, AndroidMotionEventAction.Down);
     },
     [mirrorRunning, sendTouch],
@@ -449,12 +462,17 @@ export function useMirror(
       const canvas = event.currentTarget;
       const pointerId = event.pointerId;
 
-      await sendTouch(event, AndroidMotionEventAction.Up);
       activePointerIdRef.current = null;
 
       if (canvas.hasPointerCapture(pointerId)) {
         canvas.releasePointerCapture(pointerId);
       }
+      await sendTouch(
+        event,
+        event.type === "pointerup"
+          ? AndroidMotionEventAction.Up
+          : AndroidMotionEventAction.Cancel,
+      );
     },
     [sendTouch],
   );

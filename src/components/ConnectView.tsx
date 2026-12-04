@@ -16,7 +16,7 @@ interface ConnectViewProps {
   devices: DeviceRecord[];
   remembered: RememberedDevice[];
   onManage: (action: ConnectionAction, address: string) => Promise<void>;
-  selectedDevice: DeviceRecord | null;
+  selectedSerial: string;
   selectedTransportId: string;
   pendingAction: string;
   mirrorPending: string;
@@ -32,7 +32,7 @@ export function ConnectView({
   devices,
   remembered,
   onManage,
-  selectedDevice,
+  selectedSerial,
   selectedTransportId,
   pendingAction,
   mirrorPending,
@@ -59,6 +59,11 @@ export function ConnectView({
   const missing = remembered.filter(
     ({ address }) => !devices.some((d) => d.serial === address),
   );
+  const selectedMissing =
+    selectedSerial &&
+    !connectionError &&
+    !devices.some((item) => item.serial === selectedSerial) &&
+    !missing.some((item) => item.address === selectedSerial);
   const labels: Record<RememberedDevice["state"], string> = {
     online: "已连接",
     connecting: "重连中",
@@ -160,7 +165,12 @@ export function ConnectView({
         <TabsList className="w-full" aria-label="连接方式">
           <TabsTrigger value="devices">
             <Icon name="usb" />
-            设备列表 <span>{devices.length + missing.length}</span>
+            设备列表{" "}
+            <span>
+              {devices.length +
+                missing.length +
+                Number(Boolean(selectedMissing))}
+            </span>
           </TabsTrigger>
           <TabsTrigger value="wireless">
             <Icon name="wifi" />
@@ -175,7 +185,10 @@ export function ConnectView({
                   (r) => r.address === device.serial,
                 );
                 return (
-                  <div className="grid gap-1" key={device.serial}>
+                  <div
+                    className="grid gap-1"
+                    key={device.transportId.toString()}
+                  >
                     <Button
                       variant="unstyled"
                       size="unstyled"
@@ -208,7 +221,14 @@ export function ConnectView({
                                 : (stateLabels[device.state] ?? device.state)}
                             </span>
                           </div>
-                          <p>{device.serial}</p>
+                          <p>
+                            {device.serial}
+                            {devices.some(
+                              (other) =>
+                                other.serial === device.serial &&
+                                other.transportId !== device.transportId,
+                            ) && ` · #${device.transportId}`}
+                          </p>
                         </div>
                       </div>
                       <div className="device-tags">
@@ -226,7 +246,8 @@ export function ConnectView({
                               : "请解锁手机并允许 USB 调试"
                             : device.state === "offline"
                               ? "请检查设备连接"
-                              : device.serial === selectedDevice?.serial
+                              : device.transportId.toString() ===
+                                  selectedTransportId
                                 ? "当前设备"
                                 : "点击切换"}
                         </span>
@@ -246,7 +267,18 @@ export function ConnectView({
                   {actions(saved.address, saved)}
                 </div>
               ))}
-              {!devices.length && !missing.length && !connectionError ? (
+              {selectedMissing && (
+                <div className="device-card grid gap-2">
+                  <strong>{selectedSerial}</strong>
+                  <span className="text-sm text-muted-foreground">
+                    当前设备已离线
+                  </span>
+                </div>
+              )}
+              {!devices.length &&
+              !missing.length &&
+              !selectedMissing &&
+              !connectionError ? (
                 <div className="feature-empty">
                   <Icon aria-hidden="true" className="ui-icon" name="devices" />
                   <strong>

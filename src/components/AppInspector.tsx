@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { useCallback, useEffect, useState } from "react";
+import { fetchSessionExport } from "../../shared/session-export";
 import { appSessions } from "../lib/app-sessions";
 import type { AppElement } from "../../shared/sessions";
 import { formatError } from "../utils";
@@ -74,10 +75,11 @@ export function AppInspector({
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(`/api/app-sessions/${id}/screenshot`);
-      if (!response.ok)
-        throw new Error((await response.json()).message || "截图失败");
-      download(await response.blob(), `app-${id}.jpg`);
+      const blob = await fetchSessionExport(
+        `/api/app-sessions/${id}/screenshot`,
+        "screenshot",
+      );
+      download(blob, `app-${id}.jpg`);
     } catch (error) {
       setError(formatError(error));
     } finally {
@@ -282,7 +284,8 @@ export function AppInspector({
                 element.className.split(".").at(-1)}
             </strong>
             <code>
-              {element.id} · {element.resourceId || element.className}
+              {element.id.split(".")[0]} ·{" "}
+              {element.resourceId || element.className}
             </code>
             <small>
               [{element.bounds.join(", ")}] {element.clickable ? "可点击" : ""}{" "}

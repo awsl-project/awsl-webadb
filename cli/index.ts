@@ -4,6 +4,7 @@ import { createReadStream } from "node:fs";
 import { resolve } from "node:path";
 import { version } from "../package.json";
 import { parseUserId } from "../shared/apps";
+import { fetchSessionExport } from "../shared/session-export";
 import { cameraFormat } from "../shared/camera-formats";
 
 const args = process.argv.slice(2);
@@ -46,7 +47,7 @@ awsl-webadb elements SESSION
 awsl-webadb tap SESSION X Y
 awsl-webadb click SESSION --text "打开摄像头"
 awsl-webadb click SESSION --resource-id com.example:id/button
-awsl-webadb click SESSION --node e12
+awsl-webadb click SESSION --node NODE_ID
 awsl-webadb swipe SESSION X Y END_X END_Y [--duration 300]
 awsl-webadb text SESSION "输入内容" [--resource-id com.example:id/input]
 awsl-webadb key SESSION BACK|HOME|ENTER|KEYCODE
@@ -296,18 +297,16 @@ async function main() {
     throw new Error("请指定 open 返回的会话 ID");
   const path = `/${id}`;
   if (command === "screenshot" || command === "xml") {
-    const response = await request(
-      path +
-        (command === "screenshot" ? "/screenshot" : "/elements?format=xml"),
-    );
     const output = options.get("output");
     if (!output && command === "screenshot")
       throw new Error("截图需要 --output app.jpg");
+    const suffix = command === "screenshot" ? "/screenshot" : "/elements?format=xml";
+    const blob = await fetchSessionExport(url + "/api/app-sessions" + path + suffix, command);
     if (output) {
-      await writeFile(output, new Uint8Array(await response.arrayBuffer()));
+      await writeFile(output, new Uint8Array(await blob.arrayBuffer()));
       console.log(JSON.stringify({ path: resolve(output) }));
-    } else process.stdout.write(await response.text());
-    process.exit(0);
+    } else process.stdout.write(await blob.text());
+    return;
   }
   if (command === "elements") {
     console.log(
