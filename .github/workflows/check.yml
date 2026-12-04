@@ -18,15 +18,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify Formula-only changes
+        id: formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash scripts/check-formula-change.sh
       - uses: oven-sh/setup-bun@v2
+        if: steps.formula.outputs.formula_only != 'true'
         with:
           bun-version: 1.4.3
       - run: bun install --frozen-lockfile
+        if: steps.formula.outputs.formula_only != 'true'
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        if: steps.formula.outputs.formula_only != 'true'
       - uses: ./.github/actions/build-camera
+        if: steps.formula.outputs.formula_only != 'true'
       - run: bun run check
+        if: steps.formula.outputs.formula_only != 'true'
       - run: bun test
+        if: steps.formula.outputs.formula_only != 'true'
       - run: bun audit
+        if: steps.formula.outputs.formula_only != 'true'
       - run: bun run build:binary
+        if: steps.formula.outputs.formula_only != 'true'
       - run: bun run pwa:check
+        if: steps.formula.outputs.formula_only != 'true'
       - run: node scripts/smoke-binary.mjs bin/awsl-webadb
+        if: steps.formula.outputs.formula_only != 'true'
