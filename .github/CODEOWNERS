@@ -1,0 +1,5 @@
+* @dreamhunter2333 @awsldev
+
+# Only the generated Formula file is exempt. A directory at this path is owned.
+/Formula/awsl-webadb.rb
+/Formula/awsl-webadb.rb/** @dreamhunter2333 @awsldev
