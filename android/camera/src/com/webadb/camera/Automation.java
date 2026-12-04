@@ -10,6 +10,11 @@ import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONArray;
@@ -51,19 +56,16 @@ final class Automation implements AutoCloseable {
         return nodes;
     }
 
-    JSONObject read(int displayId) throws Exception {
-        List<AccessibilityNodeInfo> nodes = nodes(displayId);
+    private JSONArray snapshot(int displayId, List<AccessibilityNodeInfo> nodes) throws Exception {
         JSONArray elements = new JSONArray();
-        StringWriter text = new StringWriter();
-        XmlSerializer xml = android.util.Xml.newSerializer();
-        xml.setOutput(text);
-        xml.startDocument("UTF-8", true);
-        xml.startTag(null, "hierarchy").attribute(null, "display-id", String.valueOf(displayId));
+        Map<AccessibilityNodeInfo, Integer> indices = new HashMap<>();
+        for (int index = 0; index < nodes.size(); index++) indices.putIfAbsent(nodes.get(index), index);
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
         for (int index = 0; index < nodes.size(); index++) {
             AccessibilityNodeInfo node = nodes.get(index);
             Rect bounds = new Rect();
             node.getBoundsInScreen(bounds);
-            JSONObject element = new JSONObject().put("id", "e" + index)
+            JSONObject element = new JSONObject()
                     .put("text", node.getText() == null ? "" : node.getText().toString())
                     .put("resourceId", node.getViewIdResourceName() == null ? "" : node.getViewIdResourceName())
                     .put("description", node.getContentDescription() == null ? "" : node.getContentDescription().toString())
@@ -73,9 +75,31 @@ final class Automation implements AutoCloseable {
                     .put("enabled", node.isEnabled()).put("visible", node.isVisibleToUser()).put("checked", node.isChecked())
                     .put("bounds", new JSONArray(new int[]{bounds.left, bounds.top, bounds.right, bounds.bottom}));
             AccessibilityNodeInfo parent = node.getParent();
-            int parentIndex = parent == null ? -1 : nodes.indexOf(parent);
-            element.put("parentId", parentIndex < 0 ? JSONObject.NULL : "e" + parentIndex);
+            element.put("parentIndex", indices.getOrDefault(parent, -1));
             elements.put(element);
+            String row = displayId + ":" + node.getWindowId() + ":" + node.getSourceNodeId() + ":" + element;
+            digest.update(row.getBytes(StandardCharsets.UTF_8));
+            digest.update((byte) 0);
+        }
+        String revision = Base64.getUrlEncoder().withoutPadding().encodeToString(digest.digest());
+        for (int index = 0; index < elements.length(); index++) {
+            JSONObject element = elements.getJSONObject(index);
+            int parent = (Integer) element.remove("parentIndex");
+            element.put("id", "e" + index + "." + revision);
+            element.put("parentId", parent < 0 ? JSONObject.NULL : "e" + parent + "." + revision);
+        }
+        return elements;
+    }
+
+    JSONObject read(int displayId) throws Exception {
+        JSONArray elements = snapshot(displayId, nodes(displayId));
+        StringWriter text = new StringWriter();
+        XmlSerializer xml = android.util.Xml.newSerializer();
+        xml.setOutput(text);
+        xml.startDocument("UTF-8", true);
+        xml.startTag(null, "hierarchy").attribute(null, "display-id", String.valueOf(displayId));
+        for (int index = 0; index < elements.length(); index++) {
+            JSONObject element = elements.getJSONObject(index);
             xml.startTag(null, "node");
             java.util.Iterator<String> keys = element.keys();
             while (keys.hasNext()) { String key = keys.next(); xml.attribute(null, key, String.valueOf(element.get(key))); }
@@ -90,16 +114,18 @@ final class Automation implements AutoCloseable {
         int displayId = request.getInt("displayId");
         List<AccessibilityNodeInfo> matches = new ArrayList<>();
         List<AccessibilityNodeInfo> nodes = nodes(displayId);
+        JSONArray snapshot = request.has("nodeId") ? snapshot(displayId, nodes) : null;
         for (int index = 0; index < nodes.size(); index++) {
             AccessibilityNodeInfo node = nodes.get(index);
             if (!node.isVisibleToUser() || !node.isEnabled()) continue;
-            boolean selected = request.has("nodeId") && request.getString("nodeId").equals("e" + index)
-                    || request.has("text") && request.getString("text").contentEquals(node.getText() == null ? "" : node.getText())
+            boolean selected = snapshot != null ? request.getString("nodeId").equals(snapshot.getJSONObject(index).getString("id"))
+                    : request.has("text") && request.getString("text").contentEquals(node.getText() == null ? "" : node.getText())
                     || request.has("resourceId") && request.getString("resourceId").equals(node.getViewIdResourceName())
                     || request.has("description") && request.getString("description").contentEquals(node.getContentDescription() == null ? "" : node.getContentDescription());
             if (!request.has("nodeId") && !request.has("text") && !request.has("resourceId") && !request.has("description")) selected = node.isFocused() && node.isEditable();
             if (selected) matches.add(node);
         }
+        if (snapshot != null && matches.isEmpty()) throw new IllegalArgumentException("页面元素已变化，请重新读取元素");
         if (matches.size() != 1) throw new IllegalArgumentException("元素定位需要唯一匹配，当前匹配 " + matches.size() + " 项");
         AccessibilityNodeInfo node = matches.get(0);
         boolean result;

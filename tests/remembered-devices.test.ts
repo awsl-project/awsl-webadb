@@ -12,15 +12,17 @@ test("restore waits for ADB, isolates retries and persists pause and removal", a
     b = "192.0.2.2:5555";
   const online = new Set([a, b]);
   const attempts: string[] = [];
+  let keepStaleTransport = false;
+  let transportId = 1n;
   let ready = true;
   let firstReachable = false;
   const client = {
     async getDevices() {
       if (!ready) throw new Error("server starting");
-      return [...online].map((serial, index) => ({
+      return [...online].map((serial) => ({
         serial,
         state: "device" as const,
-        transportId: BigInt(index + 1),
+        transportId: serial === a ? transportId : 2n,
         authenticating: false,
       }));
     },
@@ -31,7 +33,7 @@ test("restore waits for ADB, isolates retries and persists pause and removal", a
         online.add(address);
       },
       async disconnect(address: string) {
-        online.delete(address);
+        if (!keepStaleTransport) online.delete(address);
       },
     },
   };
@@ -70,6 +72,17 @@ test("restore waits for ADB, isolates retries and persists pause and removal", a
     await service.change("connect", a);
     await waitFor(() => online.has(a));
     expect((await service.list())[0]?.paused).toBe(false);
+    keepStaleTransport = true;
+    await service.change("disconnect", a);
+    service.close();
+    service = rememberedDevices(client, 10);
+    await service.list();
+    await Bun.sleep(40);
+    expect((await service.list())[0]?.state).toBe("paused");
+    // An external adb connect gives this device a new transport.
+    transportId = 3n;
+    await Bun.sleep(50);
+    expect((await service.list())[0]?.state).toBe("online");
   } finally {
     service.close();
     if (previous === undefined) delete process.env.WEBADB_DATA_DIR;

@@ -11,6 +11,7 @@ import type {
 
 type Entry = RememberedDevice & {
   failures: number;
+  pausedTransport?: string | null;
   timer?: ReturnType<typeof setTimeout>;
 };
 type WirelessClient = Pick<AdbServerClient, "getDevices"> & {
@@ -21,12 +22,16 @@ export function rememberedDevices(client: WirelessClient, pollMs = 5000) {
   const entries = new Map<string, Entry>();
   const queue = createTaskQueue();
   let stopped = false;
-  const save = (address: string, paused: boolean) =>
-    writeState("connections", address, { address, paused });
-  const status = async (address: string) =>
+  const save = (
+    address: string,
+    paused: boolean,
+    pausedTransport?: string | null,
+  ) => writeState("connections", address, { address, paused, pausedTransport });
+  const transport = async (address: string) =>
     (await client.getDevices(["device", "offline", "unauthorized"])).find(
       (device) => device.serial === address,
-    )?.state;
+    );
+  const status = async (address: string) => (await transport(address))?.state;
   const failureState = async (address: string, error: unknown) => {
     if (!(error instanceof Error && error.name === "UnauthorizedError"))
       return "offline";
@@ -56,9 +61,18 @@ export function rememberedDevices(client: WirelessClient, pollMs = 5000) {
         )
           return;
         try {
-          let state = await status(entry.address);
+          const device = await transport(entry.address);
+          let state = device?.state;
           if (entry.paused) {
-            if (state !== "device") return;
+            const id = device?.transportId.toString() ?? null;
+            if (
+              entry.pausedTransport === undefined ||
+              (!device && entry.pausedTransport !== null)
+            ) {
+              await save(entry.address, true, id);
+              entry.pausedTransport = id;
+            }
+            if (state !== "device" || entry.pausedTransport === id) return;
             await save(entry.address, false);
             entry.paused = false;
           }
@@ -118,6 +132,7 @@ export function rememberedDevices(client: WirelessClient, pollMs = 5000) {
       const entry: Entry = {
         address: record.address,
         paused: record.paused,
+        pausedTransport: record.pausedTransport,
         state: record.paused ? "paused" : "offline",
         failures: 0,
       };
@@ -150,7 +165,11 @@ export function rememberedDevices(client: WirelessClient, pollMs = 5000) {
         }
         if (action === "disconnect") {
           if (entry) {
-            await save(address, true);
+            const pausedTransport = await transport(address)
+              .then((device) => device?.transportId.toString() ?? null)
+              .catch(() => undefined);
+            await save(address, true, pausedTransport);
+            entry.pausedTransport = pausedTransport;
             clearTimeout(entry.timer);
             entry.paused = true;
             entry.state = "paused";

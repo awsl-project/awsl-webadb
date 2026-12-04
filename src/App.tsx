@@ -671,7 +671,7 @@ export default function App() {
         refreshing={devicesHook.refreshing}
         onRefresh={() => void devicesHook.refreshDevices()}
         devices={devicesHook.devices}
-        selectedDevice={devicesHook.selectedDevice}
+        selectedSerial={devicesHook.selectedSerial}
         selectedTransportId={devicesHook.selectedTransportId}
         pendingAction={devicesHook.pendingAction}
         mirrorPending={mirror.mirrorPending}

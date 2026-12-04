@@ -460,7 +460,7 @@ export function useAppWindows(
       event.currentTarget.releasePointerCapture(event.pointerId);
     void action(id, {
       type: "touch",
-      action: event.type === "pointercancel" ? 3 : 1,
+      action: event.type === "pointerup" ? 1 : 3,
       x: position.pointerX,
       y: position.pointerY,
     });
@@ -630,7 +630,10 @@ export function useAppWindows(
         const producerId = camera?.producerId;
         if (producerId)
           browserCaptures.current.get(producerId)?.abort(cameraStopRequested);
-        return sessionRequest(cameraPath, "DELETE", { producerId });
+        return sessionRequest(cameraPath, "DELETE", {
+          producerId,
+          cancelPending: true,
+        });
       }),
     [cameraOperation, cameraPath, camera?.producerId],
   );

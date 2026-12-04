@@ -90,10 +90,11 @@ bash scripts/build-camera.sh
 ```bash
 docker run --rm \
   -p 127.0.0.1:3000:3000 \
-  -p 127.0.0.1:5037:5037 \
   -v awsl-webadb-data:/var/lib/awsl-webadb \
   ghcr.io/awsl-project/awsl-webadb:latest
 ```
+
+容器内的 ADB 默认只监听回环地址。如需从宿主机直接使用 ADB，可同时添加 `-e WEBADB_EXPOSE_ADB=1 -p 127.0.0.1:5037:5037`。
 
 容器自动启动 ADB server，使用 Wi-Fi 设备，不支持 USB 直通。持久化目录保存 ADB 授权密钥与配对缓存。也可以用 `docker compose up --build`。镜像与独立发行版使用同一个程序，可通过 `docker exec CONTAINER /app/awsl-webadb devices` 调用客户端；保留 `/app/webadb` 兼容软链接。
 

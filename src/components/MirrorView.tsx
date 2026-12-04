@@ -467,6 +467,7 @@ export function MirrorDisplay({
         onPointerUp={(event) => {
           void onPointerUp(event);
         }}
+        onLostPointerCapture={onPointerUp}
         onPointerCancel={(event) => {
           void onPointerUp(event);
         }}

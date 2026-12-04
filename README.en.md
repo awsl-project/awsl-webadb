@@ -40,7 +40,7 @@ awsl-webadb elements SESSION
 awsl-webadb click SESSION --text "OK"
 awsl-webadb click SESSION --resource-id com.example:id/button
 awsl-webadb click SESSION --description "Search"
-awsl-webadb click SESSION --node e12
+awsl-webadb click SESSION --node NODE_ID
 awsl-webadb text SESSION "hello" --resource-id com.example:id/input
 
 # Screenshot coordinates work on pages without accessibility elements
@@ -143,12 +143,13 @@ FFmpeg is installed automatically; install ADB separately. Upgrade with `brew up
 ```bash
 docker run --rm \
   -p 127.0.0.1:3000:3000 \
-  -p 127.0.0.1:5037:5037 \
   -v awsl-webadb-data:/var/lib/awsl-webadb \
   ghcr.io/awsl-project/awsl-webadb:latest
 ```
 
 Supports Linux amd64 / arm64 with ADB and FFmpeg included. **Wi-Fi devices only; USB passthrough is unsupported.** The volume stores authorization, pairing, favorites and cache. Run the CLI in the container with `docker exec CONTAINER /app/awsl-webadb devices`.
+
+Only the web service is published by default. To connect a host ADB client directly to the container, add `-e WEBADB_EXPOSE_ADB=1 -p 127.0.0.1:5037:5037`.
 
 ### 4. Run from source
 

@@ -56,6 +56,7 @@ export function installAppSessions(
   const devices = new Map<string, Promise<Device>>();
   const sessions = new Map<string, Session>();
   const cameras = new Map<string, Camera>();
+  const pendingSources = new Map<string, symbol>();
   const listeners = new Set<HttpResponse>();
   const sources = new Map<
     string,
@@ -519,6 +520,8 @@ export function installAppSessions(
         (operation === "url" || operation === "file") &&
         req.method === "POST"
       ) {
+        const intent = Symbol();
+        pendingSources.set(transportId, intent);
         let cleanup = async () => {};
         let source: CameraUrlSource | undefined;
         let accepted = false;
@@ -565,6 +568,10 @@ export function installAppSessions(
             );
           }
           await control(transportId, async () => {
+            if (pendingSources.get(transportId) !== intent) {
+              res.status(409).json({ message: "推流请求已被后续操作取消" });
+              return;
+            }
             await startSource(transportId, source!, cleanup);
             accepted = true;
             res.json(
@@ -574,9 +581,14 @@ export function installAppSessions(
             );
           });
         } finally {
+          if (pendingSources.get(transportId) === intent)
+            pendingSources.delete(transportId);
           if (!accepted) {
-            await source?.close();
-            await cleanup();
+            try {
+              await source?.close();
+            } finally {
+              await cleanup();
+            }
           }
         }
         return;
@@ -623,13 +635,23 @@ export function installAppSessions(
         res.json({ enabled: camera.enabled });
         return;
       }
+      if (req.method === "POST") {
+        if (!/^[a-f0-9-]{36}$/.test(String(req.body?.producerId)))
+          throw new Error("视频源标识无效");
+        pendingSources.delete(transportId);
+      }
+      const stopRequested =
+        req.method === "DELETE" &&
+        (!req.body?.producerId ||
+          (req.body.cancelPending === true &&
+            req.body.producerId === camera.producerId));
+      if (stopRequested) pendingSources.delete(transportId);
       await control(transportId, async () => {
         if (req.method === "DELETE") {
-          if (
-            req.body?.producerId &&
-            camera.producerId !== req.body.producerId
-          ) {
-            res.json({ ok: true });
+          if (!stopRequested && camera.producerId !== req.body?.producerId) {
+            if (req.body?.cancelPending)
+              res.status(409).json({ message: "推流来源已更换，请刷新后重试" });
+            else res.json({ ok: true });
             return;
           }
           await setCamera(transportId, false);
@@ -640,8 +662,6 @@ export function installAppSessions(
           res.sendStatus(405);
           return;
         }
-        if (!/^[a-f0-9-]{36}$/.test(String(req.body.producerId)))
-          throw new Error("视频源标识无效");
         const webcam = req.body.sourceKind === "webcam";
         const aspect = webcam ? cameraFormat(req.body.aspect).value : "3:4";
         const size = browserCameraSize(
