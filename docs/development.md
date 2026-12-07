@@ -98,7 +98,7 @@ docker run --rm \
 
 容器自动启动 ADB server，使用 Wi-Fi 设备，不支持 USB 直通。持久化目录保存 ADB 授权密钥与配对缓存。也可以用 `docker compose up --build`。镜像与独立发行版使用同一个程序，可通过 `docker exec CONTAINER /app/awsl-webadb devices` 调用客户端；保留 `/app/webadb` 兼容软链接。
 
-主分支 push 和 PR 自动运行类型检查、回归测试、依赖审计、Android helper 编译、独立程序构建与冒烟测试。helper 工具版本和 SHA-256 校验固定在 `scripts/fetch-camera-tools.sh`。发布流水线执行同样的检查，然后生成 CLI、构建 Linux amd64 / arm64 镜像并发布 GitHub Release。字体本地提供，更新字体使用 `scripts/fetch-fonts.py`；界面图标直接引用 Lucide SVG。PWA 离线只提供页面，设备操作仍需后端连接。
+除单文件 Formula 更新外，主分支 push 和 PR 自动运行类型检查、回归测试、依赖审计、Android helper 编译、独立程序构建与冒烟测试。helper 工具版本和 SHA-256 校验固定在 `scripts/fetch-camera-tools.sh`。发布流水线执行同样的检查，然后生成 CLI、构建 Linux amd64 / arm64 镜像并发布 GitHub Release。字体本地提供，更新字体使用 `scripts/fetch-fonts.py`；界面图标直接引用 Lucide SVG。PWA 离线只提供页面，设备操作仍需后端连接。
 
 依赖覆盖固定安全修复版本。构建依赖 `deepmerge` 因[上游原型污染问题](https://github.com/TehShrike/deepmerge/issues/273)尚无修复版本，暂用兼容其 API 的 [`@stackline/deepmerge` 1.1.0](https://github.com/alexandroit/stackline-deepmerge)；更新时需检查 CommonJS / ESM 导出、配置合并与 PWA 构建。`filelist` 同时升级到 2.0.2，以兼容新版 `minimatch` 的命名导出。
 
@@ -136,7 +136,7 @@ awsl-webadb devices
 
 Formula 选择 Linux / macOS 的 x64 / arm64 二进制，依赖 FFmpeg，并提供 `brew services` 定义；ADB 单独安装。运行服务前应先启动 ADB server。
 
-发布流程先构建并发布四份二进制、`SHA256SUMS` 和 `awsl-webadb.rb`，再调用 **Update Homebrew Formula** workflow。它从已发布 Release 读取校验和，生成 Formula，校验 Ruby 语法并提交到本仓库默认分支。只需内置 `GITHUB_TOKEN` 的 `contents: write` 权限，**不需要 `HOMEBREW_TAP_TOKEN` 或另一个 Tap 仓库**。若默认分支保护禁止 Actions 直接推送，需要按仓库保护规则允许更新或改走 PR。
+推送版本 tag 后，发布流程生成四份二进制、`SHA256SUMS` 和 `awsl-webadb.rb`，再由 **Update Homebrew Formula** 使用内置 `GITHUB_TOKEN` 创建 PR 并启用自动 Squash 合并。只修改 `Formula/awsl-webadb.rb` 时，必需的 `check` 会读取当前版本 Release 的 `SHA256SUMS`，重新生成 Formula、逐字节比对并检查 Ruby 语法。涉及其他文件时运行完整 CI。
 
 也可手动运行该 workflow，传入已发布的 `vX.Y.Z`；版本必须匹配默认分支 `package.json`，避免旧发布覆盖当前 Formula。没有变更时不创建提交。发布工作流由 tag 触发，机器人更新 Formula 的普通提交不会重复发版。
 
