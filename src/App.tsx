@@ -97,14 +97,14 @@ const FileCameraPanel = lazy(() =>
 
 const APP_META: Record<
   PanelView,
-  { title: string; shortTitle: string; icon: string }
+  { title: string; shortTitle: string; icon: string; tone: string }
 > = {
-  apps: { title: "应用中心", shortTitle: "应用", icon: "apps" },
-  mirror: { title: "设备屏幕", shortTitle: "屏幕", icon: "phone_android" },
-  controls: { title: "设备控制", shortTitle: "控制", icon: "tune" },
-  settings: { title: "桌面设置", shortTitle: "设置", icon: "settings" },
-  files: { title: "文件管理", shortTitle: "文件", icon: "folder" },
-  connect: { title: "设备连接", shortTitle: "连接", icon: "hub" },
+  apps: { title: "全部应用", shortTitle: "应用", icon: "apps", tone: "dock-tone-indigo" },
+  mirror: { title: "手机镜像", shortTitle: "屏幕", icon: "phone_android", tone: "dock-tone-sky" },
+  controls: { title: "控制中心", shortTitle: "控制", icon: "tune", tone: "dock-tone-emerald" },
+  settings: { title: "桌面设置", shortTitle: "设置", icon: "settings", tone: "dock-tone-indigo" },
+  files: { title: "文件管理", shortTitle: "文件", icon: "folder", tone: "dock-tone-amber" },
+  connect: { title: "设备连接", shortTitle: "连接", icon: "hub", tone: "dock-tone-sky" },
 };
 
 const DESKTOP_APPS_STORAGE = "webadb.desktop-apps.v2";
@@ -779,34 +779,46 @@ export default function App() {
       <DialogContent
         showCloseButton={false}
         className={cn(
-          "flex min-h-0 flex-col gap-0 overflow-hidden bg-card p-0",
+          "phone-sheet-dialog flex min-h-0 flex-col gap-0 overflow-hidden p-0",
           isMobileLayout
             ? "inset-0 h-[var(--app-viewport-height,100dvh)] max-h-[var(--app-viewport-height,100dvh)] w-full max-w-none sm:max-w-none translate-x-0 translate-y-0 rounded-none border-0"
             : activePanel === "apps"
-              ? "h-[min(810px,calc(var(--app-viewport-height,100dvh)-4rem))] w-[calc(100%-4rem)] max-w-6xl sm:max-w-6xl"
+              ? "h-[min(800px,calc(var(--app-viewport-height,100dvh)-4rem))] w-[calc(100%-3rem)] max-w-5xl rounded-3xl sm:max-w-5xl"
               : activePanel === "camera"
-                ? "max-h-[min(760px,calc(var(--app-viewport-height,100dvh)-3rem))] w-[calc(100%-3rem)] max-w-[800px] sm:max-w-[800px]"
-                : "max-h-[min(760px,calc(var(--app-viewport-height,100dvh)-3rem))] w-[calc(100%-3rem)] max-w-[640px] sm:max-w-[640px]",
+                ? "max-h-[min(780px,calc(var(--app-viewport-height,100dvh)-3rem))] w-[calc(100%-3rem)] max-w-[820px] rounded-3xl sm:max-w-[820px]"
+                : "max-h-[min(780px,calc(var(--app-viewport-height,100dvh)-3rem))] w-[calc(100%-3rem)] max-w-[660px] rounded-3xl sm:max-w-[660px]",
         )}
       >
-        <header className="flex shrink-0 items-center gap-3 border-b border-border px-5 py-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-          <Icon
-            name={
+        <header className="phone-sheet-header">
+          <span
+            className={`phone-sheet-badge ${
               activePanel === "camera"
-                ? "camera_alt"
+                ? "dock-tone-rose"
                 : activePanel
-                  ? APP_META[activePanel].icon
-                  : "apps"
-            }
-            className="text-primary"
-          />
+                  ? APP_META[activePanel].tone
+                  : "dock-tone-indigo"
+            }`}
+          >
+            <Icon
+              name={
+                activePanel === "camera"
+                  ? "camera_alt"
+                  : activePanel
+                    ? APP_META[activePanel].icon
+                    : "apps"
+              }
+              className="text-white"
+            />
+          </span>
           <div className="min-w-0 flex-1">
-            <DialogTitle className="text-sm leading-5">
+            <DialogTitle className="text-[15px] font-semibold leading-5">
               {panelTitle}
             </DialogTitle>
             <DialogDescription
               className={
-                activePanel === "camera" ? "mt-1 mb-0 text-xs" : "sr-only"
+                activePanel === "camera"
+                  ? "mt-0.5 mb-0 text-xs text-muted-foreground"
+                  : "sr-only"
               }
             >
               {activePanel === "camera"
@@ -814,14 +826,14 @@ export default function App() {
                 : `管理${panelTitle}`}
             </DialogDescription>
           </div>
-          <Button
-            variant="ghost"
-            size="icon"
+          <button
+            type="button"
+            className="phone-sheet-close"
             aria-label={`关闭${panelTitle}`}
             onClick={closePanel}
           >
             <Icon name="close" />
-          </Button>
+          </button>
         </header>
         <Suspense
           fallback={

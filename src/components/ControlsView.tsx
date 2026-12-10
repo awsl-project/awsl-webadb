@@ -1,3 +1,4 @@
+import { RefreshCw, Smartphone } from "lucide-react";
 import { Icon } from "@/components/Icon";
 import { Button } from "@/components/ui/button";
 import type { DeviceSnapshot } from "../types";
@@ -17,73 +18,33 @@ const CONTROL_GROUPS = [
   {
     title: "导航",
     actions: [
-      {
-        label: "返回",
-        icon: "arrow_back",
-        command: ["input", "keyevent", "4"],
-      },
+      { label: "返回", icon: "arrow_back", command: ["input", "keyevent", "4"] },
       { label: "主页", icon: "home", command: ["input", "keyevent", "3"] },
-      {
-        label: "最近任务",
-        icon: "view_carousel",
-        command: ["input", "keyevent", "187"],
-      },
+      { label: "最近任务", icon: "view_carousel", command: ["input", "keyevent", "187"] },
     ],
   },
   {
     title: "声音",
     actions: [
-      {
-        label: "音量减",
-        icon: "volume_down",
-        command: ["input", "keyevent", "25"],
-      },
-      {
-        label: "静音",
-        icon: "volume_off",
-        command: ["input", "keyevent", "164"],
-      },
-      {
-        label: "音量加",
-        icon: "volume_up",
-        command: ["input", "keyevent", "24"],
-      },
+      { label: "音量减", icon: "volume_down", command: ["input", "keyevent", "25"] },
+      { label: "静音", icon: "volume_off", command: ["input", "keyevent", "164"] },
+      { label: "音量加", icon: "volume_up", command: ["input", "keyevent", "24"] },
     ],
   },
   {
-    title: "系统",
+    title: "电源",
     actions: [
-      {
-        label: "电源键",
-        icon: "power_settings_new",
-        command: ["input", "keyevent", "26"],
-      },
-      {
-        label: "唤醒",
-        icon: "wb_sunny",
-        command: ["input", "keyevent", "224"],
-      },
+      { label: "电源键", icon: "power_settings_new", command: ["input", "keyevent", "26"] },
+      { label: "唤醒", icon: "wb_sunny", command: ["input", "keyevent", "224"] },
       { label: "休眠", icon: "bedtime", command: ["input", "keyevent", "223"] },
     ],
   },
   {
     title: "媒体",
     actions: [
-      {
-        label: "上一首",
-        icon: "skip_previous",
-        command: ["input", "keyevent", "88"],
-      },
-      {
-        label: "播放暂停",
-        icon: "play_pause",
-        command: ["input", "keyevent", "85"],
-      },
-      {
-        label: "下一首",
-        icon: "skip_next",
-        command: ["input", "keyevent", "87"],
-      },
+      { label: "上一首", icon: "skip_previous", command: ["input", "keyevent", "88"] },
+      { label: "播放暂停", icon: "play_pause", command: ["input", "keyevent", "85"] },
+      { label: "下一首", icon: "skip_next", command: ["input", "keyevent", "87"] },
     ],
   },
 ] as const;
@@ -100,82 +61,119 @@ export function ControlsView({
 }: ControlsViewProps) {
   if (!hasDevice) {
     return (
-      <section className="controls-page controls-disconnected">
-        <Icon aria-hidden="true" className="ui-icon" name="tune" />
-        <strong>控制中心等待设备</strong>
-        <span>连接设备后可直接使用系统按键、音量、通知栏和截图。</span>
-        <Button variant="outline" size="sm" onClick={onConnect} type="button">
-          打开设备连接
-        </Button>
+      <section className="p-5 sm:p-6">
+        <div className="phone-section-card flex min-h-56 flex-col items-center justify-center gap-4 p-6 text-center">
+          <span className="grid size-12 place-items-center rounded-2xl bg-primary/15 text-primary">
+            <Smartphone className="size-6" />
+          </span>
+          <div className="space-y-1">
+            <strong className="block text-sm font-semibold">
+              控制中心等待设备
+            </strong>
+            <p className="m-0 text-xs text-muted-foreground">
+              连接设备后可直接使用系统按键、音量、通知栏和截图。
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="rounded-full"
+            onClick={onConnect}
+            type="button"
+          >
+            打开设备连接
+          </Button>
+        </div>
       </section>
     );
   }
 
-  return (
-    <section className="controls-page">
-      <header className="controls-header">
-        <div>
-          <span className="apps-eyebrow">ADB DIRECT CONTROL</span>
-          <h1>控制中心</h1>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          className="apps-refresh"
-          onClick={onRefresh}
-          disabled={Boolean(pending)}
-          type="button"
-        >
-          <Icon
-            aria-hidden="true"
-            className={`ui-icon ${pending ? "spinning" : ""}`}
-            name="refresh"
-          />
-          <span>{pending || "刷新状态"}</span>
-        </Button>
-      </header>
+  const batteryNum = Number.parseInt(snapshot.batteryLevel, 10);
+  const hasBattery = Number.isFinite(batteryNum);
+  const lowBattery = hasBattery && batteryNum < 20;
 
-      <section className="device-overview">
-        <div className="device-orb">
-          <Icon aria-hidden="true" className="ui-icon" name="android" />
-        </div>
-        <div className="device-overview-copy">
-          <strong>
-            {snapshot.manufacturer} {snapshot.model}
-          </strong>
-          <span>{serial}</span>
-        </div>
-        <dl>
-          <div>
-            <dt>ANDROID</dt>
-            <dd>{snapshot.androidVersion}</dd>
+  return (
+    <section className="space-y-4 p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6">
+      <section className="phone-section-card space-y-3.5 p-4">
+        <div className="flex items-center gap-3">
+          <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-600 text-white shadow-md">
+            <Icon aria-hidden="true" className="ui-icon text-xl" name="android" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <strong className="block truncate text-sm font-semibold">
+              {snapshot.manufacturer !== "—" ? `${snapshot.manufacturer} ` : ""}
+              {snapshot.model}
+            </strong>
+            <span className="block truncate font-mono text-[11px] text-muted-foreground">
+              {serial}
+            </span>
           </div>
-          <div>
-            <dt>BATTERY</dt>
-            <dd>
-              <span className="block">{snapshot.batteryLevel}</span>
-              <span className="block text-[10px] text-muted-foreground">
-                {snapshot.batteryStatus}
+          <Button
+            variant="outline"
+            size="icon"
+            className="size-9 shrink-0 rounded-full"
+            onClick={onRefresh}
+            disabled={Boolean(pending)}
+            aria-label="刷新设备状态"
+            title={pending || "刷新状态"}
+            type="button"
+          >
+            <RefreshCw className={`size-4 ${pending ? "animate-spin" : ""}`} />
+          </Button>
+        </div>
+
+        {hasBattery ? (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-muted-foreground">电池 · {snapshot.batteryStatus}</span>
+              <span className="font-mono font-medium tabular-nums">
+                {snapshot.batteryLevel}
               </span>
-            </dd>
+            </div>
+            <div className="phone-battery-bar" aria-hidden="true">
+              <div
+                className={`phone-battery-fill ${
+                  snapshot.batteryStatus === "充电中"
+                    ? "is-charging"
+                    : lowBattery
+                      ? "is-low"
+                      : ""
+                }`}
+                style={{ width: `${Math.min(100, Math.max(4, batteryNum))}%` }}
+              />
+            </div>
           </div>
-          <div>
-            <dt>DISPLAY</dt>
-            <dd>{snapshot.resolution}</dd>
+        ) : null}
+
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          <div className="rounded-xl bg-muted/60 px-3 py-2">
+            <span className="block text-[10px] text-muted-foreground">系统版本</span>
+            <strong className="mt-0.5 block font-mono text-xs font-semibold">
+              Android {snapshot.androidVersion}
+            </strong>
           </div>
-        </dl>
+          <div className="rounded-xl bg-muted/60 px-3 py-2">
+            <span className="block text-[10px] text-muted-foreground">屏幕分辨率</span>
+            <strong className="mt-0.5 block font-mono text-xs font-semibold">
+              {snapshot.resolution}
+            </strong>
+          </div>
+        </div>
       </section>
 
-      <section className="control-groups">
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {CONTROL_GROUPS.map((group) => (
-          <div className="control-group" key={group.title}>
-            <span>{group.title}</span>
-            <div>
+          <div
+            className="phone-section-card space-y-2.5 p-3.5"
+            key={group.title}
+          >
+            <span className="block px-1 text-xs font-semibold text-muted-foreground">
+              {group.title}
+            </span>
+            <div className="grid grid-cols-3 gap-2">
               {group.actions.map((action) => (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-auto min-h-20 flex-col gap-2 px-1 py-3 text-xs"
+                <button
+                  className="phone-cc-tile"
                   key={action.label}
                   onClick={() => onCommand(action.label, action.command)}
                   disabled={Boolean(pending)}
@@ -183,21 +181,20 @@ export function ControlsView({
                 >
                   <Icon
                     aria-hidden="true"
-                    className="ui-icon"
+                    className="ui-icon text-primary"
                     name={action.icon}
                   />
                   <span>{action.label}</span>
-                </Button>
+                </button>
               ))}
             </div>
           </div>
         ))}
       </section>
 
-      <section className="control-wide-actions">
-        <Button
-          variant="outline"
-          size="sm"
+      <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <button
+          className="phone-cc-wide-tile"
           onClick={() =>
             onCommand("展开通知栏", [
               "cmd",
@@ -208,44 +205,56 @@ export function ControlsView({
           disabled={Boolean(pending)}
           type="button"
         >
-          <Icon aria-hidden="true" className="ui-icon" name="notifications" />
-          <span>
-            <strong>通知栏</strong>
-            <small>展开设备通知</small>
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-sm">
+            <Icon aria-hidden="true" className="ui-icon" name="notifications" />
           </span>
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
+          <span className="min-w-0">
+            <strong className="block text-xs font-semibold">通知栏</strong>
+            <small className="block text-[11px] text-muted-foreground">
+              展开设备通知
+            </small>
+          </span>
+        </button>
+
+        <button
+          className="phone-cc-wide-tile"
           onClick={() =>
             onCommand("展开快捷设置", ["cmd", "statusbar", "expand-settings"])
           }
           disabled={Boolean(pending)}
           type="button"
         >
-          <Icon aria-hidden="true" className="ui-icon" name="instant_mix" />
-          <span>
-            <strong>快捷设置</strong>
-            <small>打开系统控制面板</small>
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-indigo-400 to-purple-600 text-white shadow-sm">
+            <Icon aria-hidden="true" className="ui-icon" name="instant_mix" />
           </span>
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
+          <span className="min-w-0">
+            <strong className="block text-xs font-semibold">快捷设置</strong>
+            <small className="block text-[11px] text-muted-foreground">
+              系统控制面板
+            </small>
+          </span>
+        </button>
+
+        <button
+          className="phone-cc-wide-tile"
           onClick={onScreenshot}
           disabled={Boolean(pending)}
           type="button"
         >
-          <Icon
-            aria-hidden="true"
-            className="ui-icon"
-            name="screenshot_monitor"
-          />
-          <span>
-            <strong>设备截图</strong>
-            <small>保存 PNG 到电脑</small>
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-600 text-white shadow-sm">
+            <Icon
+              aria-hidden="true"
+              className="ui-icon"
+              name="screenshot_monitor"
+            />
           </span>
-        </Button>
+          <span className="min-w-0">
+            <strong className="block text-xs font-semibold">设备截图</strong>
+            <small className="block text-[11px] text-muted-foreground">
+              保存 PNG 到电脑
+            </small>
+          </span>
+        </button>
       </section>
     </section>
   );
