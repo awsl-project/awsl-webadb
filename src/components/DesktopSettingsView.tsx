@@ -4,9 +4,11 @@ import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
 
+export type WallpaperId = "ocean" | "mist" | "night" | "sunset" | "forest";
+
 export interface DesktopPreferences {
   theme: "system" | "dark" | "light";
-  wallpaper: "ocean" | "mist" | "night";
+  wallpaper: WallpaperId;
   iconSize: "compact" | "standard" | "large";
   reduceMotion: boolean;
 }
@@ -17,11 +19,37 @@ interface DesktopSettingsViewProps {
   onReset: () => void;
 }
 
-const WALLPAPERS = [
-  { id: "ocean", label: "蓝调", color: "#4078f2" },
-  { id: "mist", label: "雾灰", color: "#a0a1a7" },
-  { id: "night", label: "深夜", color: "#282c34" },
-] as const;
+const WALLPAPERS: ReadonlyArray<{
+  id: WallpaperId;
+  label: string;
+  preview: string;
+}> = [
+  {
+    id: "ocean",
+    label: "极光蓝海",
+    preview: "linear-gradient(135deg, #0ea5e9 0%, #2563eb 52%, #0f172a 100%)",
+  },
+  {
+    id: "mist",
+    label: "晨雾玉瓷",
+    preview: "linear-gradient(135deg, #94a3b8 0%, #64748b 50%, #334155 100%)",
+  },
+  {
+    id: "night",
+    label: "深邃星夜",
+    preview: "linear-gradient(135deg, #312e81 0%, #1e1b4b 50%, #090d16 100%)",
+  },
+  {
+    id: "sunset",
+    label: "落日琥珀",
+    preview: "linear-gradient(135deg, #f97316 0%, #db2777 52%, #1f1630 100%)",
+  },
+  {
+    id: "forest",
+    label: "森野翠影",
+    preview: "linear-gradient(135deg, #10b981 0%, #0d9488 52%, #0a201c 100%)",
+  },
+];
 
 const THEMES = [
   { id: "system", label: "跟随系统", icon: "contrast" },
@@ -71,8 +99,8 @@ export function DesktopSettingsView({
           ))}
         </ToggleGroup>
       </section>
-      <section className="space-y-3" aria-label="桌面背景">
-        <h2 className="m-0 text-sm font-medium">桌面背景</h2>
+      <section className="space-y-3" aria-label="桌面壁纸">
+        <h2 className="m-0 text-sm font-medium">桌面壁纸</h2>
         <ToggleGroup
           type="single"
           variant="outline"
@@ -82,23 +110,23 @@ export function DesktopSettingsView({
             if (value)
               onChange({
                 ...preferences,
-                wallpaper: value as DesktopPreferences["wallpaper"],
+                wallpaper: value as WallpaperId,
               });
           }}
-          className="grid w-full grid-cols-3"
-          aria-label="桌面背景"
+          className="grid w-full grid-cols-2 sm:grid-cols-3"
+          aria-label="桌面壁纸"
         >
           {WALLPAPERS.map((wallpaper) => (
             <ToggleGroupItem
               key={wallpaper.id}
               value={wallpaper.id}
-              className="h-12 gap-2 text-xs"
+              className="h-14 justify-start gap-2.5 px-3 text-xs"
             >
               <span
-                className="size-3 shrink-0 rounded-full border border-border"
-                style={{ background: wallpaper.color }}
+                className="size-6 shrink-0 rounded-lg border border-white/20 shadow-sm"
+                style={{ background: wallpaper.preview }}
               />
-              {wallpaper.label}
+              <span>{wallpaper.label}</span>
             </ToggleGroupItem>
           ))}
         </ToggleGroup>

@@ -122,10 +122,10 @@ export function DesktopWindow({
     const width = windowRef.current?.offsetWidth ?? 240;
     const height = windowRef.current?.offsetHeight ?? 120;
     const maxX = Math.max(window.innerWidth - width, 0);
-    const maxY = Math.max(window.innerHeight - height - 64, 0);
+    const maxY = Math.max(window.innerHeight - height - 52, 0);
     onMove(
       Math.min(Math.max(event.clientX - drag.offsetX, 0), maxX),
-      Math.min(Math.max(event.clientY - drag.offsetY, 64), Math.max(64, maxY)),
+      Math.min(Math.max(event.clientY - drag.offsetY, 52), Math.max(52, maxY)),
     );
   };
 

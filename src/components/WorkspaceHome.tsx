@@ -1,5 +1,6 @@
+import { memo, useEffect, useState } from "react";
+import { Link2, Plus, Search } from "lucide-react";
 import { appKey, appLabel } from "../../shared/apps";
-import { Grid2X2 } from "lucide-react";
 import type { InstalledApp, PanelView } from "../types";
 import { AppIcon } from "./AppIconImage";
 import { Button } from "./ui/button";
@@ -14,7 +15,54 @@ interface Props {
   onLaunch: (app: InstalledApp) => void;
 }
 
-export function WorkspaceHome({
+const HomeClockWidget = memo(function HomeClockWidget({
+  deviceName,
+  onConnect,
+}: {
+  deviceName?: string;
+  onConnect: () => void;
+}) {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const timeText = now.toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+  const dateText = now.toLocaleDateString("zh-CN", {
+    month: "long",
+    day: "numeric",
+    weekday: "long",
+  });
+
+  return (
+    <div className="phone-clock-hero">
+      <time className="phone-clock-time" dateTime={now.toISOString()}>
+        {timeText}
+      </time>
+      <div className="phone-clock-meta">
+        <span>{dateText}</span>
+        {!deviceName ? (
+          <button
+            type="button"
+            className="phone-clock-connect-pill"
+            onClick={onConnect}
+          >
+            <Link2 className="size-3" aria-hidden="true" />
+            <span>连接设备</span>
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+});
+
+export const WorkspaceHome = memo(function WorkspaceHome({
   deviceName,
   apps,
   pending,
@@ -24,62 +72,99 @@ export function WorkspaceHome({
   onLaunch,
 }: Props) {
   const size = {
-    compact: "size-11",
-    standard: "size-12 sm:size-14",
-    large: "size-16",
+    compact: "size-12",
+    standard: "size-14 sm:size-[60px]",
+    large: "size-16 sm:size-[68px]",
   }[iconSize];
+
   return (
-    <section
-      className="absolute inset-x-0 top-[var(--workspace-topbar-height)] bottom-0 z-[2] overflow-y-auto overscroll-contain pt-5 pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1.5rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] min-[901px]:px-8 min-[901px]:py-6"
-      aria-label="Android 工作台"
-    >
-      <div className="mx-auto max-w-6xl space-y-8">
-        <section aria-label="桌面应用" className="grid">
+    <section className="phone-home-scroll" aria-label="手机桌面">
+      <div className="phone-home-stage">
+        <HomeClockWidget
+          deviceName={deviceName}
+          onConnect={() => onOpen("connect")}
+        />
+
+        <button
+          type="button"
+          className="phone-search-pill"
+          onClick={() => onOpen("apps")}
+          aria-label="搜索或打开全部应用"
+        >
+          <Search className="size-4 shrink-0 opacity-70" aria-hidden="true" />
+          <span className="flex-1 truncate text-left text-xs sm:text-sm opacity-75">
+            {deviceName
+              ? "搜索手机应用、分身或快速启动…"
+              : "连接设备后可搜索全部应用"}
+          </span>
+          <kbd className="hidden rounded-md border border-current/15 bg-current/5 px-1.5 py-0.5 font-mono text-[10px] opacity-65 sm:inline-block">
+            /
+          </kbd>
+        </button>
+
+        <section aria-label="桌面应用" className="phone-app-section">
           {apps.length ? (
-            <div className="grid grid-cols-4 gap-1 sm:grid-cols-[repeat(auto-fill,minmax(90px,1fr))] sm:gap-2">
-              {apps.map((app) => (
-                <Button
-                  key={appKey(app)}
-                  variant="ghost"
-                  className="relative h-auto min-h-28 min-w-0 flex-col gap-2 px-1 py-3"
-                  onClick={() => onLaunch(app)}
-                  title={`${app.packageName} · 用户 ${app.userId}`}
-                  aria-label={`打开${appLabel(app)}`}
-                >
-                  <AppIcon
-                    name={app.name}
-                    src={app.iconUrl}
-                    className={size}
-                    userId={app.userId}
-                    running={runningPackages.has(appKey(app))}
-                  />
-                  <span className="w-full truncate text-center text-xs font-normal">
-                    {app.name === app.packageName
-                      ? app.packageName.split(".").at(-1)
-                      : app.name}
-                  </span>
-                </Button>
-              ))}
+            <div className="phone-app-grid">
+              {apps.map((app) => {
+                const key = appKey(app);
+                const isRunning = runningPackages.has(key);
+                const shortName =
+                  app.name === app.packageName
+                    ? app.packageName.split(".").at(-1)
+                    : app.name;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`phone-app-tile ${isRunning ? "is-running" : ""}`}
+                    onClick={() => onLaunch(app)}
+                    title={`${app.packageName} · 用户 ${app.userId}`}
+                    aria-label={`打开${appLabel(app)}`}
+                  >
+                    <AppIcon
+                      name={app.name}
+                      src={app.iconUrl}
+                      className={`phone-app-squircle ${size}`}
+                      userId={app.userId}
+                      running={isRunning}
+                    />
+                    <span className="phone-app-label">{shortName}</span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className="phone-app-tile phone-app-tile-add"
+                onClick={() => onOpen("apps")}
+                aria-label="添加应用到桌面"
+                title="管理桌面固定应用"
+              >
+                <span className={`phone-app-add-box ${size}`}>
+                  <Plus className="size-5 opacity-75" aria-hidden="true" />
+                </span>
+                <span className="phone-app-label opacity-75">添加应用</span>
+              </button>
             </div>
           ) : (
-            <div className="flex flex-wrap items-center gap-4 rounded-xl border border-dashed border-input p-5">
-              <Grid2X2 className="size-6 text-primary" />
-              <div className="min-w-0 flex-1">
+            <div className="phone-apps-empty">
+              <div className="phone-apps-empty-copy">
                 <strong className="text-sm font-medium">
                   {pending ||
-                    (deviceName ? "收藏常用应用" : "应用会显示在这里")}
+                    (deviceName ? "将常用应用放到主屏" : "主屏应用会显示在这里")}
                 </strong>
-                <p className="mt-1 mb-0 text-xs leading-relaxed text-muted-foreground">
+                <p className="mt-1 mb-0 text-xs opacity-70">
                   {deviceName
-                    ? "在应用中心将常用应用固定到桌面。"
-                    : "连接设备后即可浏览并打开应用。"}
+                    ? "打开底部「全部应用」，把常用 App 固定到手机桌面。"
+                    : "连接 Android 设备后，可像原生手机一样直接点击启动独立应用窗口。"}
                 </p>
               </div>
               <Button
                 variant="outline"
+                size="sm"
+                className="phone-connect-cta"
                 onClick={() => onOpen(deviceName ? "apps" : "connect")}
               >
-                {deviceName ? "添加应用" : "连接设备"}
+                {deviceName ? "打开全部应用" : "连接设备"}
               </Button>
             </div>
           )}
@@ -87,4 +172,4 @@ export function WorkspaceHome({
       </div>
     </section>
   );
-}
+});

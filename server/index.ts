@@ -13,6 +13,7 @@ import { AdbServerNodeTcpConnector } from "@yume-chan/adb-server-node-tcp";
 import express from "express";
 import { AndroidXml, readManifest } from "./android-xml";
 import { installAppSessions } from "./app-sessions";
+import { installDeviceApi } from "./device-api";
 import { AndroidResources } from "./android-resources";
 import { WebSocketServer } from "ws";
 
@@ -167,6 +168,7 @@ installAppSessions(
   resolve(production ? distDir : "public", "camera/webadb-camera.jar"),
   webPort,
 );
+installDeviceApi(app, adbClient);
 
 app.get("/api/health", async (_request, response) => {
   try {

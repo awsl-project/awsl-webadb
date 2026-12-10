@@ -1,10 +1,5 @@
 .app-shell,
-.screen-shell,
 .workspace,
-.content-panel,
-.screen-content-panel,
-.mirror-stage,
-.screen-layout,
 .mirror-display {
   min-height: 0;
   height: 100%;
@@ -20,27 +15,6 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
-}
-
-.content-panel,
-.screen-content-panel,
-.mirror-stage {
-  overflow: hidden;
-}
-
-.screen-content-panel,
-.screen-shell .mirror-stage {
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.screen-layout {
-  display: grid;
-  grid-template-columns: minmax(0, var(--screen-sidebar-width)) minmax(0, 1fr);
-  gap: 0;
 }
 
 .screen-sidebar {
@@ -78,57 +52,5 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  background:
-    radial-gradient(
-      circle at top right,
-      rgba(53, 95, 189, 0.06),
-      transparent 24%
-    ),
-    var(--utility-page-bg);
-}
-
-.utility-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.utility-title-block {
-  display: grid;
-  gap: 8px;
-}
-
-.utility-head strong {
-  display: block;
-  font-size: 1.12rem;
-  letter-spacing: -0.02em;
-}
-
-.utility-grid {
-  min-height: 0;
-  display: grid;
-  align-content: start;
-}
-
-.utility-card {
-  min-height: 0;
-  padding: 16px;
-}
-
-.empty-state,
-.utility-empty {
-  color: var(--muted);
-  line-height: 1.5;
-}
-
-.utility-empty {
-  min-height: 160px;
-  display: grid;
-  place-items: center;
-  padding: 18px;
-  text-align: center;
-  border-radius: 24px;
-  background: rgba(255, 255, 255, 0.72);
-  border: 1px dashed rgba(53, 95, 189, 0.2);
+  background: var(--utility-page-bg);
 }

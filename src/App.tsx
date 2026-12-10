@@ -7,6 +7,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -35,19 +36,28 @@ import { cn } from "./lib/utils";
 import { reloginHref } from "./lib/device-health";
 import { formatError } from "./utils";
 
-import type { DesktopPreferences } from "./components/DesktopSettingsView";
+import type {
+  DesktopPreferences,
+  WallpaperId,
+} from "./components/DesktopSettingsView";
 
 import {
   DesktopWindow,
   type DesktopWindowState,
 } from "./components/DesktopWindow";
-import { FilesView } from "./components/FilesView";
-import { MirrorSidebar, MirrorDisplay } from "./components/MirrorView";
+import { MirrorDisplay, MirrorSidebar } from "./components/MirrorView";
 import { Toast } from "./components/Toast";
 import { UploadDialog } from "./components/UploadDialog";
 
 import { WorkspaceHome } from "./components/WorkspaceHome";
-import { WorkspaceToolbar } from "./components/WorkspaceToolbar";
+import { PhoneStatusBar } from "./components/PhoneStatusBar";
+import { PhoneDock } from "./components/PhoneDock";
+
+const FilesView = lazy(() =>
+  import("./components/FilesView").then((module) => ({
+    default: module.FilesView,
+  })),
+);
 
 const ControlsView = lazy(() =>
   import("./components/ControlsView").then((module) => ({
@@ -196,8 +206,10 @@ function readDesktopPreferences() {
       theme: ["system", "dark", "light"].includes(stored.theme ?? "")
         ? (stored.theme as DesktopPreferences["theme"])
         : DEFAULT_DESKTOP_PREFERENCES.theme,
-      wallpaper: ["ocean", "mist", "night"].includes(stored.wallpaper ?? "")
-        ? (stored.wallpaper as DesktopPreferences["wallpaper"])
+      wallpaper: ["ocean", "mist", "night", "sunset", "forest"].includes(
+        stored.wallpaper ?? "",
+      )
+        ? (stored.wallpaper as WallpaperId)
         : DEFAULT_DESKTOP_PREFERENCES.wallpaper,
       iconSize: ["compact", "standard", "large"].includes(stored.iconSize ?? "")
         ? (stored.iconSize as DesktopPreferences["iconSize"])
@@ -291,9 +303,32 @@ export default function App() {
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute(
         "content",
-        resolvedTheme === "dark" ? "#282c34" : "#fafafa",
+        resolvedTheme === "dark" ? "#0f172a" : "#eef6ff",
       );
   }, [resolvedTheme]);
+
+  useEffect(() => {
+    const onGlobalKeyDown = (event: KeyboardEvent) => {
+      const target = event.target;
+      const inEditable =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLElement && target.isContentEditable);
+      if (inEditable) return;
+      if (
+        (event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey) ||
+        (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey))
+      ) {
+        event.preventDefault();
+        setSystemCameraOpen(false);
+        setSystemPanel(null);
+        setLauncherOpen(true);
+        setPanelView("apps");
+      }
+    };
+    window.addEventListener("keydown", onGlobalKeyDown);
+    return () => window.removeEventListener("keydown", onGlobalKeyDown);
+  }, []);
 
   const { toasts, showToast, dismissToast } = useToast();
 
@@ -522,24 +557,27 @@ export default function App() {
     [appWindows.closePackage, apps.stopApp],
   );
 
-  const isBusy =
-    Boolean(devicesHook.pendingAction) || Boolean(mirror.mirrorPending);
   const selectedDeviceName =
     devicesHook.selectedDevice?.model ?? devicesHook.selectedDevice?.serial;
-  const defaultDesktopApps = getDefaultDesktopApps(apps.apps);
-  const currentDesktopPackages = new Set(
-    desktopPackages ?? defaultDesktopApps.map(appKey),
+  const defaultDesktopApps = useMemo(
+    () => getDefaultDesktopApps(apps.apps),
+    [apps.apps],
+  );
+  const currentDesktopPackages = useMemo(
+    () => new Set(desktopPackages ?? defaultDesktopApps.map(appKey)),
+    [desktopPackages, defaultDesktopApps],
   );
   useEffect(() => {
     void apps.loadMetadata(
       launcherOpen ? apps.apps.map(appKey) : [...currentDesktopPackages],
     );
-  }, [apps.apps, apps.loadMetadata, launcherOpen, desktopPackages]);
+  }, [apps.apps, apps.loadMetadata, launcherOpen, currentDesktopPackages]);
 
   const mirrorContent = (
     <div className="mirror-window-layout">
       <aside className="screen-sidebar">
-        <MirrorSidebar
+        <Suspense fallback={null}>
+          <MirrorSidebar
           onEnterFullscreen={() => {
             mirror.setMirrorQualityMenuOpen(false);
             mirrorFullscreen.toggleFullscreen();
@@ -568,8 +606,9 @@ export default function App() {
           onControlCommand={(label, command) =>
             void controls.runControl(label, command)
           }
-          onScreenshot={() => void controls.captureScreenshot()}
-        />
+            onScreenshot={() => void controls.captureScreenshot()}
+          />
+        </Suspense>
       </aside>
       <MirrorDisplay
         canvasRef={mirror.canvasRef}
@@ -647,21 +686,29 @@ export default function App() {
     ),
     mirror: mirrorContent,
     files: (
-      <FilesView
-        selectedDevice={devicesHook.selectedDevice}
-        filesPath={files.filesPath}
-        filesEntries={files.filesEntries}
-        filesPending={files.filesPending}
-        filesError={files.filesError}
-        transferProgress={files.transferProgress}
-        onConnect={() => focusWindow("connect")}
-        setFileUploadDialogOpen={files.setFileUploadDialogOpen}
-        uploadInputRef={files.uploadInputRef}
-        onRefresh={files.refreshFiles}
-        onOpen={files.openFileEntry}
-        onDownload={files.downloadFileEntry}
-        onUpload={files.uploadFiles}
-      />
+      <Suspense
+        fallback={
+          <div className="grid min-h-40 place-items-center text-sm text-muted-foreground">
+            正在加载文件管理…
+          </div>
+        }
+      >
+        <FilesView
+          selectedDevice={devicesHook.selectedDevice}
+          filesPath={files.filesPath}
+          filesEntries={files.filesEntries}
+          filesPending={files.filesPending}
+          filesError={files.filesError}
+          transferProgress={files.transferProgress}
+          onConnect={() => focusWindow("connect")}
+          setFileUploadDialogOpen={files.setFileUploadDialogOpen}
+          uploadInputRef={files.uploadInputRef}
+          onRefresh={files.refreshFiles}
+          onOpen={files.openFileEntry}
+          onDownload={files.downloadFileEntry}
+          onUpload={files.uploadFiles}
+        />
+      </Suspense>
     ),
     connect: (
       <ConnectView
@@ -1000,13 +1047,47 @@ export default function App() {
     </DesktopWindow>
   ));
 
-  const desktopApps = desktopPackages
-    ? desktopPackages
-        .map((packageName) =>
-          apps.apps.find((app) => appKey(app) === packageName),
-        )
-        .filter((app): app is InstalledApp => Boolean(app))
-    : defaultDesktopApps;
+  const desktopApps = useMemo(
+    () =>
+      desktopPackages
+        ? desktopPackages
+            .map((packageName) =>
+              apps.apps.find((app) => appKey(app) === packageName),
+            )
+            .filter((app): app is InstalledApp => Boolean(app))
+        : defaultDesktopApps,
+    [desktopPackages, apps.apps, defaultDesktopApps],
+  );
+
+  const handleShowDesktop = useCallback(() => {
+    appWindows.minimizeAll();
+    setFileWindow((current) => ({ ...current, minimized: true }));
+    setMirrorWindow((current) => ({ ...current, minimized: true }));
+    setLauncherOpen(false);
+    setSystemPanel(null);
+    setSystemCameraOpen(false);
+  }, [appWindows.minimizeAll]);
+
+  const handleQuickControl = useCallback(
+    (label: string, command: readonly string[]) => {
+      void controls.runControl(label, command);
+    },
+    [controls.runControl],
+  );
+
+  const handleQuickScreenshot = useCallback(() => {
+    void controls.captureScreenshot();
+  }, [controls.captureScreenshot]);
+
+  const activeDockView: PanelView | undefined = launcherOpen
+    ? "apps"
+    : (systemPanel ??
+      (!appWindows.activeId && !mirrorWindow.minimized && mirrorWindow.open
+        ? "mirror"
+        : !appWindows.activeId && !fileWindow.minimized && fileWindow.open
+          ? "files"
+          : undefined));
+
   return (
     <main
       className={`app-shell ${isMobileLayout ? "mobile-shell" : "desktop-shell"} ${desktopPreferences.reduceMotion ? "reduce-motion" : ""}`}
@@ -1025,53 +1106,21 @@ export default function App() {
       }}
     >
       <section className="desktop-workspace dex-desktop">
-        <header className="dex-topbar inset-x-0 top-0 grid h-[var(--workspace-topbar-height)] grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 pt-[calc(0.5rem+env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))] pb-2 pl-[max(1rem,env(safe-area-inset-left))] min-[901px]:grid-cols-[auto_1fr_auto] min-[901px]:gap-x-6 min-[901px]:px-8 min-[901px]:pt-[env(safe-area-inset-top)] min-[901px]:pb-0">
-          <Button
-            variant="unstyled"
-            size="unstyled"
-            className="desk-brand mr-0"
-            onClick={() => {
-              appWindows.minimizeAll();
-              setFileWindow((current) => ({ ...current, minimized: true }));
-              setMirrorWindow((current) => ({ ...current, minimized: true }));
-              setLauncherOpen(false);
-              setSystemPanel(null);
-            }}
-            type="button"
-            aria-label="显示桌面"
-          >
-            <img className="brand-mark" src="/brand-mark.svg" alt="" width="32" height="32" />
-            <strong className="hidden min-[500px]:block">
-              WebADB<span className="hidden sm:inline">Desk</span>
-            </strong>
-          </Button>
-          <WorkspaceToolbar
-            deviceName={selectedDeviceName ?? undefined}
-            snapshot={controls.snapshot}
-            connectionError={connectionError?.kind}
-            camera={appWindows.camera}
-            onOpenCamera={openSystemCamera}
-            cameraOpen={systemCameraOpen}
-            activeView={
-              launcherOpen
-                ? "apps"
-                : (systemPanel ??
-                  (!appWindows.activeId &&
-                  !mirrorWindow.minimized &&
-                  mirrorWindow.open
-                    ? "mirror"
-                    : !appWindows.activeId &&
-                        !fileWindow.minimized &&
-                        fileWindow.open
-                      ? "files"
-                      : undefined))
-            }
-            onOpen={focusWindow}
-          />
-        </header>
+        <PhoneStatusBar
+          deviceName={selectedDeviceName ?? undefined}
+          snapshot={controls.snapshot}
+          connectionError={connectionError?.kind}
+          camera={appWindows.camera}
+          controlPending={controls.controlsPending}
+          onShowDesktop={handleShowDesktop}
+          onOpenCamera={openSystemCamera}
+          onOpen={focusWindow}
+          onQuickControl={handleQuickControl}
+          onQuickScreenshot={handleQuickScreenshot}
+        />
         {connectionError ? (
           <div
-            className="connection-banner top-[calc(var(--workspace-topbar-height)+8px)]"
+            className="connection-banner"
             data-relogin={connectionError.kind === "login" ? "" : undefined}
             role="status"
           >
@@ -1106,6 +1155,27 @@ export default function App() {
           iconSize={desktopPreferences.iconSize}
           onOpen={focusWindow}
           onLaunch={handleLaunchApp}
+        />
+
+        <PhoneDock
+          activeView={activeDockView}
+          camera={appWindows.camera}
+          cameraOpen={systemCameraOpen}
+          openApps={appWindows.windows}
+          activeAppId={appWindows.activeId}
+          onOpen={focusWindow}
+          onOpenCamera={openSystemCamera}
+          onFocusApp={(id) => {
+            setSystemCameraOpen(false);
+            setLauncherOpen(false);
+            setSystemPanel(null);
+            const target = appWindows.windows.find((w) => w.id === id);
+            if (target && appWindows.activeId === id && !target.minimized) {
+              appWindows.minimizeWindow(id);
+            } else {
+              appWindows.focusWindow(id);
+            }
+          }}
         />
 
         <DesktopWindow

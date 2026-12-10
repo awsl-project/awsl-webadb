@@ -922,6 +922,47 @@ export function installAppSessions(
           const [x, y] = point(action.x, action.y);
           await touch(0, x, y);
           await touch(1, x, y);
+        } else if (action.type === "longPress") {
+          const [x, y] = point(action.x, action.y);
+          const duration = integer(action.duration ?? 600, 100, 5000);
+          await touch(0, x, y);
+          try {
+            await new Promise((resolve) => setTimeout(resolve, duration));
+          } finally {
+            await touch(1, x, y);
+          }
+        } else if (action.type === "scroll") {
+          const direction = String(action.direction ?? "");
+          if (!["up", "down", "left", "right"].includes(direction)) {
+            throw new Error("scroll 方向应为 up、down、left 或 right");
+          }
+          const duration = integer(action.duration ?? 300, 50, 3000);
+          const cx = Math.floor(session.width / 2);
+          const cy = Math.floor(session.height / 2);
+          const dx = Math.floor(session.width * 0.32);
+          const dy = Math.floor(session.height * 0.32);
+          const coords: Record<string, [number, number, number, number]> = {
+            up: [cx, Math.min(session.height - 1, cy + dy), cx, Math.max(0, cy - dy)],
+            down: [cx, Math.max(0, cy - dy), cx, Math.min(session.height - 1, cy + dy)],
+            left: [Math.min(session.width - 1, cx + dx), cy, Math.max(0, cx - dx), cy],
+            right: [Math.max(0, cx - dx), cy, Math.min(session.width - 1, cx + dx), cy],
+          };
+          const [x, y, endX, endY] = coords[direction]!;
+          await touch(0, x, y);
+          try {
+            for (let step = 1; step <= 12; step++) {
+              await new Promise((resolve) =>
+                setTimeout(resolve, duration / 12),
+              );
+              await touch(
+                2,
+                x + ((endX - x) * step) / 12,
+                y + ((endY - y) * step) / 12,
+              );
+            }
+          } finally {
+            await touch(1, endX, endY);
+          }
         } else if (action.type === "swipe") {
           const [x, y] = point(action.x, action.y);
           const [endX, endY] = point(action.endX, action.endY);
