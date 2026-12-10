@@ -112,7 +112,7 @@ async function fixture(
     openCameraFile,
   };
   const app = express();
-  const dispose = installAppSessions(
+  const { dispose } = installAppSessions(
     app,
     client as unknown as AdbServerClient,
     "public/camera/webadb-camera.jar",

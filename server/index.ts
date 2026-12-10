@@ -16,6 +16,7 @@ import { installAppSessions } from "./app-sessions";
 import { installDeviceApi } from "./device-api";
 import { AndroidResources } from "./android-resources";
 import { WebSocketServer } from "ws";
+import { MICROPHONE_PACKET_BYTES } from "../shared/microphone";
 
 import {
   PACKAGE_PATTERN,
@@ -92,6 +93,10 @@ const bridge = new WebSocketServer({
   perMessageDeflate: false,
   maxPayload: 16 * 1024 * 1024,
 });
+const microphoneBridge = new WebSocketServer({
+  noServer: true,
+  maxPayload: MICROPHONE_PACKET_BYTES,
+});
 
 function toInteger(value: string | undefined, fallback: number) {
   if (!value) {
@@ -162,7 +167,7 @@ app.get("/camera-test.html", async (_req, res) =>
       ),
     ),
 );
-installAppSessions(
+const { streamMicrophone } = installAppSessions(
   app,
   adbClient,
   resolve(production ? distDir : "public", "camera/webadb-camera.jar"),
@@ -769,7 +774,17 @@ bridge.on("connection", (webSocket) => {
 
 server.on("upgrade", (request, socket, head) => {
   const url = new URL(request.url ?? "/", "http://localhost");
-  if (url.pathname !== "/ws/adb" || !acceptsOrigin(request.headers, true)) {
+  if (!acceptsOrigin(request.headers, true)) {
+    socket.destroy();
+    return;
+  }
+  if (url.pathname === "/ws/microphone") {
+    microphoneBridge.handleUpgrade(request, socket, head, (webSocket) => {
+      void streamMicrophone(webSocket, url.searchParams.get("sessionId") ?? "");
+    });
+    return;
+  }
+  if (url.pathname !== "/ws/adb") {
     socket.destroy();
     return;
   }

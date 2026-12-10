@@ -20,6 +20,7 @@ import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
+import android.os.Looper;
 import android.view.Surface;
 import java.io.DataInputStream;
 import java.io.EOFException;
@@ -48,6 +49,8 @@ public final class CameraServer implements AutoCloseable {
     private VirtualDisplay display;
     private VirtualCamera front;
     private VirtualCamera back;
+    private MicrophoneInput microphone;
+    private int microphoneDisplayId;
     private final int cameraWidth;
     private final int cameraHeight;
     private String associationMac;
@@ -58,6 +61,12 @@ public final class CameraServer implements AutoCloseable {
         this.cameraWidth = cameraWidth;
         this.cameraHeight = cameraHeight;
         displayThread.start();
+    }
+
+    private void stopMicrophone() {
+        MicrophoneInput input = microphone;
+        microphone = null;
+        if (input != null) input.close();
     }
 
     private static void command(String... args) throws Exception {
@@ -377,12 +386,31 @@ public final class CameraServer implements AutoCloseable {
                             }
                         }
                         send(output, new JSONObject().put("type", "displayFrame").put("jpeg", encoded));
+                    } else if (request.getString("type").equals("startMicrophone")) {
+                        int id = request.getInt("displayId");
+                        VirtualDisplay target = displays.get(id);
+                        String socketName = request.getString("socketName");
+                        if (target == null || !socketName.matches("webadb-mic-[a-f0-9-]{36}"))
+                            throw new IllegalArgumentException("无效的麦克风会话");
+                        stopMicrophone();
+                        try {
+                            microphone = new MicrophoneInput(device, target, socketName);
+                            microphoneDisplayId = id;
+                        } catch (LinkageError error) {
+                            throw new IllegalStateException("此 Android 系统不支持虚拟麦克风", error);
+                        }
+                        send(output, new JSONObject().put("type", "microphone"));
+                    } else if (request.getString("type").equals("stopMicrophone")) {
+                        stopMicrophone();
+                        send(output, new JSONObject().put("type", "microphone"));
                     } else if (request.getString("type").equals("releaseDisplay")) {
-                        android.hardware.input.VirtualTouchscreen touchscreen = touchscreens.remove(request.getInt("displayId"));
+                        int id = request.getInt("displayId");
+                        if (id == microphoneDisplayId) stopMicrophone();
+                        android.hardware.input.VirtualTouchscreen touchscreen = touchscreens.remove(id);
                         if (touchscreen != null) touchscreen.close();
-                        VirtualDisplay removed = displays.remove(request.getInt("displayId"));
+                        VirtualDisplay removed = displays.remove(id);
                         if (removed != null) removed.release();
-                        android.media.ImageReader removedReader = displayReaders.remove(request.getInt("displayId"));
+                        android.media.ImageReader removedReader = displayReaders.remove(id);
                         if (removedReader != null) {
                             removedReader.close();
                             synchronized (displayFrames) {
@@ -435,6 +463,7 @@ public final class CameraServer implements AutoCloseable {
 
     @Override public void close() {
         if (!closed.compareAndSet(false, true)) return;
+        try { stopMicrophone(); } catch (RuntimeException ignored) {}
         automation.close();
         if (device != null && device.getDeviceId() > 0) {
             for (String packageName : cameraPermissions) {
@@ -490,8 +519,23 @@ public final class CameraServer implements AutoCloseable {
         if (width < 320 || height < 320 || width > 2560 || height > 2560) {
             throw new IllegalArgumentException("应用显示尺寸无效");
         }
-        try (LocalServerSocket listener = new LocalServerSocket(args[0]);
-                CameraServer server = new CameraServer(Probe.context(), cameraWidth, cameraHeight)) {
+        Context context = Probe.context();
+        new Thread(() -> {
+            try {
+                run(context, args[0], width, height, args[3].equals("camera"), cameraWidth, cameraHeight);
+            } catch (Exception error) {
+                error.printStackTrace();
+                System.exit(1);
+            }
+            System.exit(0);
+        }, "webadb-control").start();
+        Looper.loop();
+    }
+
+    private static void run(Context context, String socketName, int width, int height,
+            boolean withCamera, int cameraWidth, int cameraHeight) throws Exception {
+        try (LocalServerSocket listener = new LocalServerSocket(socketName);
+                CameraServer server = new CameraServer(context, cameraWidth, cameraHeight)) {
             Runtime.getRuntime().addShutdownHook(new Thread(server::close, "webadb-cleanup"));
             System.out.println("WEBADB_CAMERA_LISTENING");
             Thread watchdog = new Thread(() -> {
@@ -499,8 +543,7 @@ public final class CameraServer implements AutoCloseable {
             });
             watchdog.setDaemon(true);
             watchdog.start();
-            try (LocalSocket socket = listener.accept()) { server.serve(socket, width, height, args[3].equals("camera")); }
+            try (LocalSocket socket = listener.accept()) { server.serve(socket, width, height, withCamera); }
         }
-        System.exit(0);
     }
 }
