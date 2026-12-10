@@ -14,6 +14,7 @@
 @import "./one-half-theme.css" layer(legacy);
 @import "./workspace.css" layer(legacy);
 @import "./phone-home.css";
+@import "./phone-sheets.css";
 
 .ios-pwa-status-strip {
   display: none;

@@ -1,3 +1,4 @@
+import { RefreshCw } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "./ui/tabs";
 import { Icon } from "@/components/Icon";
 import { Button } from "@/components/ui/button";
@@ -71,16 +72,18 @@ export function ConnectView({
     paused: "已暂停自动重连",
     unauthorized: "需要授权 · 请在手机上确认或重新配对",
   };
+
   const actions = (
     address: string,
     saved?: RememberedDevice,
     online = false,
   ) => (
-    <div className="flex flex-wrap items-center gap-2 px-1 py-1">
+    <div className="flex flex-wrap items-center gap-1.5 pt-1">
       {!saved && online && (
         <Button
           size="sm"
           variant="outline"
+          className="h-8 rounded-full text-xs"
           disabled={busy}
           onClick={() => void onManage("remember", address)}
         >
@@ -91,6 +94,7 @@ export function ConnectView({
         <Button
           size="sm"
           variant="ghost"
+          className="h-8 rounded-full text-xs"
           disabled={busy}
           onClick={() => void onManage("forget", address)}
         >
@@ -101,6 +105,7 @@ export function ConnectView({
         <Button
           size="sm"
           variant="ghost"
+          className="h-8 rounded-full text-xs"
           disabled={busy}
           onClick={() => void onManage("disconnect", address)}
         >
@@ -111,6 +116,7 @@ export function ConnectView({
         <Button
           size="sm"
           variant="outline"
+          className="h-8 rounded-full text-xs"
           disabled={busy}
           onClick={() => void onConnect(address)}
         >
@@ -121,33 +127,36 @@ export function ConnectView({
   );
 
   return (
-    <section className="utility-page connect-page">
-      <header className="connection-heading">
+    <section className="space-y-4 p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6">
+      <div className="flex items-center justify-between gap-3">
         <div>
-          <span className="apps-eyebrow">DEVICE CONNECTION</span>
-          <h1>连接你的 Android</h1>
-          <p>一根数据线，或同一个无线网络。</p>
+          <h1 className="m-0 text-base font-semibold tracking-tight">
+            连接你的 Android
+          </h1>
+          <p className="mt-0.5 mb-0 text-xs text-muted-foreground">
+            支持 USB 数据线或同一局域网下的无线调试。
+          </p>
         </div>
         <Button
-          variant="unstyled"
-          size="unstyled"
-          className="ghost-button icon-only-button"
+          variant="outline"
+          size="icon"
+          className="size-9 shrink-0 rounded-full"
           onClick={onRefresh}
           disabled={refreshing}
           aria-label="刷新设备"
           type="button"
         >
-          <Icon
-            aria-hidden="true"
-            className={`ui-icon ${refreshing ? "spinning" : ""}`}
-            name="refresh"
-          />
+          <RefreshCw className={`size-4 ${refreshing ? "animate-spin" : ""}`} />
         </Button>
-      </header>
+      </div>
+
       {connectionError ? (
-        <div className="inline-error" role="alert">
-          <Icon aria-hidden="true" className="ui-icon" name="cloud_off" />
-          <span>{connectionError.message}</span>
+        <div
+          className="flex items-center gap-2.5 rounded-2xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+          role="alert"
+        >
+          <Icon aria-hidden="true" className="ui-icon shrink-0" name="cloud_off" />
+          <span className="flex-1">{connectionError.message}</span>
           {connectionError.kind === "login" ? (
             <Button variant="link" size="xs" asChild>
               <a href={reloginHref} target="_top">
@@ -157,188 +166,218 @@ export function ConnectView({
           ) : null}
         </div>
       ) : null}
+
       <Tabs
         value={tab}
         onValueChange={(value) => setTab(value as typeof tab)}
-        className="gap-5"
+        className="gap-4"
       >
-        <TabsList className="w-full" aria-label="连接方式">
-          <TabsTrigger value="devices">
+        <TabsList className="w-full rounded-2xl p-1" aria-label="连接方式">
+          <TabsTrigger value="devices" className="rounded-xl">
             <Icon name="usb" />
-            设备列表{" "}
-            <span>
+            设备列表
+            <span className="rounded-full bg-current/10 px-1.5 font-mono text-[11px]">
               {devices.length +
                 missing.length +
                 Number(Boolean(selectedMissing))}
             </span>
           </TabsTrigger>
-          <TabsTrigger value="wireless">
+          <TabsTrigger value="wireless" className="rounded-xl">
             <Icon name="wifi" />
             无线连接
           </TabsTrigger>
         </TabsList>
+
         {tab === "devices" ? (
-          <TabsContent value="devices">
-            <div className="connect-device-list">
+          <TabsContent value="devices" className="space-y-4">
+            <div className="grid gap-2.5">
               {devices.map((device) => {
                 const saved = remembered.find(
                   (r) => r.address === device.serial,
                 );
+                const selected =
+                  device.transportId.toString() === selectedTransportId;
+                const network = isNetworkDevice(device.serial);
                 return (
                   <div
-                    className="grid gap-1"
+                    className={`phone-section-card p-3.5 transition-colors ${
+                      selected ? "border-primary/60 ring-2 ring-primary/15" : ""
+                    }`}
                     key={device.transportId.toString()}
                   >
-                    <Button
-                      variant="unstyled"
-                      size="unstyled"
-                      className={`device-card ${device.transportId.toString() === selectedTransportId ? "selected" : ""}`}
+                    <button
+                      type="button"
+                      className="flex w-full cursor-pointer items-center gap-3 border-0 bg-transparent p-0 text-left text-foreground disabled:cursor-not-allowed disabled:opacity-65"
                       onClick={() => onSelectDevice(device)}
                       disabled={device.state !== "device" || busy}
-                      aria-pressed={
-                        device.transportId.toString() === selectedTransportId
-                      }
-                      type="button"
+                      aria-pressed={selected}
                     >
-                      <div className="device-card-top">
+                      <span
+                        className={`grid size-10 shrink-0 place-items-center rounded-xl text-white shadow-sm ${
+                          network
+                            ? "bg-gradient-to-br from-sky-400 to-blue-600"
+                            : "bg-gradient-to-br from-emerald-400 to-teal-600"
+                        }`}
+                      >
                         <Icon
                           aria-hidden="true"
-                          className="device-card-icon ui-icon"
-                          name={isNetworkDevice(device.serial) ? "wifi" : "usb"}
+                          className="ui-icon"
+                          name={network ? "wifi" : "usb"}
                         />
-                        <div className="device-card-content">
-                          <div className="device-head">
-                            <strong>{device.model ?? device.serial}</strong>
-                            <span
-                              className={
-                                device.state === "device" ? "ok" : "warn"
-                              }
-                            >
-                              {saved &&
-                              device.state === "offline" &&
-                              saved.state !== "online"
-                                ? labels[saved.state]
-                                : (stateLabels[device.state] ?? device.state)}
-                            </span>
-                          </div>
-                          <p>
-                            {device.serial}
-                            {devices.some(
-                              (other) =>
-                                other.serial === device.serial &&
-                                other.transportId !== device.transportId,
-                            ) && ` · #${device.transportId}`}
-                          </p>
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <strong className="truncate text-sm font-semibold">
+                            {device.model ?? device.serial}
+                          </strong>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                              device.state === "device"
+                                ? "bg-emerald-500/15 text-emerald-500"
+                                : "bg-amber-500/15 text-amber-500"
+                            }`}
+                          >
+                            {saved &&
+                            device.state === "offline" &&
+                            saved.state !== "online"
+                              ? labels[saved.state]
+                              : (stateLabels[device.state] ?? device.state)}
+                          </span>
                         </div>
+                        <p className="mt-0.5 mb-0 truncate font-mono text-[11px] text-muted-foreground">
+                          {device.serial}
+                          {devices.some(
+                            (other) =>
+                              other.serial === device.serial &&
+                              other.transportId !== device.transportId,
+                          ) && ` · #${device.transportId}`}
+                        </p>
                       </div>
-                      <div className="device-tags">
-                        <span>
-                          {saved
-                            ? "已记住"
-                            : isNetworkDevice(device.serial)
-                              ? "无线"
-                              : "USB"}
-                        </span>
-                        <span>
-                          {device.state === "unauthorized"
-                            ? isNetworkDevice(device.serial)
-                              ? "请确认调试授权或重新配对"
-                              : "请解锁手机并允许 USB 调试"
-                            : device.state === "offline"
-                              ? "请检查设备连接"
-                              : device.transportId.toString() ===
-                                  selectedTransportId
-                                ? "当前设备"
-                                : "点击切换"}
-                        </span>
-                      </div>
-                    </Button>
+                      <span className="shrink-0 rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                        {selected ? "当前" : saved ? "已记住" : network ? "无线" : "USB"}
+                      </span>
+                    </button>
                     {parseDeviceAddress(device.serial) &&
                       actions(device.serial, saved, device.state === "device")}
                   </div>
                 );
               })}
+
               {missing.map((saved) => (
-                <div className="device-card grid gap-2" key={saved.address}>
-                  <strong>{saved.address}</strong>
-                  <span className="text-sm text-muted-foreground">
+                <div
+                  className="phone-section-card grid gap-1.5 p-3.5"
+                  key={saved.address}
+                >
+                  <strong className="font-mono text-sm font-semibold">
+                    {saved.address}
+                  </strong>
+                  <span className="text-xs text-muted-foreground">
                     {labels[saved.state]}
                   </span>
                   {actions(saved.address, saved)}
                 </div>
               ))}
+
               {selectedMissing && (
-                <div className="device-card grid gap-2">
-                  <strong>{selectedSerial}</strong>
-                  <span className="text-sm text-muted-foreground">
+                <div className="phone-section-card grid gap-1 p-3.5">
+                  <strong className="font-mono text-sm font-semibold">
+                    {selectedSerial}
+                  </strong>
+                  <span className="text-xs text-muted-foreground">
                     当前设备已离线
                   </span>
                 </div>
               )}
+
               {!devices.length &&
               !missing.length &&
               !selectedMissing &&
               !connectionError ? (
-                <div className="feature-empty">
-                  <Icon aria-hidden="true" className="ui-icon" name="devices" />
-                  <strong>
+                <div className="phone-section-card flex min-h-40 flex-col items-center justify-center gap-2.5 p-6 text-center">
+                  <Icon
+                    aria-hidden="true"
+                    className="ui-icon text-3xl text-primary/70"
+                    name="devices"
+                  />
+                  <strong className="text-sm font-semibold">
                     {refreshing ? "正在查找设备…" : "还没有发现设备"}
                   </strong>
-                  <p>使用支持数据传输的 USB 线连接手机。</p>
+                  <p className="m-0 text-xs text-muted-foreground">
+                    使用支持数据传输的 USB 线连接手机，或切换到「无线连接」。
+                  </p>
                 </div>
               ) : null}
             </div>
-            <section className="connection-guide">
-              <h2>首次连接</h2>
-              <ol>
-                <li>
-                  <strong>开启 USB 调试</strong>
-                  <span>手机「设置 → 开发者选项 → USB 调试」。</span>
+
+            <section className="phone-section-card space-y-3 p-4">
+              <h2 className="m-0 text-xs font-semibold text-muted-foreground">
+                首次连接指引
+              </h2>
+              <ol className="m-0 grid list-none gap-2.5 p-0 text-xs">
+                <li className="flex gap-2.5">
+                  <span className="font-mono text-primary">01</span>
+                  <span>
+                    <strong className="font-medium">开启 USB 调试：</strong>
+                    <span className="text-muted-foreground">
+                      手机「设置 → 开发者选项 → USB 调试」。
+                    </span>
+                  </span>
                 </li>
-                <li>
-                  <strong>连接并授权</strong>
-                  <span>连接电脑，解锁手机，允许此电脑进行调试。</span>
+                <li className="flex gap-2.5">
+                  <span className="font-mono text-primary">02</span>
+                  <span>
+                    <strong className="font-medium">连接并授权：</strong>
+                    <span className="text-muted-foreground">
+                      连接电脑，解锁手机并允许调试授权。
+                    </span>
+                  </span>
                 </li>
-                <li>
-                  <strong>选择设备</strong>
-                  <span>列表每 5 秒自动更新，也可手动刷新。</span>
+                <li className="flex gap-2.5">
+                  <span className="font-mono text-primary">03</span>
+                  <span>
+                    <strong className="font-medium">选择设备：</strong>
+                    <span className="text-muted-foreground">
+                      列表每 5 秒自动更新，本机需运行 <code>adb start-server</code>。
+                    </span>
+                  </span>
                 </li>
               </ol>
-              <p>
-                本机需已安装 Android Platform Tools 并运行{" "}
-                <code>adb start-server</code>。
-              </p>
             </section>
           </TabsContent>
         ) : (
-          <TabsContent value="wireless" className="connect-stack">
-            <div className="stepper-indicator">
-              <Button
-                variant="unstyled"
-                size="unstyled"
-                className={`stepper-step ${step === 1 ? "active" : ""}`}
+          <TabsContent value="wireless" className="space-y-4">
+            <div className="phone-section-card flex items-center gap-2 p-2">
+              <button
+                type="button"
+                className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl py-2 text-xs font-medium transition-colors ${
+                  step === 1
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
                 onClick={() => setStep(1)}
                 disabled={busy}
-                type="button"
               >
-                <span className="stepper-number">{paired ? "✓" : "1"}</span>
-                配对设备
-              </Button>
-              <span className="stepper-line" />
-              <Button
-                variant="unstyled"
-                size="unstyled"
-                className={`stepper-step ${step === 2 ? "active" : ""}`}
+                <span>{paired ? "✓" : "1"}</span>
+                <span>配对设备</span>
+              </button>
+              <button
+                type="button"
+                className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl py-2 text-xs font-medium transition-colors ${
+                  step === 2
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
                 onClick={() => setStep(2)}
                 disabled={busy}
-                type="button"
               >
-                <span className="stepper-number">2</span>建立连接
-              </Button>
+                <span>2</span>
+                <span>建立连接</span>
+              </button>
             </div>
+
             {step === 1 ? (
               <form
-                className="connect-surface"
+                className="phone-section-card grid gap-4 p-4 sm:p-5"
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (busy) return;
@@ -351,14 +390,16 @@ export function ConnectView({
                   });
                 }}
               >
-                <h2>输入配对信息</h2>
-                <p className="connection-explanation">
-                  Android 11 及以上：打开「无线调试 →
-                  使用配对码配对设备」，输入手机显示的地址与配对码。
-                </p>
-                <label className="field">
-                  <span>配对地址</span>
+                <div>
+                  <h2 className="m-0 text-sm font-semibold">输入配对信息</h2>
+                  <p className="mt-1 mb-0 text-xs leading-relaxed text-muted-foreground">
+                    Android 11 及以上：打开「无线调试 → 使用配对码配对设备」，输入手机显示的地址与 6 位配对码。
+                  </p>
+                </div>
+                <label className="grid gap-1.5 text-xs">
+                  <span className="font-medium text-muted-foreground">配对地址</span>
                   <Input
+                    className="h-11 rounded-xl"
                     value={pairAddress}
                     onChange={(event) => {
                       setPairAddress(event.target.value);
@@ -371,9 +412,10 @@ export function ConnectView({
                     required
                   />
                 </label>
-                <label className="field">
-                  <span>6 位配对码</span>
+                <label className="grid gap-1.5 text-xs">
+                  <span className="font-medium text-muted-foreground">6 位配对码</span>
                   <Input
+                    className="h-11 rounded-xl font-mono tracking-widest"
                     value={pairCode}
                     onChange={(event) =>
                       setPairCode(
@@ -389,10 +431,10 @@ export function ConnectView({
                     required
                   />
                 </label>
-                <div className="connect-actions flex-col sm:flex-row">
+                <div className="flex flex-col justify-between gap-2 pt-1 sm:flex-row">
                   <Button
                     variant="ghost"
-                    className="ghost-button"
+                    className="rounded-full"
                     onClick={() => setStep(2)}
                     disabled={busy}
                     type="button"
@@ -401,6 +443,7 @@ export function ConnectView({
                   </Button>
                   <Button
                     variant="default"
+                    className="rounded-full"
                     disabled={
                       busy ||
                       !parseDeviceAddress(pairAddress) ||
@@ -416,20 +459,24 @@ export function ConnectView({
               </form>
             ) : (
               <form
-                className="connect-surface"
+                className="phone-section-card grid gap-4 p-4 sm:p-5"
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (!busy) void onConnect(wifiAddress);
                 }}
               >
-                <h2>{paired ? "配对成功，连接设备" : "连接已配对的设备"}</h2>
-                <p className="connection-explanation">
-                  填写「无线调试」主页的 IP
-                  地址与端口。连接端口通常与配对端口不同，请以手机显示为准。
-                </p>
-                <label className="field">
-                  <span>连接地址</span>
+                <div>
+                  <h2 className="m-0 text-sm font-semibold">
+                    {paired ? "配对成功，连接设备" : "连接已配对的设备"}
+                  </h2>
+                  <p className="mt-1 mb-0 text-xs leading-relaxed text-muted-foreground">
+                    填写「无线调试」主页的 IP 地址与端口。连接端口通常与配对端口不同，请以手机显示为准。
+                  </p>
+                </div>
+                <label className="grid gap-1.5 text-xs">
+                  <span className="font-medium text-muted-foreground">连接地址</span>
                   <Input
+                    className="h-11 rounded-xl font-mono"
                     value={wifiAddress}
                     onChange={(event) => setWifiAddress(event.target.value)}
                     placeholder="192.168.1.88:37123"
@@ -439,10 +486,10 @@ export function ConnectView({
                     required
                   />
                 </label>
-                <div className="connect-actions flex-col sm:flex-row">
+                <div className="flex flex-col justify-between gap-2 pt-1 sm:flex-row">
                   <Button
                     variant="ghost"
-                    className="ghost-button"
+                    className="rounded-full"
                     onClick={() => setStep(1)}
                     disabled={busy}
                     type="button"
@@ -451,6 +498,7 @@ export function ConnectView({
                   </Button>
                   <Button
                     variant="default"
+                    className="rounded-full"
                     disabled={busy || !parseDeviceAddress(wifiAddress)}
                     type="submit"
                   >

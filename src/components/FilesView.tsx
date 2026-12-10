@@ -88,10 +88,11 @@ export function FilesView({
 
   return (
     <section className="utility-page files-page px-3 sm:px-5" aria-busy={busy}>
-      <div className="files-toolbar grid grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 sm:flex">
+      <div className="files-toolbar grid grid-cols-[40px_minmax(0,1fr)_40px] items-center gap-2 sm:flex">
         <Button
-          variant="ghost"
+          variant="outline"
           size="icon"
+          className="size-10 shrink-0 rounded-full"
           onClick={() => void onRefresh(getParentDevicePath(filesPath))}
           disabled={filesPath === "/" || busy}
           aria-label="上级目录"
@@ -101,16 +102,20 @@ export function FilesView({
           <Icon aria-hidden="true" className="ui-icon" name="arrow_upward" />
         </Button>
         <form
-          className="order-first col-span-3 flex h-11 min-w-0 items-center gap-2 rounded-lg border border-input bg-background pl-3 sm:order-none sm:flex-1"
+          className="order-first col-span-3 flex h-10 min-w-0 items-center gap-2 rounded-full border border-input bg-muted/60 pr-1 pl-3.5 sm:order-none sm:flex-1"
           onSubmit={(event) => {
             event.preventDefault();
             if (!busy) void onRefresh(pathInput);
           }}
         >
-          <Icon aria-hidden="true" className="ui-icon" name="folder_open" />
+          <Icon
+            aria-hidden="true"
+            className="ui-icon text-muted-foreground"
+            name="folder_open"
+          />
           <Input
             aria-label="目录路径"
-            className="h-10 min-w-0 flex-1 border-0 bg-transparent p-0 text-base shadow-none focus-visible:ring-0 sm:text-sm"
+            className="h-9 min-w-0 flex-1 border-0 bg-transparent p-0 font-mono text-base shadow-none focus-visible:ring-0 sm:text-sm"
             value={pathInput}
             onChange={(event) => setPathInput(event.target.value)}
             spellCheck={false}
@@ -119,6 +124,7 @@ export function FilesView({
           <Button
             variant="ghost"
             size="icon"
+            className="size-8 rounded-full"
             type="submit"
             disabled={busy}
             aria-label="转到目录"
@@ -127,8 +133,9 @@ export function FilesView({
           </Button>
         </form>
         <Button
-          variant="ghost"
+          variant="outline"
           size="icon"
+          className="size-10 shrink-0 rounded-full"
           onClick={() => void onRefresh()}
           disabled={busy}
           aria-label="刷新文件"
@@ -142,9 +149,9 @@ export function FilesView({
           />
         </Button>
         <Button
-          variant="outline"
+          variant="default"
           size="sm"
-          className="justify-self-end px-3"
+          className="h-10 justify-self-end rounded-full px-3.5"
           aria-label="上传文件"
           onClick={() => setFileUploadDialogOpen(true)}
           disabled={busy}
@@ -189,11 +196,11 @@ export function FilesView({
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-border pb-3 sm:grid-cols-[minmax(0,1fr)_112px_auto]">
         <label className="relative col-span-2 block min-w-0 sm:col-span-1">
           <Icon
-            className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
+            className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted-foreground"
             name="search"
           />
           <Input
-            className="pl-10 text-base sm:text-sm"
+            className="h-10 rounded-full bg-muted/50 pl-10 text-base sm:text-sm"
             placeholder="搜索当前目录"
             aria-label="搜索当前目录"
             value={query}
@@ -202,7 +209,7 @@ export function FilesView({
         </label>
         <div className="w-28 shrink-0">
           <NativeSelect
-            className="h-11 text-base sm:text-sm"
+            className="h-10 rounded-full text-base sm:text-sm"
             aria-label="文件排序"
             value={sort}
             onChange={(event) => setSort(event.target.value)}
@@ -212,7 +219,7 @@ export function FilesView({
             <option value="size">文件大小</option>
           </NativeSelect>
         </div>
-        <label className="inline-flex h-11 items-center justify-self-end gap-2 text-xs">
+        <label className="inline-flex h-10 items-center justify-self-end gap-2 text-xs">
           <Checkbox
             checked={showHidden}
             onCheckedChange={(checked) => setShowHidden(checked === true)}

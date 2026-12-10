@@ -179,10 +179,10 @@ export function FileCameraPanel({
               setError("");
             }}
           >
-            <TabsList className="w-full" aria-label="推流来源">
+            <TabsList className="w-full rounded-2xl p-1" aria-label="推流来源">
               {sources.map(({ value, label, icon: SourceIcon }) => (
                 <TabsTrigger
-                  className="px-1 text-xs sm:text-sm"
+                  className="rounded-xl px-1 text-xs sm:text-sm"
                   key={value}
                   value={value}
                   disabled={pending}
@@ -305,7 +305,7 @@ export function FileCameraPanel({
                     variant="outline"
                     disabled={pending}
                     onClick={() => inputRef.current?.click()}
-                    className="h-auto min-h-36 w-full flex-col gap-3 border-dashed p-5 whitespace-normal"
+                    className="h-auto min-h-36 w-full flex-col gap-3 rounded-2xl border-dashed p-5 whitespace-normal"
                   >
                     <Upload className="size-6 text-primary" />
                     <span className="max-w-full text-center text-sm break-all">
@@ -389,7 +389,7 @@ export function FileCameraPanel({
             </span>
           </div>
           <div
-            className="mx-auto flex max-w-full items-center justify-center overflow-hidden rounded-xl border border-border bg-[#15181d]"
+            className="mx-auto flex max-w-full items-center justify-center overflow-hidden rounded-2xl border border-border bg-[#11151d] shadow-lg"
             style={{
               aspectRatio: previewRatio,
               width: Math.min(220, 300 * previewRatio),
@@ -463,7 +463,7 @@ export function FileCameraPanel({
           </div>
         </div>
       </div>
-      <footer className="file-camera-actions flex shrink-0 items-center justify-end gap-2 border-t border-border bg-muted px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
+      <footer className="file-camera-actions flex shrink-0 items-center justify-end gap-2 border-t border-border bg-muted/50 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
         <span className="mr-auto hidden items-center gap-2 text-xs text-muted-foreground min-[700px]:flex">
           <Info className="size-4" />
           收起后继续推流
@@ -471,7 +471,7 @@ export function FileCameraPanel({
         <Button
           disabled={!canStart}
           onClick={start}
-          className="flex-[1.3] px-2 sm:flex-none sm:px-4"
+          className="flex-[1.3] rounded-full px-3 sm:flex-none sm:px-5"
         >
           {pending ? (
             <LoaderCircle className="size-4 animate-spin" />
@@ -483,7 +483,7 @@ export function FileCameraPanel({
         {enabled && camera?.managedBy === "server" && (
           <Button
             variant="outline"
-            className="flex-1 px-2 sm:flex-none sm:px-4"
+            className="flex-1 rounded-full px-3 sm:flex-none sm:px-4"
             disabled={pending}
             onClick={() => void run(() => onPause(!camera?.paused))}
           >
@@ -497,7 +497,7 @@ export function FileCameraPanel({
         )}
         <Button
           variant="outline"
-          className="flex-1 px-2 text-destructive hover:text-destructive sm:flex-none sm:px-4"
+          className="flex-1 rounded-full px-3 text-destructive hover:text-destructive sm:flex-none sm:px-4"
           disabled={!onCancelWebcam && (!enabled || pending)}
           onClick={onCancelWebcam ?? (() => void run(onStop))}
         >

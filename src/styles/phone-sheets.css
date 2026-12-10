@@ -1,0 +1,288 @@
+/* ===== Phone OS Secondary Pages & Glass Sheet System ===== */
+
+.phone-sheet-dialog {
+  background: color-mix(in srgb, var(--oh-bg) 82%, transparent) !important;
+  border: 1px solid var(--phone-glass-border) !important;
+  box-shadow:
+    0 28px 80px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 var(--phone-glass-highlight) !important;
+  backdrop-filter: blur(32px) saturate(165%);
+}
+
+:root[data-theme="light"] .phone-sheet-dialog {
+  background: rgba(248, 250, 252, 0.88) !important;
+  box-shadow:
+    0 24px 64px rgba(15, 23, 42, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92) !important;
+}
+
+.phone-sheet-mobile {
+  animation: phone-sheet-rise 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.phone-sheet-grabber-zone {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 10px 0 4px;
+  touch-action: none;
+  cursor: grab;
+  background: color-mix(in srgb, var(--oh-panel) 45%, transparent);
+}
+
+.phone-sheet-grabber {
+  width: 40px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--oh-muted) 55%, transparent);
+}
+
+@keyframes phone-sheet-rise {
+  from {
+    opacity: 0.7;
+    transform: translateY(32px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.phone-sheet-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  padding: max(14px, env(safe-area-inset-top, 0px)) 18px 14px;
+  border-bottom: 1px solid var(--oh-line);
+  background: color-mix(in srgb, var(--oh-panel) 45%, transparent);
+}
+
+.phone-sheet-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  flex-shrink: 0;
+  color: #fff;
+  box-shadow:
+    0 6px 14px rgba(0, 0, 0, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.phone-sheet-close {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--oh-line);
+  background: color-mix(in srgb, var(--oh-panel-high) 55%, transparent);
+  color: var(--oh-muted);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.phone-sheet-close:hover {
+  color: var(--oh-text);
+  background: var(--oh-hover);
+}
+
+/* Grouped iOS / HyperOS Card Surface */
+.phone-section-card {
+  border-radius: 20px;
+  border: 1px solid var(--oh-line);
+  background: color-mix(in srgb, var(--oh-panel) 78%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+:root[data-theme="light"] .phone-section-card {
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
+}
+
+/* Control Center Tiles */
+.phone-cc-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 76px;
+  padding: 12px 6px;
+  border-radius: 18px;
+  border: 1px solid var(--oh-line);
+  background: color-mix(in srgb, var(--oh-bg-deep) 68%, transparent);
+  color: var(--oh-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    transform 120ms ease;
+}
+
+.phone-cc-tile:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--oh-blue) 42%, var(--oh-line));
+  background: var(--oh-hover);
+  transform: translateY(-1px);
+}
+
+.phone-cc-tile:active:not(:disabled),
+.phone-cc-tile.is-triggered {
+  transform: scale(0.95);
+  border-color: var(--oh-blue);
+  background: var(--primary-soft);
+}
+
+.phone-cc-tile:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.phone-cc-wide-tile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 62px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  border: 1px solid var(--oh-line);
+  background: color-mix(in srgb, var(--oh-panel) 80%, transparent);
+  color: var(--oh-text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    transform 120ms ease;
+}
+
+.phone-cc-wide-tile:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--oh-blue) 42%, var(--oh-line));
+  background: var(--oh-hover);
+  transform: translateY(-1px);
+}
+
+.phone-cc-wide-tile:active:not(:disabled),
+.phone-cc-wide-tile.is-triggered {
+  transform: scale(0.97);
+  border-color: var(--oh-blue);
+  background: var(--primary-soft);
+}
+
+/* App Drawer Squircle Tile */
+.phone-drawer-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-radius: 20px;
+  padding: 6px;
+  transition: background-color 150ms ease;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 128px;
+}
+
+.phone-drawer-tile:hover {
+  background: color-mix(in srgb, var(--oh-panel-high) 50%, transparent);
+}
+
+.phone-drawer-pin {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--oh-line);
+  background: color-mix(in srgb, var(--oh-bg) 82%, transparent);
+  color: var(--oh-muted);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease,
+    transform 120ms ease;
+}
+
+.phone-drawer-pin:hover {
+  color: var(--oh-text);
+  border-color: var(--oh-blue);
+  transform: scale(1.06);
+}
+
+.phone-drawer-pin[aria-pressed="true"] {
+  color: #fff;
+  border-color: transparent;
+  background: var(--oh-blue);
+}
+
+/* Wallpaper Mini Screen Preview Card */
+.phone-wallpaper-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 18px;
+  border: 1.5px solid var(--oh-line);
+  background: color-mix(in srgb, var(--oh-bg-deep) 55%, transparent);
+  color: var(--oh-text);
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    transform 140ms ease,
+    box-shadow 150ms ease;
+}
+
+.phone-wallpaper-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--oh-blue) 50%, var(--oh-line));
+}
+
+.phone-wallpaper-card[data-state="on"] {
+  border-color: var(--oh-blue);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.phone-wallpaper-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 6px 6px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+/* Desktop Window Glass Polish */
+.app-shell .desktop-window,
+.app-shell .desktop-window.active {
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--oh-bg) 90%, transparent);
+  backdrop-filter: blur(26px) saturate(150%);
+}
+
+.app-shell .window-titlebar,
+.app-shell .desktop-window.active .window-titlebar {
+  background: color-mix(in srgb, var(--oh-bg-deep) 82%, transparent);
+}
+
+@media (max-width: 900px) {
+  .app-shell .desktop-window,
+  .app-shell .desktop-window.active {
+    border-radius: 0;
+  }
+}
