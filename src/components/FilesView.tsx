@@ -115,7 +115,7 @@ export function FilesView({
           />
           <Input
             aria-label="目录路径"
-            className="h-9 min-w-0 flex-1 border-0 bg-transparent p-0 font-mono text-sm shadow-none focus-visible:ring-0"
+            className="h-9 min-w-0 flex-1 border-0 bg-transparent p-0 font-mono text-base shadow-none focus-visible:ring-0 sm:text-sm"
             value={pathInput}
             onChange={(event) => setPathInput(event.target.value)}
             spellCheck={false}
@@ -200,7 +200,7 @@ export function FilesView({
             name="search"
           />
           <Input
-            className="h-10 rounded-full bg-muted/50 pl-10 text-sm"
+            className="h-10 rounded-full bg-muted/50 pl-10 text-base sm:text-sm"
             placeholder="搜索当前目录"
             aria-label="搜索当前目录"
             value={query}
@@ -209,7 +209,7 @@ export function FilesView({
         </label>
         <div className="w-28 shrink-0">
           <NativeSelect
-            className="h-10 rounded-full text-sm"
+            className="h-10 rounded-full text-base sm:text-sm"
             aria-label="文件排序"
             value={sort}
             onChange={(event) => setSort(event.target.value)}

@@ -242,6 +242,8 @@ export default function App() {
   }>({ deviceId: "", packages: null });
   const favoritesVersion = useRef(0);
   const favoritesSaving = useRef(false);
+  const [favoritesBusy, setFavoritesBusy] = useState(false);
+  const [homeSearchActive, setHomeSearchActive] = useState(false);
   const [desktopPreferences, setDesktopPreferences] = useState(
     readDesktopPreferences,
   );
@@ -299,13 +301,17 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
     document.documentElement.style.colorScheme = resolvedTheme;
+    document.documentElement.classList.toggle(
+      "reduce-motion",
+      desktopPreferences.reduceMotion,
+    );
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute(
         "content",
         resolvedTheme === "dark" ? "#0f172a" : "#eef6ff",
       );
-  }, [resolvedTheme]);
+  }, [resolvedTheme, desktopPreferences.reduceMotion]);
 
   const { toasts, showToast, dismissToast } = useToast();
 
@@ -449,6 +455,44 @@ export default function App() {
       setPanelView(id);
       appWindows.blur();
       if (id === "apps") {
+        setLauncherOpen(true);
+        setSystemPanel(null);
+        return;
+      }
+      if (id === "files") {
+        setLauncherOpen(false);
+        setSystemPanel(null);
+        setFileWindow((current) => ({
+          ...current,
+          open: true,
+          minimized: false,
+          zIndex: nextZIndex(),
+        }));
+        return;
+      }
+      if (id === "mirror") {
+        setLauncherOpen(false);
+        setSystemPanel(null);
+        setMirrorWindow((current) => ({
+          ...current,
+          open: true,
+          minimized: false,
+          zIndex: nextZIndex(),
+        }));
+        return;
+      }
+      setLauncherOpen(false);
+      setSystemPanel(id);
+    },
+    [appWindows.blur, nextZIndex],
+  );
+
+  const toggleWindow = useCallback(
+    (id: PanelView) => {
+      setSystemCameraOpen(false);
+      setPanelView(id);
+      appWindows.blur();
+      if (id === "apps") {
         setSystemPanel(null);
         setLauncherOpen((open) => !open);
         return;
@@ -554,9 +598,17 @@ export default function App() {
   );
   useEffect(() => {
     void apps.loadMetadata(
-      launcherOpen ? apps.apps.map(appKey) : [...currentDesktopPackages],
+      launcherOpen || homeSearchActive
+        ? apps.apps.map(appKey)
+        : [...currentDesktopPackages],
     );
-  }, [apps.apps, apps.loadMetadata, launcherOpen, currentDesktopPackages]);
+  }, [
+    apps.apps,
+    apps.loadMetadata,
+    launcherOpen,
+    homeSearchActive,
+    currentDesktopPackages,
+  ]);
 
   const mirrorContent = (
     <div className="mirror-window-layout">
@@ -621,6 +673,7 @@ export default function App() {
       }
       favoritesVersion.current++;
       favoritesSaving.current = true;
+      setFavoritesBusy(true);
       try {
         const response = await fetch(
           `/api/favorites?device=${encodeURIComponent(desktopDeviceId)}`,
@@ -638,6 +691,7 @@ export default function App() {
         showMessage(formatError(error));
       } finally {
         favoritesSaving.current = false;
+        setFavoritesBusy(false);
       }
     },
     [desktopDeviceId, showMessage],
@@ -667,10 +721,20 @@ export default function App() {
   );
 
   const handleReorderDesktop = useCallback(
-    (orderedKeys: string[]) => {
-      void persistDesktopPackages(orderedKeys.slice(0, MAX_DESKTOP_APPS));
+    (orderedVisibleKeys: string[]) => {
+      const current = desktopPackages ?? defaultDesktopApps.map(appKey);
+      const visibleSet = new Set(orderedVisibleKeys);
+      let visibleIndex = 0;
+      const merged = current.map((key) =>
+        visibleSet.has(key) ? (orderedVisibleKeys[visibleIndex++] ?? key) : key,
+      );
+      while (visibleIndex < orderedVisibleKeys.length) {
+        const key = orderedVisibleKeys[visibleIndex++]!;
+        if (!merged.includes(key)) merged.push(key);
+      }
+      void persistDesktopPackages(merged.slice(0, MAX_DESKTOP_APPS));
     },
-    [persistDesktopPackages],
+    [defaultDesktopApps, desktopPackages, persistDesktopPackages],
   );
 
   const contentByView: Record<PanelView, ReactNode> = {
@@ -1220,6 +1284,8 @@ export default function App() {
           pending={apps.appsPending}
           runningPackages={appWindows.runningPackages}
           iconSize={desktopPreferences.iconSize}
+          savingFavorites={favoritesBusy}
+          onSearchActiveChange={setHomeSearchActive}
           onOpen={focusWindow}
           onLaunch={handleLaunchApp}
           onRemoveApp={(key) => void handleToggleDesktop(key)}
@@ -1232,7 +1298,7 @@ export default function App() {
           cameraOpen={systemCameraOpen}
           openApps={appWindows.windows}
           activeAppId={appWindows.activeId}
-          onOpen={focusWindow}
+          onOpen={toggleWindow}
           onOpenCamera={openSystemCamera}
           onFocusApp={(id) => {
             setSystemCameraOpen(false);

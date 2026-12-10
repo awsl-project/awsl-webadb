@@ -69,19 +69,20 @@ export function DesktopSettingsView({
 }: DesktopSettingsViewProps) {
   return (
     <section className="space-y-4 p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6">
+      <div className="flex justify-end">
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 rounded-full px-3 text-xs"
+          onClick={onReset}
+        >
+          <RotateCcw className="size-3.5" />
+          恢复全部桌面设置
+        </Button>
+      </div>
+
       <section className="phone-section-card space-y-3 p-4" aria-label="外观主题">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="m-0 text-sm font-semibold">外观主题</h2>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 rounded-full px-2.5 text-xs text-muted-foreground"
-            onClick={onReset}
-          >
-            <RotateCcw className="size-3.5" />
-            恢复默认
-          </Button>
-        </div>
+        <h2 className="m-0 text-sm font-semibold">外观主题</h2>
         <ToggleGroup
           type="single"
           variant="outline"
@@ -112,24 +113,23 @@ export function DesktopSettingsView({
 
       <section className="phone-section-card space-y-3 p-4" aria-label="桌面壁纸">
         <h2 className="m-0 text-sm font-semibold">桌面壁纸</h2>
-        <div
-          role="radiogroup"
+        <ToggleGroup
+          type="single"
+          value={preferences.wallpaper}
+          onValueChange={(value) => {
+            if (value)
+              onChange({ ...preferences, wallpaper: value as WallpaperId });
+          }}
           aria-label="桌面壁纸"
-          className="grid grid-cols-2 gap-2.5 sm:grid-cols-3"
+          className="grid w-full grid-cols-2 gap-2.5 sm:grid-cols-3"
         >
           {WALLPAPERS.map((wallpaper) => {
             const active = preferences.wallpaper === wallpaper.id;
             return (
-              <button
+              <ToggleGroupItem
                 key={wallpaper.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                data-state={active ? "on" : "off"}
-                className="phone-wallpaper-card"
-                onClick={() =>
-                  onChange({ ...preferences, wallpaper: wallpaper.id })
-                }
+                value={wallpaper.id}
+                className="phone-wallpaper-card h-auto flex-col p-2 hover:bg-transparent data-[state=on]:bg-transparent"
               >
                 <span
                   className="phone-wallpaper-thumb"
@@ -146,10 +146,10 @@ export function DesktopSettingsView({
                   ) : null}
                 </span>
                 <span className="text-xs font-medium">{wallpaper.label}</span>
-              </button>
+              </ToggleGroupItem>
             );
           })}
-        </div>
+        </ToggleGroup>
       </section>
 
       <section className="phone-section-card space-y-3 p-4" aria-label="桌面图标">

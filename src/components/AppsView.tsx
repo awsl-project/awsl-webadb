@@ -78,9 +78,12 @@ export function AppsView({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && visibleApps.length) {
+                if (event.nativeEvent.isComposing) return;
+                const firstVisible = groups.find((group) => group.apps.length)
+                  ?.apps[0];
+                if (event.key === "Enter" && firstVisible) {
                   event.preventDefault();
-                  onLaunch(visibleApps[0]!);
+                  onLaunch(firstVisible);
                 } else if (event.key === "Escape" && query) {
                   event.stopPropagation();
                   setQuery("");

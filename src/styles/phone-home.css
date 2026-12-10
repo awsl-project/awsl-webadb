@@ -1,6 +1,6 @@
 /* ===== Phone Desktop Home Screen Architecture ===== */
 
-.app-shell {
+:root {
   --phone-statusbar-height: calc(52px + env(safe-area-inset-top, 0px));
   --phone-dock-clearance: calc(104px + env(safe-area-inset-bottom, 0px));
   --phone-glass-bg: rgba(15, 23, 42, 0.42);
@@ -13,7 +13,7 @@
   --phone-tile-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
 }
 
-.app-shell[data-theme="light"] {
+:root[data-theme="light"] {
   --phone-glass-bg: rgba(255, 255, 255, 0.66);
   --phone-glass-bg-hover: rgba(255, 255, 255, 0.84);
   --phone-glass-border: rgba(15, 23, 42, 0.1);

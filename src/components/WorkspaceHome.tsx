@@ -20,6 +20,8 @@ interface Props {
   pending: string;
   runningPackages: Set<string>;
   iconSize: "compact" | "standard" | "large";
+  savingFavorites?: boolean;
+  onSearchActiveChange?: (active: boolean) => void;
   onOpen: (view: PanelView) => void;
   onLaunch: (app: InstalledApp) => void;
   onRemoveApp?: (packageKey: string) => void;
@@ -80,6 +82,8 @@ export const WorkspaceHome = memo(function WorkspaceHome({
   pending,
   runningPackages,
   iconSize,
+  savingFavorites = false,
+  onSearchActiveChange,
   onOpen,
   onLaunch,
   onRemoveApp,
@@ -117,6 +121,10 @@ export const WorkspaceHome = memo(function WorkspaceHome({
       })
       .slice(0, 8);
   }, [searchQuery, allApps, apps]);
+
+  useEffect(() => {
+    onSearchActiveChange?.(searchFocused || searchQuery.trim().length > 0);
+  }, [onSearchActiveChange, searchFocused, searchQuery]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -229,6 +237,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                 setSearchFocused(true);
               }}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
                 if (event.key === "Escape") {
                   if (searchQuery) {
                     setSearchQuery("");
@@ -263,7 +272,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                   : "连接设备后可搜索全部应用"
               }
               aria-label="搜索或打开全部应用"
-              className="min-w-0 flex-1 border-0 bg-transparent text-xs text-inherit outline-none placeholder:text-current/60 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
+              className="min-w-0 flex-1 border-0 bg-transparent text-base text-inherit outline-none placeholder:text-current/60 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
             />
             {searchQuery ? (
               <button
@@ -386,8 +395,12 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                     className={`phone-app-tile-wrap ${editMode ? "is-editing" : ""} ${
                       dragOverKey === key ? "is-drag-over" : ""
                     }`}
-                    draggable={Boolean(onReorderApps)}
+                    draggable={Boolean(onReorderApps) && !savingFavorites}
                     onDragStart={(event) => {
+                      if (savingFavorites) {
+                        event.preventDefault();
+                        return;
+                      }
                       clearLongPress();
                       setDragKey(key);
                       event.dataTransfer.effectAllowed = "move";
@@ -417,6 +430,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                       <button
                         type="button"
                         className="phone-app-remove-badge"
+                        disabled={savingFavorites}
                         onClick={(event) => {
                           event.stopPropagation();
                           onRemoveApp(key);
