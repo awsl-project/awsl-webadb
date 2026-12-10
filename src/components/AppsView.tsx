@@ -77,7 +77,16 @@ export function AppsView({
               autoFocus
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="搜索应用名称或包名…"
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && visibleApps.length) {
+                  event.preventDefault();
+                  onLaunch(visibleApps[0]!);
+                } else if (event.key === "Escape" && query) {
+                  event.stopPropagation();
+                  setQuery("");
+                }
+              }}
+              placeholder="搜索应用名称或包名，回车启动首个…"
               aria-label="搜索应用或包名"
               className="h-11 rounded-full border-border/80 bg-muted/60 pr-11 pl-10 text-base shadow-none sm:text-sm"
             />

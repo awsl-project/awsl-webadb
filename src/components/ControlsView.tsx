@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { RefreshCw, Smartphone } from "lucide-react";
 import { Icon } from "@/components/Icon";
 import { Button } from "@/components/ui/button";
@@ -59,6 +60,18 @@ export function ControlsView({
   onScreenshot,
   onConnect,
 }: ControlsViewProps) {
+  const [recentAction, setRecentAction] = useState("");
+
+  useEffect(() => {
+    if (!recentAction) return;
+    const timer = window.setTimeout(() => setRecentAction(""), 650);
+    return () => window.clearTimeout(timer);
+  }, [recentAction]);
+
+  const triggerCommand = (label: string, command: readonly string[]) => {
+    setRecentAction(label);
+    onCommand(label, command);
+  };
   if (!hasDevice) {
     return (
       <section className="p-5 sm:p-6">
@@ -173,9 +186,9 @@ export function ControlsView({
             <div className="grid grid-cols-3 gap-2">
               {group.actions.map((action) => (
                 <button
-                  className="phone-cc-tile"
+                  className={`phone-cc-tile ${recentAction === action.label ? "is-triggered" : ""}`}
                   key={action.label}
-                  onClick={() => onCommand(action.label, action.command)}
+                  onClick={() => triggerCommand(action.label, action.command)}
                   disabled={Boolean(pending)}
                   type="button"
                 >
@@ -194,9 +207,9 @@ export function ControlsView({
 
       <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
         <button
-          className="phone-cc-wide-tile"
+          className={`phone-cc-wide-tile ${recentAction === "展开通知栏" ? "is-triggered" : ""}`}
           onClick={() =>
-            onCommand("展开通知栏", [
+            triggerCommand("展开通知栏", [
               "cmd",
               "statusbar",
               "expand-notifications",
@@ -217,9 +230,9 @@ export function ControlsView({
         </button>
 
         <button
-          className="phone-cc-wide-tile"
+          className={`phone-cc-wide-tile ${recentAction === "展开快捷设置" ? "is-triggered" : ""}`}
           onClick={() =>
-            onCommand("展开快捷设置", ["cmd", "statusbar", "expand-settings"])
+            triggerCommand("展开快捷设置", ["cmd", "statusbar", "expand-settings"])
           }
           disabled={Boolean(pending)}
           type="button"
@@ -236,8 +249,11 @@ export function ControlsView({
         </button>
 
         <button
-          className="phone-cc-wide-tile"
-          onClick={onScreenshot}
+          className={`phone-cc-wide-tile ${recentAction === "设备截图" ? "is-triggered" : ""}`}
+          onClick={() => {
+            setRecentAction("设备截图");
+            onScreenshot();
+          }}
           disabled={Boolean(pending)}
           type="button"
         >

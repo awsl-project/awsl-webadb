@@ -266,6 +266,16 @@ test("phone desktop home renders status bar, widgets, app tiles and floating doc
           system: false,
         },
       ]}
+      allApps={[
+        {
+          userId: 0,
+          packageName: "com.android.chrome",
+          name: "Chrome",
+          icon: "apps",
+          hue: 0,
+          system: false,
+        },
+      ]}
       pending=""
       runningPackages={new Set(["0:com.android.chrome"])}
       iconSize="standard"

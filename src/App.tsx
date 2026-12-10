@@ -307,29 +307,6 @@ export default function App() {
       );
   }, [resolvedTheme]);
 
-  useEffect(() => {
-    const onGlobalKeyDown = (event: KeyboardEvent) => {
-      const target = event.target;
-      const inEditable =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        (target instanceof HTMLElement && target.isContentEditable);
-      if (inEditable) return;
-      if (
-        (event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey) ||
-        (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey))
-      ) {
-        event.preventDefault();
-        setSystemCameraOpen(false);
-        setSystemPanel(null);
-        setLauncherOpen(true);
-        setPanelView("apps");
-      }
-    };
-    window.addEventListener("keydown", onGlobalKeyDown);
-    return () => window.removeEventListener("keydown", onGlobalKeyDown);
-  }, []);
-
   const { toasts, showToast, dismissToast } = useToast();
 
   const showMessage = useCallback(
@@ -472,34 +449,42 @@ export default function App() {
       setPanelView(id);
       appWindows.blur();
       if (id === "apps") {
-        setLauncherOpen(true);
         setSystemPanel(null);
+        setLauncherOpen((open) => !open);
         return;
       }
       if (id === "files") {
         setLauncherOpen(false);
         setSystemPanel(null);
-        setFileWindow((current) => ({
-          ...current,
-          open: true,
-          minimized: false,
-          zIndex: nextZIndex(),
-        }));
+        setFileWindow((current) =>
+          current.open && !current.minimized
+            ? { ...current, minimized: true }
+            : {
+                ...current,
+                open: true,
+                minimized: false,
+                zIndex: nextZIndex(),
+              },
+        );
         return;
       }
       if (id === "mirror") {
         setLauncherOpen(false);
         setSystemPanel(null);
-        setMirrorWindow((current) => ({
-          ...current,
-          open: true,
-          minimized: false,
-          zIndex: nextZIndex(),
-        }));
+        setMirrorWindow((current) =>
+          current.open && !current.minimized
+            ? { ...current, minimized: true }
+            : {
+                ...current,
+                open: true,
+                minimized: false,
+                zIndex: nextZIndex(),
+              },
+        );
         return;
       }
       setLauncherOpen(false);
-      setSystemPanel(id);
+      setSystemPanel((current) => (current === id ? null : id));
     },
     [appWindows.blur, nextZIndex],
   );
@@ -627,6 +612,67 @@ export default function App() {
     </div>
   );
 
+  const persistDesktopPackages = useCallback(
+    async (next: string[], toastText?: string) => {
+      if (favoritesSaving.current) return;
+      if (!desktopDeviceId) {
+        showMessage("请先连接 Android 设备");
+        return;
+      }
+      favoritesVersion.current++;
+      favoritesSaving.current = true;
+      try {
+        const response = await fetch(
+          `/api/favorites?device=${encodeURIComponent(desktopDeviceId)}`,
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ packages: next }),
+          },
+        );
+        if (!response.ok) throw new Error("保存收藏失败");
+        writeDesktopPackages(desktopDeviceId, next);
+        setDesktopPreference({ deviceId: desktopDeviceId, packages: next });
+        if (toastText) showMessage(toastText);
+      } catch (error) {
+        showMessage(formatError(error));
+      } finally {
+        favoritesSaving.current = false;
+      }
+    },
+    [desktopDeviceId, showMessage],
+  );
+
+  const handleToggleDesktop = useCallback(
+    async (packageName: string) => {
+      const defaults = defaultDesktopApps.map(appKey);
+      const current = desktopPackages ?? defaults;
+      const app = apps.apps.find((item) => appKey(item) === packageName);
+      if (
+        !current.includes(packageName) &&
+        current.length >= MAX_DESKTOP_APPS
+      ) {
+        showMessage(`桌面最多固定 ${MAX_DESKTOP_APPS} 个应用`);
+        return;
+      }
+      const next = current.includes(packageName)
+        ? current.filter((item) => item !== packageName)
+        : [...current, packageName];
+      await persistDesktopPackages(
+        next,
+        `${app ? appLabel(app) : packageName}${next.includes(packageName) ? " 已添加到桌面" : " 已从桌面移除"}`,
+      );
+    },
+    [apps.apps, defaultDesktopApps, desktopPackages, persistDesktopPackages, showMessage],
+  );
+
+  const handleReorderDesktop = useCallback(
+    (orderedKeys: string[]) => {
+      void persistDesktopPackages(orderedKeys.slice(0, MAX_DESKTOP_APPS));
+    },
+    [persistDesktopPackages],
+  );
+
   const contentByView: Record<PanelView, ReactNode> = {
     apps: (
       <AppsView
@@ -639,49 +685,7 @@ export default function App() {
         onLaunch={handleLaunchApp}
         onConnect={() => focusWindow("connect")}
         desktopPackages={currentDesktopPackages}
-        onToggleDesktop={async (packageName) => {
-          if (favoritesSaving.current) return;
-          if (!desktopDeviceId) {
-            showMessage("请先连接 Android 设备");
-            return;
-          }
-          const defaults = defaultDesktopApps.map(appKey);
-          const current = desktopPackages ?? defaults;
-          const app = apps.apps.find((item) => appKey(item) === packageName);
-          if (
-            !current.includes(packageName) &&
-            current.length >= MAX_DESKTOP_APPS
-          ) {
-            showMessage(`桌面最多固定 ${MAX_DESKTOP_APPS} 个应用`);
-            return;
-          }
-          const next = current.includes(packageName)
-            ? current.filter((item) => item !== packageName)
-            : [...current, packageName];
-          favoritesVersion.current++;
-          favoritesSaving.current = true;
-          try {
-            const response = await fetch(
-              `/api/favorites?device=${encodeURIComponent(desktopDeviceId)}`,
-              {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ packages: next }),
-              },
-            );
-            if (!response.ok) throw new Error("保存收藏失败");
-            writeDesktopPackages(desktopDeviceId, next);
-            setDesktopPreference({ deviceId: desktopDeviceId, packages: next });
-          } catch (error) {
-            showMessage(formatError(error));
-            return;
-          } finally {
-            favoritesSaving.current = false;
-          }
-          showMessage(
-            `${app ? appLabel(app) : packageName}${next.includes(packageName) ? " 已添加到桌面" : " 已从桌面移除"}`,
-          );
-        }}
+        onToggleDesktop={(packageName) => void handleToggleDesktop(packageName)}
       />
     ),
     mirror: mirrorContent,
@@ -751,14 +755,19 @@ export default function App() {
   const openSystemCamera = () => {
     setLauncherOpen(false);
     setSystemPanel(null);
-    setSystemCameraOpen(true);
+    setSystemCameraOpen((open) => !open);
   };
+  const [sheetDragY, setSheetDragY] = useState(0);
+  const sheetSwipeRef = useRef<{ pointerId: number; startY: number } | null>(
+    null,
+  );
   const activePanel = systemCameraOpen
     ? "camera"
     : launcherOpen
       ? "apps"
       : systemPanel;
   const closePanel = () => {
+    setSheetDragY(0);
     setSystemCameraOpen(false);
     setLauncherOpen(false);
     setSystemPanel(null);
@@ -778,10 +787,18 @@ export default function App() {
     >
       <DialogContent
         showCloseButton={false}
+        style={
+          isMobileLayout && sheetDragY > 0
+            ? {
+                transform: `translateY(${sheetDragY}px)`,
+                transition: "none",
+              }
+            : undefined
+        }
         className={cn(
           "phone-sheet-dialog flex min-h-0 flex-col gap-0 overflow-hidden p-0",
           isMobileLayout
-            ? "inset-0 h-[var(--app-viewport-height,100dvh)] max-h-[var(--app-viewport-height,100dvh)] w-full max-w-none sm:max-w-none translate-x-0 translate-y-0 rounded-none border-0"
+            ? "phone-sheet-mobile inset-x-0 top-[max(14px,env(safe-area-inset-top))] bottom-0 h-auto max-h-none w-full max-w-none translate-x-0 translate-y-0 rounded-t-[28px] rounded-b-none border-x-0 border-b-0 sm:max-w-none"
             : activePanel === "apps"
               ? "h-[min(800px,calc(var(--app-viewport-height,100dvh)-4rem))] w-[calc(100%-3rem)] max-w-5xl rounded-3xl sm:max-w-5xl"
               : activePanel === "camera"
@@ -789,6 +806,43 @@ export default function App() {
                 : "max-h-[min(780px,calc(var(--app-viewport-height,100dvh)-3rem))] w-[calc(100%-3rem)] max-w-[660px] rounded-3xl sm:max-w-[660px]",
         )}
       >
+        {isMobileLayout ? (
+          <div
+            className="phone-sheet-grabber-zone"
+            onPointerDown={(event) => {
+              sheetSwipeRef.current = {
+                pointerId: event.pointerId,
+                startY: event.clientY,
+              };
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={(event) => {
+              const swipe = sheetSwipeRef.current;
+              if (!swipe || swipe.pointerId !== event.pointerId) return;
+              const delta = Math.max(0, event.clientY - swipe.startY);
+              setSheetDragY(delta);
+            }}
+            onPointerUp={(event) => {
+              const swipe = sheetSwipeRef.current;
+              if (!swipe || swipe.pointerId !== event.pointerId) return;
+              sheetSwipeRef.current = null;
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+              if (sheetDragY > 85) {
+                closePanel();
+              } else {
+                setSheetDragY(0);
+              }
+            }}
+            onPointerCancel={() => {
+              sheetSwipeRef.current = null;
+              setSheetDragY(0);
+            }}
+          >
+            <span className="phone-sheet-grabber" aria-hidden="true" />
+          </div>
+        ) : null}
         <header className="phone-sheet-header">
           <span
             className={`phone-sheet-badge ${
@@ -1162,11 +1216,14 @@ export default function App() {
         <WorkspaceHome
           deviceName={selectedDeviceName ?? undefined}
           apps={desktopApps}
+          allApps={apps.apps}
           pending={apps.appsPending}
           runningPackages={appWindows.runningPackages}
           iconSize={desktopPreferences.iconSize}
           onOpen={focusWindow}
           onLaunch={handleLaunchApp}
+          onRemoveApp={(key) => void handleToggleDesktop(key)}
+          onReorderApps={handleReorderDesktop}
         />
 
         <PhoneDock

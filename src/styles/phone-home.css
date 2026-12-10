@@ -395,15 +395,15 @@
   transform: scale(0.96);
 }
 
-/* ===== Launcher Search Pill ===== */
+/* ===== Launcher Inline Search Pill & Live Results ===== */
 
-.phone-search-pill {
+.phone-search-pill-box {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
   min-height: 46px;
-  padding: 0 16px;
+  padding: 0 14px 0 16px;
   border-radius: 999px;
   color: var(--phone-home-ink);
   background: var(--phone-glass-bg);
@@ -412,13 +412,118 @@
     0 8px 24px rgba(0, 0, 0, 0.12),
     inset 0 1px 0 var(--phone-glass-highlight);
   backdrop-filter: blur(22px) saturate(145%);
-  cursor: pointer;
-  transition: background-color 150ms ease, transform 150ms ease;
+  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
 }
 
-.phone-search-pill:hover {
+.phone-search-pill-box:focus-within {
   background: var(--phone-glass-bg-hover);
-  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--oh-blue) 55%, var(--phone-glass-border));
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.2),
+    0 0 0 3px var(--primary-soft);
+}
+
+.phone-search-results {
+  position: absolute;
+  inset: calc(100% + 8px) 0 auto;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 22px;
+  color: var(--phone-home-ink);
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid var(--phone-glass-border);
+  box-shadow:
+    0 24px 56px rgba(0, 0, 0, 0.44),
+    inset 0 1px 0 var(--phone-glass-highlight);
+  backdrop-filter: blur(28px) saturate(165%);
+  animation: oh-surface-arrive 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.app-shell[data-theme="light"] .phone-search-results {
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.16);
+}
+
+.phone-search-result-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.phone-search-result-row:hover,
+.phone-search-result-row.is-active {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+.app-shell[data-theme="light"] .phone-search-result-row:hover,
+.app-shell[data-theme="light"] .phone-search-result-row.is-active {
+  background: rgba(15, 23, 42, 0.06);
+}
+
+/* ===== Home Tile Edit Mode & Drag Reorder ===== */
+
+.phone-app-tile-wrap {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  border-radius: 18px;
+  transition: transform 160ms ease, background-color 140ms ease;
+}
+
+.phone-app-tile-wrap > .phone-app-tile {
+  width: 100%;
+}
+
+.phone-app-tile-wrap.is-drag-over {
+  background: rgba(97, 175, 239, 0.18);
+  box-shadow: inset 0 0 0 2px var(--oh-blue);
+  transform: scale(1.04);
+}
+
+.phone-app-tile-wrap.is-editing {
+  animation: phone-tile-wiggle 260ms ease-in-out infinite alternate;
+}
+
+.phone-app-remove-badge {
+  position: absolute;
+  top: 2px;
+  left: 6px;
+  z-index: 3;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: #ef4444;
+  color: #fff;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.phone-app-remove-badge:hover {
+  transform: scale(1.12);
+}
+
+@keyframes phone-tile-wiggle {
+  from {
+    transform: rotate(-1.4deg);
+  }
+  to {
+    transform: rotate(1.4deg);
+  }
 }
 
 /* ===== Phone App Icon Grid ===== */
