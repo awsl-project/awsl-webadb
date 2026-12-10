@@ -1074,6 +1074,24 @@ export default function App() {
           >
             <Icon aria-hidden="true" className="ui-icon" name="arrow_back" />
           </Button>
+          {appWindow.running && (
+            <Button
+              variant="unstyled"
+              size="unstyled"
+              className={appWindow.microphone === "active" ? "active" : ""}
+              onClick={() => appWindows.toggleMicrophone(appWindow.id)}
+              aria-label={`${appLabel(appWindow.app)}的本机麦克风`}
+              aria-pressed={appWindow.microphone === "active"}
+              title={appWindow.microphone === "active"
+                ? "关闭本机麦克风"
+                : appWindow.microphone === "pending" ? "取消连接麦克风" : "开启本机麦克风"}
+              type="button"
+            >
+              <Icon name={appWindow.microphone === "active"
+                ? "mic"
+                : appWindow.microphone === "pending" ? "progress_activity" : "mic_off"} />
+            </Button>
+          )}
           {appWindow.keyboardOpen ? (
             <Input
               autoFocus

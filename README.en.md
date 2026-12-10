@@ -196,7 +196,7 @@ On iOS 27, if the status bar still blurs the toolbar after a server upgrade, rem
 | File management | Directory navigation, search, sorting, upload / download progress and overwrite confirmation; streaming downloads in supported browsers |
 | Virtual camera | Images, looping videos, media URLs and the browser’s local camera, with status shared across web and CLI clients |
 | Aspect ratios | Original, 3:4, 4:3, 9:16, 16:9 and 1:1; preview and Android virtual camera share output dimensions |
-| Audio | Play phone audio output; microphone streaming is unsupported |
+| Audio | Play phone audio output and send the local microphone to an independent app window (experimental) |
 | Server storage | App names and icons cached for 7 days; per-device favorites persist without expiration |
 | Deployment | One binary as server or client; two architectures each for Linux / macOS, plus a dual-architecture container |
 
@@ -207,6 +207,8 @@ To stream the camera of the computer or phone running the browser, open WebADB o
 Virtual-camera input requires the **Android 16 VirtualCamera API**. Independent windows require ROM support for VirtualDevice with ADB shell access. Camera input applies only to WebADB app windows, leaving the main-screen camera unchanged. Front and rear cameras share one source, and the phone screen can stay off. Apps may restrict multiple displays, screenshots or audio capture.
 
 Start streaming manually. Streams have no audio track; system privacy switches and app camera permissions remain in effect.
+
+Use the microphone button in an independent app window and allow browser microphone access to send local audio to Android. Open WebADB over HTTPS or localhost, and grant recording permission to the Android app when prompted. Each device accepts one microphone stream at a time. Closing or minimizing the window stops the stream. ROM support for virtual audio and the ADB shell audio routing permission are required.
 
 | Aspect ratio | Output dimensions |
 | --- | --- |

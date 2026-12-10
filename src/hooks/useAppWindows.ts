@@ -12,6 +12,7 @@ import type { DesktopWindowState } from "../components/DesktopWindow";
 import type { InstalledApp, MirrorViewport } from "../types";
 import { ANDROID_KEYS, videoPoint } from "../lib/android-input";
 import { cameraStopRequested, startBrowserCamera } from "../lib/browser-camera";
+import { streamBrowserMicrophone } from "../lib/browser-microphone";
 import { appSessions, sessionRequest } from "../lib/app-sessions";
 import type {
   AppSessionState,
@@ -55,12 +56,18 @@ export function useAppWindows(
   const [activeId, setActiveId] = useState("");
   const [camera, setCamera] = useState<CameraState>();
   const [cameraPending, setCameraPending] = useState(false);
+  const [microphone, setMicrophone] = useState<{ id: string; active: boolean }>();
+  const microphoneCapture = useRef<{
+    id: string;
+    controller: AbortController;
+  } | null>(null);
   const pendingCapture = useRef<AbortController | null>(null);
   const browserCaptures = useRef(new Map<string, AbortController>());
   const lastProducer = useRef("");
   useEffect(() => {
     const stop = () => {
       for (const capture of browserCaptures.current.values()) capture.abort();
+      microphoneCapture.current?.controller.abort();
     };
     window.addEventListener("pagehide", stop);
     return () => {
@@ -89,6 +96,33 @@ export function useAppWindows(
     (error: unknown) => messageRef.current(formatError(error)),
     [],
   );
+  const stopMicrophone = useCallback((id?: string) => {
+    const capture = microphoneCapture.current;
+    if (capture && (!id || capture.id === id)) capture.controller.abort();
+  }, []);
+  const toggleMicrophone = (id: string) => {
+    const current = microphoneCapture.current;
+    if (current) {
+      if (current.id === id) stopMicrophone(id);
+      else report(new Error("请先关闭当前窗口的麦克风"));
+      return;
+    }
+    const controller = new AbortController();
+    const capture = { id, controller };
+    microphoneCapture.current = capture;
+    setMicrophone({ id, active: false });
+    const clear = () => {
+      if (microphoneCapture.current !== capture) return;
+      microphoneCapture.current = null;
+      setMicrophone(undefined);
+    };
+    controller.signal.addEventListener("abort", clear, { once: true });
+    void streamBrowserMicrophone(id, controller.signal, () =>
+      setMicrophone({ id, active: true }),
+    ).catch((error) => {
+      if (!controller.signal.aborted) report(error);
+    }).finally(clear);
+  };
   const patchWindow = useCallback((id: string, patch: Partial<AppWindow>) => {
     setWindows((current) =>
       current.map((item) => (item.id === id ? { ...item, ...patch } : item)),
@@ -99,6 +133,9 @@ export function useAppWindows(
       const sessions = state.sessions.filter(
         (item) => item.transportId === transportId,
       );
+      const capture = microphoneCapture.current;
+      if (capture && !sessions.some((item) => item.id === capture.id && !item.minimized))
+        capture.controller.abort();
       const currentCamera = state.cameras.find(
         (item) => item.transportId === transportId,
       );
@@ -321,9 +358,10 @@ export function useAppWindows(
   );
   const closeWindow = useCallback(
     (id: string) => {
+      stopMicrophone(id);
       void appSessions.close(id).catch(report);
     },
-    [report],
+    [report, stopMicrophone],
   );
   const closePackage = useCallback(
     (packageName: string) => {
@@ -333,12 +371,15 @@ export function useAppWindows(
     [closeWindow],
   );
   const minimizeWindow = useCallback(
-    (id: string) => update(id, { minimized: true }),
-    [update],
+    (id: string) => {
+      stopMicrophone(id);
+      update(id, { minimized: true });
+    },
+    [stopMicrophone, update],
   );
   const minimizeAll = useCallback(() => {
-    windowsRef.current.forEach((item) => update(item.id, { minimized: true }));
-  }, [update]);
+    windowsRef.current.forEach((item) => minimizeWindow(item.id));
+  }, [minimizeWindow]);
   const toggleWindow = useCallback(
     (id: string) => {
       const item = windowsRef.current.find((item) => item.id === id);
@@ -649,7 +690,13 @@ export function useAppWindows(
     [cameraOperation, transportId],
   );
   return {
-    windows: windows.map((item) => ({ ...item, audioMuted: !audio.playing })),
+    windows: windows.map((item) => ({
+      ...item,
+      audioMuted: !audio.playing,
+      microphone: microphone?.id === item.id
+        ? microphone.active ? "active" : "pending"
+        : undefined,
+    })),
     activeId,
     patchWindow,
     getCanvasRef,
@@ -681,6 +728,7 @@ export function useAppWindows(
     toggleAudio: () => {
       void audio.toggle();
     },
+    toggleMicrophone,
     cameraEnabled: camera?.enabled || false,
     camera,
     cameraPending,

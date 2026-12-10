@@ -11,7 +11,8 @@ import {
 } from "./camera-source";
 import type { Express, Response as HttpResponse } from "express";
 import express from "express";
-import type { AdbServerClient } from "@yume-chan/adb";
+import type { Adb, AdbServerClient } from "@yume-chan/adb";
+import { WebSocket } from "ws";
 import {
   createFileCamera,
   type FileCameraSession,
@@ -20,6 +21,7 @@ import type { AdbConnection } from "../src/types";
 import { createTaskQueue } from "./task-queue";
 import { browserCameraSize, cameraFormat } from "../shared/camera-formats";
 import { PACKAGE_PATTERN, parseUserId } from "../shared/apps";
+import { MICROPHONE_PACKET_BYTES } from "../shared/microphone";
 import {
   CAMERA_HEIGHT,
   CAMERA_WIDTH,
@@ -55,6 +57,7 @@ export function installAppSessions(
   type Camera = CameraState & { lastSeen: number; preview?: Buffer };
   const devices = new Map<string, Promise<Device>>();
   const sessions = new Map<string, Session>();
+  const microphones = new Map<string, { session: Session; socket: WebSocket }>();
   const cameras = new Map<string, Camera>();
   const pendingSources = new Map<string, symbol>();
   const listeners = new Set<HttpResponse>();
@@ -194,6 +197,7 @@ export function installAppSessions(
     return pending;
   };
   const closeDevice = async (transportId: string) => {
+    microphones.get(transportId)?.socket.close(1001, "虚拟设备已关闭");
     const pending = devices.get(transportId);
     devices.delete(transportId);
     const current = await pending?.catch(() => undefined);
@@ -202,6 +206,80 @@ export function installAppSessions(
       await current.helper.close();
     } finally {
       await current.adb.close().catch(() => undefined);
+    }
+  };
+  const streamMicrophone = async (socket: WebSocket, id: string) => {
+    socket.on("error", () => socket.terminate());
+    const session = sessions.get(id);
+    if (shuttingDown || !session || session.minimized) {
+      socket.close(1008, "应用窗口未打开");
+      return;
+    }
+    const { transportId } = session;
+    if (microphones.has(transportId)) {
+      socket.close(1008, "此设备已有窗口正在使用麦克风");
+      return;
+    }
+    const closed = new Promise<void>((resolve) => socket.once("close", resolve));
+    microphones.set(transportId, { session, socket });
+    let current: Device | undefined;
+    let audio: Adb.Socket | undefined;
+    try {
+      await control(transportId, async () => {
+        if (socket.readyState !== WebSocket.OPEN) return;
+        if (sessions.get(id) !== session || session.minimized)
+          throw new Error("应用窗口未打开");
+        current = await device(transportId);
+        const socketName = `webadb-mic-${crypto.randomUUID()}`;
+        const response = await current.helper.request({
+          type: "startMicrophone",
+          displayId: session.displayId,
+          socketName,
+        });
+        if (response.type !== "microphone")
+          throw new Error("手机端麦克风响应无效");
+        audio = await current.adb.createSocket(`localabstract:${socketName}`);
+      });
+      if (!audio || socket.readyState !== WebSocket.OPEN) return;
+      const writer = audio.writable.getWriter();
+      void audio.closed.then(
+        () => socket.close(1011, "手机端麦克风通道已关闭"),
+        () => socket.close(1011, "手机端麦克风通道已断开"),
+      );
+      let writing = false;
+      socket.on("message", (bytes, binary) => {
+        if (socket.readyState !== WebSocket.OPEN) return;
+        if (!binary || !Buffer.isBuffer(bytes) ||
+            bytes.length !== MICROPHONE_PACKET_BYTES) {
+          socket.close(1003, "无效的麦克风音频帧");
+          return;
+        }
+        session.lastUsed = Date.now();
+        if (writing) return;
+        writing = true;
+        void writer.write(bytes)
+          .catch(() => socket.close(1011, "麦克风传输中断"))
+          .finally(() => {
+            writing = false;
+          });
+      });
+      socket.send("ready");
+      await closed;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      socket.close(1011, Array.from(reason).slice(0, 30).join(""));
+    } finally {
+      try {
+        await audio?.close();
+      } catch {}
+      await enqueue(transportId, async () => {
+        try {
+          if (current && current === await devices.get(transportId))
+            await current.helper.request({ type: "stopMicrophone" });
+        } finally {
+          microphones.delete(transportId);
+        }
+      }).catch(() => undefined);
     }
   };
   const run = (args: string[], adb: AdbConnection) =>
@@ -317,6 +395,9 @@ export function installAppSessions(
     const session = sessions.get(id);
     if (!session) return;
     sessions.delete(id);
+    const microphone = microphones.get(session.transportId);
+    if (microphone?.session === session)
+      microphone.socket.close(1001, "应用窗口已关闭");
     const current = await devices
       .get(session.transportId)
       ?.catch(() => undefined);
@@ -829,6 +910,9 @@ export function installAppSessions(
             session.focusedAt = focusStamp();
             session.minimized = false;
           }
+          const microphone = microphones.get(session.transportId);
+          if (session.minimized && microphone?.session === session)
+            microphone.socket.close(1001, "应用窗口已最小化");
           if (typeof req.body.nativeKeyboard === "boolean") {
             await current.helper.request({
               type: "imePolicy",
@@ -1112,5 +1196,5 @@ export function installAppSessions(
   };
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
-  return dispose;
+  return { dispose, streamMicrophone };
 }

@@ -1,0 +1,2 @@
+export const MICROPHONE_RATE = 48_000;
+export const MICROPHONE_PACKET_BYTES = (MICROPHONE_RATE / 25) * 2;

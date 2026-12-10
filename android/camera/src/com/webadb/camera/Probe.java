@@ -48,6 +48,10 @@ public final class Probe {
         java.lang.reflect.Field app = loadedPackage.getClass().getDeclaredField("mApplication");
         app.setAccessible(true);
         app.set(loadedPackage, application);
+        // AudioTrack resolves its default attribution from the process application.
+        java.lang.reflect.Field initialApplication = threadClass.getDeclaredField("mInitialApplication");
+        initialApplication.setAccessible(true);
+        initialApplication.set(thread, application);
         return shell;
     }
 
