@@ -13,6 +13,7 @@
 @import "./dex-theme.css" layer(legacy);
 @import "./one-half-theme.css" layer(legacy);
 @import "./workspace.css" layer(legacy);
+@import "./phone-home.css";
 
 .ios-pwa-status-strip {
   display: none;

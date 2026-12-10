@@ -57,10 +57,13 @@ export function AppsView({
       )
       .sort((left, right) => left.name.localeCompare(right.name, "zh-CN"));
   }, [apps, query, filter, desktopPackages]);
-  const groups = [
-    { title: "用户应用", apps: visibleApps.filter((app) => !app.system) },
-    { title: "系统应用", apps: visibleApps.filter((app) => app.system) },
-  ];
+  const groups = useMemo(
+    () => [
+      { title: "用户应用", apps: visibleApps.filter((app) => !app.system) },
+      { title: "系统应用", apps: visibleApps.filter((app) => app.system) },
+    ],
+    [visibleApps],
+  );
   return (
     <section className="flex h-full min-h-0 flex-col" aria-label="应用列表">
       <div className="shrink-0 space-y-3 px-4 py-4 sm:px-6">
@@ -78,6 +81,7 @@ export function AppsView({
         <label className="relative block">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
+            autoFocus
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="搜索应用或包名"
@@ -173,7 +177,7 @@ export function AppsView({
                     return (
                       <article
                         key={appKey(app)}
-                        className="flex min-w-0 flex-col items-center rounded-xl border border-border p-1"
+                        className="flex min-w-0 flex-col items-center rounded-xl border border-border p-1 [content-visibility:auto] [contain-intrinsic-size:auto_136px]"
                       >
                         <Button
                           variant="ghost"

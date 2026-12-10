@@ -1,5 +1,8 @@
 # v0.6.4
 
+- 网页重塑为手机桌面体验：新增顶部沉浸式状态栏与点击下拉快捷控制中心（设备状态、电量进度条、截屏/电源/通知/音量+、快速切换设备），底部悬浮毛玻璃 Dock 栏（整合系统入口与运行中应用切换），居中大时钟、搜索胶囊（支持 `/` 与 `Cmd/Ctrl+K`）及 5 套深浅双模氛围壁纸。
+- CLI 全面增强：支持 `--flag=value`、短选项、智能 Session 解析（短前缀/包名/`@last`）与 `--format table` 表格输出；新增 `health`、`doctor`、`info`、`pair`、`control`、`screen-capture`、`shell`、`stop`、`ls`/`pull`/`push`、`resize`/`focus`/`minimize`/`restart`/`keyboard`、`elements` 过滤、`wait`、`long-press`、`scroll`、`insert`、`batch` 等命令。
+- 性能优化与代码清理：独立时钟组件减少重渲染、按需懒加载文件管理、列表启用 `content-visibility: auto`，并移除旧版冗余组件与 800+ 行遗留死样式。
 - 仅更新 Homebrew Formula 时，CI 使用已发布版本的校验和重新生成文件并逐字节比对；其他改动继续运行完整检查。
 - 新增 CODEOWNERS，指定 `dreamhunter2333` 和 `awsldev` 审查普通代码，单独豁免生成的 `Formula/awsl-webadb.rb`。
 

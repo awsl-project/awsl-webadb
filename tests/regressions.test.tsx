@@ -223,3 +223,73 @@ test("app list exposes distinct clone labels, running state and favorites", asyn
   expect(html).toContain('aria-label="从桌面移除微信 · 用户 999"');
   expect(html.match(/运行中/g)).toHaveLength(1);
 });
+
+test("phone desktop home renders status bar, widgets, app tiles and floating dock", async () => {
+  const { PhoneStatusBar } = await import("../src/components/PhoneStatusBar");
+  const { PhoneDock } = await import("../src/components/PhoneDock");
+  const { WorkspaceHome } = await import("../src/components/WorkspaceHome");
+  const snapshot = {
+    manufacturer: "Google",
+    model: "Pixel 9",
+    androidVersion: "16",
+    resolution: "1080x2400",
+    batteryLevel: "86%",
+    batteryStatus: "充电中",
+  };
+  const statusHtml = renderToStaticMarkup(
+    <PhoneStatusBar
+      deviceName="Pixel 9"
+      snapshot={snapshot}
+      controlPending=""
+      onShowDesktop={() => {}}
+      onOpenCamera={() => {}}
+      onOpen={() => {}}
+      onQuickControl={() => {}}
+      onQuickScreenshot={() => {}}
+    />,
+  );
+  expect(statusHtml).toContain("Pixel 9");
+  expect(statusHtml).toContain("86%");
+  expect(statusHtml).toContain('aria-label="设备状态与快捷控制"');
+  expect(statusHtml).toContain('aria-label="桌面设置"');
+
+  const homeHtml = renderToStaticMarkup(
+    <WorkspaceHome
+      deviceName="Pixel 9"
+      apps={[
+        {
+          userId: 0,
+          packageName: "com.android.chrome",
+          name: "Chrome",
+          icon: "apps",
+          hue: 0,
+          system: false,
+        },
+      ]}
+      pending=""
+      runningPackages={new Set(["0:com.android.chrome"])}
+      iconSize="standard"
+      onOpen={() => {}}
+      onLaunch={() => {}}
+    />,
+  );
+  expect(homeHtml).toContain('aria-label="手机桌面"');
+  expect(homeHtml).toContain('aria-label="打开Chrome"');
+  expect(homeHtml).toContain('aria-label="添加应用到桌面"');
+  expect(homeHtml).not.toContain("phone-device-card");
+
+  const dockHtml = renderToStaticMarkup(
+    <PhoneDock
+      activeView="apps"
+      cameraOpen={false}
+      openApps={[]}
+      activeAppId=""
+      onOpen={() => {}}
+      onOpenCamera={() => {}}
+      onFocusApp={() => {}}
+    />,
+  );
+  expect(dockHtml).toContain('aria-label="底部停靠栏"');
+  expect(dockHtml).toContain('aria-label="全部应用"');
+  expect(dockHtml).toContain('aria-label="打开系统摄像头"');
+});
