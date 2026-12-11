@@ -440,13 +440,14 @@ public final class CameraServer implements AutoCloseable {
                         int id = request.optInt("displayId", 0);
                         VirtualDisplay target = id > 0 ? displays.get(id) : null;
                         String socketName = request.getString("socketName");
+                        boolean wantShared = request.optBoolean("shared", false);
                         if (!socketName.matches("webadb-mic-[a-f0-9-]{36}")
-                                || (recordingSessionId <= 0 && target == null))
+                                || ((!wantShared || recordingSessionId <= 0) && target == null))
                             throw new IllegalArgumentException("无效的麦克风会话");
                         stopMicrophone();
                         int[] uids = resolveMicrophoneUids(request);
                         try {
-                            if (recordingSessionId > 0) {
+                            if (wantShared && recordingSessionId > 0) {
                                 try {
                                     microphone = new MicrophoneInput(
                                             device.createContext(),

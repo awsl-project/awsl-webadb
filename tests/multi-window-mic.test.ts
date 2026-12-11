@@ -176,6 +176,7 @@ describe("multi-window shared virtual microphone", () => {
       const startReq = env.requests.find((r) => r.type === "startMicrophone");
       expect(startReq).toMatchObject({
         type: "startMicrophone",
+        shared: true,
         packages: [{ packageName: "com.example.one", userId: 0 }],
       });
 
@@ -318,6 +319,13 @@ describe("multi-window shared virtual microphone", () => {
         await Bun.sleep(5);
       }
       expect(ws.sent).toEqual(["ready"]);
+      const startReq = env.requests.find((r) => r.type === "startMicrophone");
+      expect(startReq).toMatchObject({
+        type: "startMicrophone",
+        displayId: win1.body.displayId,
+        shared: false,
+        packages: [{ packageName: "com.example.one", userId: 0 }],
+      });
 
       // Closing originating window closes legacy client cleanly instead of leaving UI desynced
       await env.req(`/api/app-sessions/${win1.body.id}`, "DELETE");

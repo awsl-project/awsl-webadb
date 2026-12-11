@@ -285,7 +285,10 @@ export function installAppSessions(
           type: "startMicrophone",
           displayId: session.displayId,
           socketName,
-          packages: activeMicPackages(transportId),
+          shared: supportsSharedHandshake,
+          packages: supportsSharedHandshake
+            ? activeMicPackages(transportId)
+            : [{ packageName: session.packageName, userId: session.userId }],
         });
         if (response.type !== "microphone")
           throw new Error("手机端麦克风响应无效");
