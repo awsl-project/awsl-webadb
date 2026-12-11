@@ -56,9 +56,8 @@ export function useAppWindows(
   const [activeId, setActiveId] = useState("");
   const [camera, setCamera] = useState<CameraState>();
   const [cameraPending, setCameraPending] = useState(false);
-  const [microphone, setMicrophone] = useState<{ id: string; active: boolean }>();
+  const [microphone, setMicrophone] = useState<{ active: boolean }>();
   const microphoneCapture = useRef<{
-    id: string;
     controller: AbortController;
   } | null>(null);
   const pendingCapture = useRef<AbortController | null>(null);
@@ -96,21 +95,18 @@ export function useAppWindows(
     (error: unknown) => messageRef.current(formatError(error)),
     [],
   );
-  const stopMicrophone = useCallback((id?: string) => {
-    const capture = microphoneCapture.current;
-    if (capture && (!id || capture.id === id)) capture.controller.abort();
+  const stopMicrophone = useCallback(() => {
+    microphoneCapture.current?.controller.abort();
   }, []);
   const toggleMicrophone = (id: string) => {
-    const current = microphoneCapture.current;
-    if (current) {
-      if (current.id === id) stopMicrophone(id);
-      else report(new Error("请先关闭当前窗口的麦克风"));
+    if (microphoneCapture.current) {
+      stopMicrophone();
       return;
     }
     const controller = new AbortController();
-    const capture = { id, controller };
+    const capture = { controller };
     microphoneCapture.current = capture;
-    setMicrophone({ id, active: false });
+    setMicrophone({ active: false });
     const clear = () => {
       if (microphoneCapture.current !== capture) return;
       microphoneCapture.current = null;
@@ -118,7 +114,7 @@ export function useAppWindows(
     };
     controller.signal.addEventListener("abort", clear, { once: true });
     void streamBrowserMicrophone(id, controller.signal, () =>
-      setMicrophone({ id, active: true }),
+      setMicrophone({ active: true }),
     ).catch((error) => {
       if (!controller.signal.aborted) report(error);
     }).finally(clear);
@@ -134,7 +130,7 @@ export function useAppWindows(
         (item) => item.transportId === transportId,
       );
       const capture = microphoneCapture.current;
-      if (capture && !sessions.some((item) => item.id === capture.id && !item.minimized))
+      if (capture && !sessions.some((item) => !item.minimized))
         capture.controller.abort();
       const currentCamera = state.cameras.find(
         (item) => item.transportId === transportId,
@@ -358,7 +354,8 @@ export function useAppWindows(
   );
   const closeWindow = useCallback(
     (id: string) => {
-      stopMicrophone(id);
+      if (!windowsRef.current.some((item) => item.id !== id && !item.minimized))
+        stopMicrophone();
       void appSessions.close(id).catch(report);
     },
     [report, stopMicrophone],
@@ -372,7 +369,8 @@ export function useAppWindows(
   );
   const minimizeWindow = useCallback(
     (id: string) => {
-      stopMicrophone(id);
+      if (!windowsRef.current.some((item) => item.id !== id && !item.minimized))
+        stopMicrophone();
       update(id, { minimized: true });
     },
     [stopMicrophone, update],
@@ -693,9 +691,12 @@ export function useAppWindows(
     windows: windows.map((item) => ({
       ...item,
       audioMuted: !audio.playing,
-      microphone: microphone?.id === item.id
-        ? microphone.active ? "active" : "pending"
-        : undefined,
+      microphone:
+        microphone && !item.minimized
+          ? microphone.active
+            ? "active"
+            : "pending"
+          : undefined,
     })),
     activeId,
     patchWindow,

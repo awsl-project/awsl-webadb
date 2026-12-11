@@ -57,7 +57,10 @@ export function installAppSessions(
   type Camera = CameraState & { lastSeen: number; preview?: Buffer };
   const devices = new Map<string, Promise<Device>>();
   const sessions = new Map<string, Session>();
-  const microphones = new Map<string, { session: Session; socket: WebSocket }>();
+  const microphones = new Map<
+    string,
+    { session: Session; socket: WebSocket; shared: boolean }
+  >();
   const cameras = new Map<string, Camera>();
   const pendingSources = new Map<string, symbol>();
   const listeners = new Set<HttpResponse>();
@@ -208,6 +211,34 @@ export function installAppSessions(
       await current.adb.close().catch(() => undefined);
     }
   };
+  const activeMicPackages = (transportId: string) =>
+    [...sessions.values()]
+      .filter((item) => item.transportId === transportId && !item.minimized)
+      .map(({ packageName, userId }) => ({ packageName, userId }));
+  const syncMicrophone = async (transportId: string) => {
+    const active = microphones.get(transportId);
+    if (!active) return;
+    if (!active.shared) {
+      if (
+        sessions.get(active.session.id) !== active.session ||
+        active.session.minimized
+      ) {
+        active.socket.close(1001, "应用窗口已关闭或最小化");
+      }
+      return;
+    }
+    const packages = activeMicPackages(transportId);
+    if (!packages.length) {
+      active.socket.close(1001, "所有应用窗口已关闭或最小化");
+      return;
+    }
+    const current = await devices.get(transportId)?.catch(() => undefined);
+    if (current) {
+      await current.helper
+        .request({ type: "updateMicrophone", packages })
+        .catch(() => undefined);
+    }
+  };
   const streamMicrophone = async (socket: WebSocket, id: string) => {
     socket.on("error", () => socket.terminate());
     const session = sessions.get(id);
@@ -221,7 +252,8 @@ export function installAppSessions(
       return;
     }
     const closed = new Promise<void>((resolve) => socket.once("close", resolve));
-    microphones.set(transportId, { session, socket });
+    const entry = { session, socket, shared: false };
+    microphones.set(transportId, entry);
     let current: Device | undefined;
     let audio: Adb.Socket | undefined;
     try {
@@ -235,9 +267,11 @@ export function installAppSessions(
           type: "startMicrophone",
           displayId: session.displayId,
           socketName,
+          packages: activeMicPackages(transportId),
         });
         if (response.type !== "microphone")
           throw new Error("手机端麦克风响应无效");
+        entry.shared = response.shared === true;
         audio = await current.adb.createSocket(`localabstract:${socketName}`);
       });
       if (!audio || socket.readyState !== WebSocket.OPEN) return;
@@ -254,7 +288,12 @@ export function installAppSessions(
           socket.close(1003, "无效的麦克风音频帧");
           return;
         }
-        session.lastUsed = Date.now();
+        const now = Date.now();
+        for (const item of sessions.values()) {
+          if (item.transportId === transportId && !item.minimized) {
+            item.lastUsed = now;
+          }
+        }
         if (writing) return;
         writing = true;
         void writer.write(bytes)
@@ -395,9 +434,7 @@ export function installAppSessions(
     const session = sessions.get(id);
     if (!session) return;
     sessions.delete(id);
-    const microphone = microphones.get(session.transportId);
-    if (microphone?.session === session)
-      microphone.socket.close(1001, "应用窗口已关闭");
+    await syncMicrophone(session.transportId);
     const current = await devices
       .get(session.transportId)
       ?.catch(() => undefined);
@@ -831,6 +868,7 @@ export function installAppSessions(
             existing.focusedAt = focusStamp();
             existing.minimized = false;
             existing.lastUsed = Date.now();
+            await syncMicrophone(transportId);
             emit();
             res.json(sessionInfo(existing));
             return;
@@ -876,6 +914,7 @@ export function installAppSessions(
             openingSessions--;
           }
           sessions.set(session.id, session);
+          await syncMicrophone(transportId);
           emit();
           res.status(201).json(sessionInfo(session));
         });
@@ -910,9 +949,7 @@ export function installAppSessions(
             session.focusedAt = focusStamp();
             session.minimized = false;
           }
-          const microphone = microphones.get(session.transportId);
-          if (session.minimized && microphone?.session === session)
-            microphone.socket.close(1001, "应用窗口已最小化");
+          await syncMicrophone(session.transportId);
           if (typeof req.body.nativeKeyboard === "boolean") {
             await current.helper.request({
               type: "imePolicy",

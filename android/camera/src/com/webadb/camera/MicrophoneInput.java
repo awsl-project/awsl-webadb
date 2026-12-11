@@ -3,40 +3,255 @@ package com.webadb.camera;
 import android.companion.virtual.VirtualDeviceManager.VirtualDevice;
 import android.companion.virtual.audio.AudioInjection;
 import android.companion.virtual.audio.VirtualAudioDevice;
+import android.content.Context;
 import android.hardware.display.VirtualDisplay;
 import android.media.AudioFormat;
+import android.media.AudioManager;
 import android.media.AudioTrack;
+import android.media.audiopolicy.AudioMix;
+import android.media.audiopolicy.AudioMixingRule;
+import android.media.audiopolicy.AudioPolicy;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
+import android.os.Looper;
 import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 final class MicrophoneInput implements AutoCloseable {
     private static final int SAMPLE_RATE = 48000;
     private static final int PACKET_BYTES = SAMPLE_RATE * 2 / 25;
-    private final VirtualAudioDevice audio;
+
+    private final Object audioLock = new Object();
     private final LocalServerSocket listener;
     private LocalSocket client;
     private boolean closed;
 
-    MicrophoneInput(VirtualDevice device, VirtualDisplay display, String socketName) throws IOException {
-        audio = device.createVirtualAudioDevice(display, null, null);
+    // Dual-routing AudioPolicy mode (Android 14+ multi-window shared microphone)
+    private final boolean shared;
+    private final Context deviceContext;
+    private final AudioManager audioManager;
+    private final Looper looper;
+    private final int recordingSessionId;
+    private AudioPolicy audioPolicy;
+    private final List<AudioTrack> tracks = new ArrayList<>();
+    private int[] activeUids = new int[0];
+
+    // Legacy single-display VirtualAudioDevice fallback (Android 13 / restricted devices)
+    private final VirtualAudioDevice legacyAudio;
+    private final AudioInjection legacyInjection;
+
+    private static AudioFormat audioFormat() {
+        return new AudioFormat.Builder()
+                .setSampleRate(SAMPLE_RATE)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                .build();
+    }
+
+    static int[] normalizeUids(int[] rawUids) {
+        if (rawUids == null || rawUids.length == 0) {
+            return new int[0];
+        }
+        int[] copy = Arrays.copyOf(rawUids, rawUids.length);
+        Arrays.sort(copy);
+        int count = 0;
+        for (int uid : copy) {
+            if (uid < 0) continue;
+            if (count == 0 || copy[count - 1] != uid) {
+                copy[count++] = uid;
+            }
+        }
+        return Arrays.copyOf(copy, count);
+    }
+
+    MicrophoneInput(
+            Context deviceContext,
+            Looper looper,
+            int recordingSessionId,
+            int[] rawUids,
+            String socketName) throws IOException {
+        this.shared = true;
+        this.deviceContext = deviceContext;
+        this.audioManager = deviceContext.getSystemService(AudioManager.class);
+        if (this.audioManager == null) {
+            throw new IllegalStateException("系统音频服务不可用");
+        }
+        this.looper = looper;
+        this.recordingSessionId = recordingSessionId;
+        this.legacyAudio = null;
+        this.legacyInjection = null;
         try {
-            AudioInjection injection = audio.startAudioInjection(new AudioFormat.Builder()
-                    .setSampleRate(SAMPLE_RATE)
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-                    .build());
-            listener = new LocalServerSocket(socketName);
-            new Thread(() -> pump(injection), "webadb-microphone").start();
+            registerDualRoutingLocked(normalizeUids(rawUids));
+            this.listener = new LocalServerSocket(socketName);
+            new Thread(this::pump, "webadb-microphone").start();
         } catch (IOException | RuntimeException | LinkageError error) {
-            audio.close();
+            unregisterDualRoutingLocked();
             throw error;
         }
     }
 
-    private void pump(AudioInjection injection) {
+    MicrophoneInput(VirtualDevice device, VirtualDisplay display, String socketName) throws IOException {
+        this.shared = false;
+        this.deviceContext = null;
+        this.audioManager = null;
+        this.looper = null;
+        this.recordingSessionId = 0;
+        this.legacyAudio = device.createVirtualAudioDevice(display, null, null);
+        try {
+            this.legacyInjection = legacyAudio.startAudioInjection(audioFormat());
+            this.listener = new LocalServerSocket(socketName);
+            new Thread(this::pump, "webadb-microphone").start();
+        } catch (IOException | RuntimeException | LinkageError error) {
+            legacyAudio.close();
+            throw error;
+        }
+    }
+
+    boolean isShared() {
+        return shared;
+    }
+
+    int[] getActiveUids() {
+        synchronized (audioLock) {
+            return Arrays.copyOf(activeUids, activeUids.length);
+        }
+    }
+
+    void updateUids(int[] rawUids) {
+        if (!shared) return;
+        int[] normalized = normalizeUids(rawUids);
+        synchronized (audioLock) {
+            if (closed || Arrays.equals(activeUids, normalized)) {
+                return;
+            }
+            unregisterDualRoutingLocked();
+            registerDualRoutingLocked(normalized);
+        }
+    }
+
+    private static AudioMix createSessionMix(int sessionId) {
+        AudioMixingRule rule = new AudioMixingRule.Builder()
+                .setTargetMixRole(AudioMixingRule.MIX_ROLE_INJECTOR)
+                .addMixRule(AudioMixingRule.RULE_MATCH_AUDIO_SESSION_ID, sessionId)
+                .build();
+        return new AudioMix.Builder(rule)
+                .setRouteFlags(AudioMix.ROUTE_FLAG_LOOP_BACK)
+                .setFormat(audioFormat())
+                .build();
+    }
+
+    private static AudioMix createUidMix(int[] uids) {
+        AudioMixingRule.Builder rule = new AudioMixingRule.Builder()
+                .setTargetMixRole(AudioMixingRule.MIX_ROLE_INJECTOR);
+        for (int uid : uids) {
+            rule.addMixRule(AudioMixingRule.RULE_MATCH_UID, uid);
+        }
+        return new AudioMix.Builder(rule.build())
+                .setRouteFlags(AudioMix.ROUTE_FLAG_LOOP_BACK)
+                .setFormat(audioFormat())
+                .build();
+    }
+
+    private AudioPolicy tryRegister(List<AudioMix> mixes) {
+        if (mixes.isEmpty()) return null;
+        AudioPolicy.Builder builder = new AudioPolicy.Builder(deviceContext).setLooper(looper);
+        for (AudioMix mix : mixes) {
+            builder.addMix(mix);
+        }
+        AudioPolicy policy = builder.build();
+        if (audioManager.registerAudioPolicy(policy) != AudioManager.SUCCESS) {
+            return null;
+        }
+        return policy;
+    }
+
+    private void registerDualRoutingLocked(int[] normalizedUids) {
+        AudioMix sessionMix = recordingSessionId > 0 ? createSessionMix(recordingSessionId) : null;
+        AudioMix uidMix = normalizedUids.length > 0 ? createUidMix(normalizedUids) : null;
+
+        List<AudioMix> candidate = new ArrayList<>();
+        if (sessionMix != null) candidate.add(sessionMix);
+        if (uidMix != null) candidate.add(uidMix);
+        if (candidate.isEmpty()) {
+            throw new IllegalStateException("缺少可注入的音频会话或目标应用");
+        }
+
+        List<AudioMix> registeredMixes = new ArrayList<>();
+        AudioPolicy policy = tryRegister(candidate);
+        if (policy != null) {
+            registeredMixes.addAll(candidate);
+        } else if (sessionMix != null && uidMix != null) {
+            policy = tryRegister(List.of(uidMix));
+            if (policy != null) {
+                registeredMixes.add(uidMix);
+            } else {
+                policy = tryRegister(List.of(sessionMix));
+                if (policy != null) {
+                    registeredMixes.add(sessionMix);
+                }
+            }
+        }
+        if (policy == null) {
+            throw new IllegalStateException("注册虚拟麦克风音频策略失败");
+        }
+
+        try {
+            for (AudioMix mix : registeredMixes) {
+                AudioTrack track = policy.createAudioTrackSource(mix);
+                if (track.getState() != AudioTrack.STATE_INITIALIZED) {
+                    track.release();
+                    throw new IllegalStateException("虚拟麦克风 AudioTrack 初始化失败");
+                }
+                track.play();
+                tracks.add(track);
+            }
+        } catch (RuntimeException error) {
+            for (AudioTrack track : tracks) {
+                try { track.stop(); } catch (RuntimeException ignored) {}
+                try { track.release(); } catch (RuntimeException ignored) {}
+            }
+            tracks.clear();
+            try { audioManager.unregisterAudioPolicy(policy); } catch (RuntimeException ignored) {}
+            throw error;
+        }
+
+        audioPolicy = policy;
+        activeUids = normalizedUids;
+    }
+
+    private void unregisterDualRoutingLocked() {
+        for (AudioTrack track : tracks) {
+            try { track.stop(); } catch (RuntimeException ignored) {}
+            try { track.release(); } catch (RuntimeException ignored) {}
+        }
+        tracks.clear();
+        activeUids = new int[0];
+        if (audioPolicy != null && audioManager != null) {
+            try { audioManager.unregisterAudioPolicy(audioPolicy); } catch (RuntimeException ignored) {}
+            audioPolicy = null;
+        }
+    }
+
+    private int writePacket(byte[] pcm) {
+        if (!shared) {
+            return legacyInjection.write(pcm, 0, pcm.length, AudioTrack.WRITE_NON_BLOCKING);
+        }
+        synchronized (audioLock) {
+            if (closed || tracks.isEmpty()) return 0;
+            int best = Integer.MIN_VALUE;
+            for (AudioTrack track : tracks) {
+                int written = track.write(pcm, 0, pcm.length, AudioTrack.WRITE_NON_BLOCKING);
+                if (written > best) best = written;
+            }
+            return best == Integer.MIN_VALUE ? 0 : best;
+        }
+    }
+
+    private void pump() {
         try (LocalSocket socket = listener.accept()) {
             synchronized (this) {
                 if (closed) return;
@@ -47,7 +262,7 @@ final class MicrophoneInput implements AutoCloseable {
             byte[] pcm = new byte[PACKET_BYTES];
             while (true) {
                 input.readFully(pcm);
-                int written = injection.write(pcm, 0, pcm.length, AudioTrack.WRITE_NON_BLOCKING);
+                int written = writePacket(pcm);
                 if (written < 0) throw new IOException("虚拟麦克风写入失败 " + written);
             }
         } catch (EOFException ignored) {
@@ -60,11 +275,19 @@ final class MicrophoneInput implements AutoCloseable {
         }
     }
 
-    @Override public synchronized void close() {
-        if (closed) return;
-        closed = true;
-        try { if (client != null) client.close(); } catch (IOException ignored) {}
-        try { listener.close(); } catch (IOException ignored) {}
-        audio.close();
+    @Override public void close() {
+        synchronized (this) {
+            if (closed) return;
+            closed = true;
+            try { if (client != null) client.close(); } catch (IOException ignored) {}
+            try { listener.close(); } catch (IOException ignored) {}
+        }
+        synchronized (audioLock) {
+            if (shared) {
+                unregisterDualRoutingLocked();
+            } else if (legacyAudio != null) {
+                legacyAudio.close();
+            }
+        }
     }
 }
