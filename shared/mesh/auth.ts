@@ -228,9 +228,12 @@ export async function verifyPasskeyAssertion(params: {
       }
     }
 
-    // Verify User Present bit (0x01)
+    // Verify User Present (0x01) and User Verified (0x04) bits since Passkey replaces password + 2FA
     if ((authData[32] & 0x01) === 0) {
       return { ok: false, error: "User presence not verified" };
+    }
+    if ((authData[32] & 0x04) === 0) {
+      return { ok: false, error: "User verification (PIN/biometric) required" };
     }
 
     const signCount = new DataView(
@@ -300,16 +303,22 @@ export interface AuthStateSnapshot {
   totpSecret?: string;
   totpEnabled: boolean;
   pendingTotpSecret?: string;
+  lastTotpStep?: number;
   passkeys: StoredPasskey[];
   network?: BoundAccountNetwork;
   sessionSecret: string;
+  revokedSessions?: Record<string, number>;
+  failedLoginAttempts?: number;
+  lockedUntil?: number;
 }
 
 export async function signSessionToken(
   secret: string,
   expiresAt: number,
+  sid?: string,
 ): Promise<string> {
-  const payload = `${expiresAt}`;
+  const sessionId = sid || randomId(12);
+  const payload = `${sessionId}.${expiresAt}`;
   const enc = new TextEncoder();
   const key = await subtle.importKey(
     "raw",
@@ -322,15 +331,28 @@ export async function signSessionToken(
   return `${payload}.${toBase64Url(new Uint8Array(sig))}`;
 }
 
+export async function verifySessionTokenDetailed(
+  secret: string,
+  token: string | undefined,
+): Promise<{ valid: boolean; sid?: string; expiresAt?: number }> {
+  if (!token) return { valid: false };
+  const parts = token.split(".");
+  if (parts.length !== 3) return { valid: false };
+  const [sid, expStr, sig] = parts;
+  if (!sid || !expStr || !sig) return { valid: false };
+  const expiresAt = Number(expStr);
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+    return { valid: false };
+  }
+  const expected = await signSessionToken(secret, expiresAt, sid);
+  if (!timingSafeEqualStr(expected, token)) return { valid: false };
+  return { valid: true, sid, expiresAt };
+}
+
 export async function verifySessionToken(
   secret: string,
   token: string | undefined,
 ): Promise<boolean> {
-  if (!token) return false;
-  const [expStr, sig] = token.split(".");
-  if (!expStr || !sig) return false;
-  const expiresAt = Number(expStr);
-  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return false;
-  const expected = await signSessionToken(secret, expiresAt);
-  return timingSafeEqualStr(expected, token);
+  const res = await verifySessionTokenDetailed(secret, token);
+  return res.valid;
 }

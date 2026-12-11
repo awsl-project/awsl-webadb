@@ -21,6 +21,7 @@ interface DurableObjectNamespaceLike {
 interface WorkerEnv {
   MESH_ROOM: DurableObjectNamespaceLike;
   ASSETS?: { fetch(request: Request): Promise<Response> };
+  WEBADB_SETUP_TOKEN?: string;
 }
 
 declare const WebSocketPair: {
@@ -47,22 +48,28 @@ export class MeshRoom {
   private readonly reachCodes = new Map<string, ReachEntry>();
   private readonly auth: ReturnType<typeof createAuthController>;
 
-  constructor(private readonly state?: DurableObjectStateLike) {
+  constructor(
+    private readonly state?: DurableObjectStateLike,
+    env?: WorkerEnv,
+  ) {
     let memAuth: AuthStateSnapshot | null = null;
-    this.auth = createAuthController({
-      load: async () => {
-        if (this.state) {
-          return (await this.state.storage.get<AuthStateSnapshot>("auth")) ?? null;
-        }
-        return memAuth;
+    this.auth = createAuthController(
+      {
+        load: async () => {
+          if (this.state) {
+            return (await this.state.storage.get<AuthStateSnapshot>("auth")) ?? null;
+          }
+          return memAuth;
+        },
+        save: async (next) => {
+          if (this.state) {
+            await this.state.storage.put("auth", next);
+          }
+          memAuth = next;
+        },
       },
-      save: async (next) => {
-        memAuth = next;
-        if (this.state) {
-          await this.state.storage.put("auth", next);
-        }
-      },
-    });
+      { setupToken: env?.WEBADB_SETUP_TOKEN },
+    );
   }
 
   async fetch(request: Request): Promise<Response> {

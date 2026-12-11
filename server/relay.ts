@@ -25,10 +25,13 @@ export function createRelayServer(options: RelayServerOptions = {}) {
   const server = createServer(app);
   const hub = new RelayHub();
   const reachCodes = new Map<string, { invite: string; expiresAt: number }>();
-  const auth = createAuthController({
-    load: () => readNodesState<AuthStateSnapshot>("relay-auth"),
-    save: (next) => writeNodesState(next, "relay-auth"),
-  });
+  const auth = createAuthController(
+    {
+      load: () => readNodesState<AuthStateSnapshot>("relay-auth"),
+      save: (next) => writeNodesState(next, "relay-auth"),
+    },
+    { setupToken: process.env.WEBADB_SETUP_TOKEN },
+  );
 
   const clientIpOf = (req: express.Request) => {
     const fwd = req.headers["x-forwarded-for"];

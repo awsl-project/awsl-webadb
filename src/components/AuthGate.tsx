@@ -3,11 +3,13 @@ import QRCode from "qrcode";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { fromBase64Url, toBase64Url } from "../../shared/mesh/crypto";
+import { disconnectAllBrowserMeshNetworks } from "../lib/node-transport";
 
 export interface ConsoleAuthStatus {
   initialized: boolean;
   authenticated: boolean;
   totpEnabled: boolean;
+  setupTokenRequired?: boolean;
   passkeyCount: number;
   passkeys?: Array<{ id: string; name: string; createdAt: number }>;
 }
@@ -21,8 +23,10 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 export function AuthGate({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<ConsoleAuthStatus | null>(null);
   const [authSupported, setAuthSupported] = useState<boolean | null>(null);
+  const [statusError, setStatusError] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [setupToken, setSetupToken] = useState("");
   const [totpCode, setTotpCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -39,6 +43,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState("");
 
   const fetchStatus = useCallback(async () => {
+    setStatusError("");
     try {
       const res = await fetch("/auth/status", {
         cache: "no-store",
@@ -49,18 +54,21 @@ export function AuthGate({ children }: { children: ReactNode }) {
         return;
       }
       if (!res.ok) {
-        setAuthSupported(false);
+        setAuthSupported(true);
+        setStatusError(`无法验证控制台登录状态 (${res.status})，请重试`);
         return;
       }
-      const data = (await res.json()) as ConsoleAuthStatus;
-      if (typeof data.initialized !== "boolean") {
-        setAuthSupported(false);
+      const data = (await res.json().catch(() => null)) as ConsoleAuthStatus | null;
+      if (!data || typeof data.initialized !== "boolean") {
+        setAuthSupported(true);
+        setStatusError("控制台认证状态响应格式无效，请重试");
         return;
       }
       setAuthSupported(true);
       setStatus(data);
     } catch {
-      setAuthSupported(false);
+      setAuthSupported(true);
+      setStatusError("无法连接到控制台认证服务，请检查网络后重试");
     }
   }, []);
 
@@ -85,12 +93,16 @@ export function AuthGate({ children }: { children: ReactNode }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({
+          password,
+          setupToken: setupToken.trim() || undefined,
+        }),
       });
       const data = (await res.json().catch(() => ({}))) as { message?: string };
       if (!res.ok) throw new Error(data.message || "初始化失败");
       setPassword("");
       setConfirmPassword("");
+      setSetupToken("");
       await fetchStatus();
       setSecurityOpen(true);
     } catch (err) {
@@ -155,7 +167,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
             id: toArrayBuffer(fromBase64Url(c.id)),
             type: "public-key",
           })),
-          userVerification: "preferred",
+          userVerification: "required",
         },
       })) as PublicKeyCredential | null;
       if (!cred) throw new Error("已取消 Passkey 验证");
@@ -280,7 +292,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
           pubKeyCredParams: [{ alg: -7, type: "public-key" }],
           authenticatorSelection: {
             residentKey: "preferred",
-            userVerification: "preferred",
+            userVerification: "required",
           },
           excludeCredentials: opts.excludeCredentials.map((c) => ({
             id: toArrayBuffer(fromBase64Url(c.id)),
@@ -330,6 +342,25 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return <>{children}</>;
   }
 
+  if (statusError && !status?.authenticated) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-background p-4">
+        <div className="grid w-full max-w-sm gap-4 rounded-2xl border border-border bg-card p-6 shadow-lg">
+          <div className="grid gap-1">
+            <span className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
+              WebADB Console
+            </span>
+            <h1 className="text-xl font-semibold">无法验证登录状态</h1>
+            <p className="text-xs text-muted-foreground">{statusError}</p>
+          </div>
+          <Button onClick={() => void fetchStatus()} type="button">
+            重试
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   if (!status?.authenticated) {
     return (
       <div className="grid min-h-screen place-items-center bg-background p-4">
@@ -376,6 +407,17 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 disabled={busy}
                 required
               />
+              {status?.setupTokenRequired ? (
+                <Input
+                  type="password"
+                  value={setupToken}
+                  onChange={(e) => setSetupToken(e.target.value)}
+                  placeholder="部署初始化令牌 (WEBADB_SETUP_TOKEN)"
+                  autoComplete="off"
+                  disabled={busy}
+                  required
+                />
+              ) : null}
               <Button disabled={busy} type="submit">
                 {busy ? "初始化中…" : "完成初始化并进入"}
               </Button>
@@ -581,8 +623,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 await fetch("/auth/logout", {
                   method: "POST",
                   credentials: "include",
-                });
+                }).catch(() => undefined);
+                disconnectAllBrowserMeshNetworks();
                 setSecurityOpen(false);
+                setStatus((prev) =>
+                  prev ? { ...prev, authenticated: false } : prev,
+                );
                 await fetchStatus();
               }}
               type="button"
