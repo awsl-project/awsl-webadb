@@ -1,10 +1,40 @@
 import type { ScrcpyAudioStreamPacket } from "@yume-chan/scrcpy";
 import type { ReadableStream } from "@yume-chan/stream-extra";
 
+export type ScrcpyAudioCodecOption = "opus" | "raw";
+
 const SAMPLE_RATE = 48_000;
 const CHANNELS = 2;
 const BYTES_PER_FRAME = CHANNELS * 2;
 const PROCESSOR_NAME = "scrcpy-pcm-player";
+const MAX_DECODE_QUEUE_SIZE = 32;
+const DEFAULT_OPUS_FRAME_DURATION_US = 20_000;
+
+export const OPUS_AUDIO_DECODER_CONFIG: AudioDecoderConfig = {
+  codec: "opus",
+  sampleRate: SAMPLE_RATE,
+  numberOfChannels: CHANNELS,
+};
+
+export async function isOpusAudioSupported(): Promise<boolean> {
+  if (
+    typeof AudioDecoder === "undefined"
+    || typeof EncodedAudioChunk === "undefined"
+    || typeof AudioDecoder.isConfigSupported !== "function"
+  ) {
+    return false;
+  }
+  try {
+    const result = await AudioDecoder.isConfigSupported(OPUS_AUDIO_DECODER_CONFIG);
+    return Boolean(result?.supported);
+  } catch {
+    return false;
+  }
+}
+
+export async function selectAudioCodecs(): Promise<ScrcpyAudioCodecOption[]> {
+  return (await isOpusAudioSupported()) ? ["opus", "raw"] : ["raw"];
+}
 
 const WORKLET_SOURCE = `
 class ScrcpyPcmPlayer extends AudioWorkletProcessor {
@@ -120,7 +150,7 @@ registerProcessor("${PROCESSOR_NAME}", ScrcpyPcmPlayer);
 
 let sharedContext: AudioContext | null = null;
 let sharedUsers = 0;
-let closeTimer = 0;
+let closeTimer: ReturnType<typeof setTimeout> | undefined;
 let workletContext: AudioContext | null = null;
 let workletNode: AudioWorkletNode | null = null;
 let workletSetup: Promise<AudioWorkletNode> | null = null;
@@ -135,9 +165,9 @@ function getAudioContext() {
 }
 
 function acquireAudioContext() {
-  if (closeTimer) {
-    window.clearTimeout(closeTimer);
-    closeTimer = 0;
+  if (closeTimer !== undefined) {
+    globalThis.clearTimeout(closeTimer);
+    closeTimer = undefined;
   }
   sharedUsers += 1;
   return getAudioContext();
@@ -160,6 +190,12 @@ function prepareAudioWorklet(context: AudioContext) {
     node.connect(context.destination);
     workletNode = node;
     return node;
+  }).catch((error) => {
+    if (workletContext === context) {
+      workletContext = null;
+      workletSetup = null;
+    }
+    throw error;
   }).finally(() => URL.revokeObjectURL(url));
   return workletSetup;
 }
@@ -169,8 +205,8 @@ function releaseAudioContext(context: AudioContext) {
   if (sharedUsers) {
     return;
   }
-  closeTimer = window.setTimeout(() => {
-    closeTimer = 0;
+  closeTimer = globalThis.setTimeout(() => {
+    closeTimer = undefined;
     if (sharedUsers || sharedContext !== context) {
       return;
     }
@@ -182,6 +218,9 @@ function releaseAudioContext(context: AudioContext) {
     workletSetup = null;
     void context.close();
   }, 60_000);
+  if (typeof closeTimer === "object" && closeTimer !== null && "unref" in closeTimer) {
+    (closeTimer as { unref?: () => void }).unref?.();
+  }
 }
 
 export function resumeScrcpyAudio() {
@@ -191,17 +230,31 @@ export function resumeScrcpyAudio() {
   }
 }
 
-export class ScrcpyPcmAudioPlayer {
+export class ScrcpyAudioPlayer {
+  readonly codec: ScrcpyAudioCodecOption;
   private readonly context = acquireAudioContext();
   private readonly id = nextStreamId++;
-  private readonly ready: Promise<AudioWorkletNode>;
+  private readonly ready?: Promise<AudioWorkletNode>;
   private node?: AudioWorkletNode;
+  private decoder?: AudioDecoder;
+  private decoderError?: Error;
+  private cancelActiveRead?: () => void;
   private remainder = new Uint8Array(0);
+  private fallbackTimestamp = 0;
   private muted: boolean;
   private disposed = false;
 
-  constructor(muted = false) {
+  constructor(muted = false, codec: ScrcpyAudioCodecOption = "raw") {
     this.muted = muted;
+    this.codec = codec;
+    if (codec === "opus") {
+      try {
+        this.decoder = this.createOpusDecoder();
+      } catch (error) {
+        this.dispose();
+        throw error;
+      }
+    }
     this.ready = prepareAudioWorklet(this.context).then((node) => {
       this.node = node;
       if (this.disposed) {
@@ -218,6 +271,19 @@ export class ScrcpyPcmAudioPlayer {
     }
   }
 
+  async waitReady() {
+    await this.ready;
+  }
+
+  throwIfFailed() {
+    if (this.decoderError) {
+      throw this.decoderError;
+    }
+    if (this.codec === "opus" && (!this.decoder || this.decoder.state === "closed")) {
+      throw new Error("Opus 音频解码器已关闭");
+    }
+  }
+
   setMuted(muted: boolean) {
     if (this.disposed || this.muted === muted) {
       return;
@@ -231,23 +297,57 @@ export class ScrcpyPcmAudioPlayer {
   async play(stream: ReadableStream<ScrcpyAudioStreamPacket>, signal: AbortSignal) {
     await this.ready;
     if (this.disposed || signal.aborted) {
+      await stream.cancel().catch(() => undefined);
       return;
     }
+    this.throwIfFailed();
     const reader = stream.getReader();
-    const cancel = () => void reader.cancel();
+    const cancel = () => {
+      void reader.cancel().catch(() => undefined);
+    };
+    this.cancelActiveRead = cancel;
     signal.addEventListener("abort", cancel, { once: true });
+    let finished = false;
     try {
-      while (!this.disposed && !signal.aborted) {
+      while (!this.disposed && !signal.aborted && !this.decoderError) {
         const { done, value } = await reader.read();
         if (done) {
-          return;
+          finished = true;
+          break;
+        }
+        if (this.disposed || signal.aborted || this.decoderError) {
+          break;
         }
         if (value.type === "data") {
-          this.enqueue(value.data);
+          if (this.codec === "opus") {
+            this.enqueueOpus(value.data, value.pts);
+          } else {
+            this.enqueuePcm(value.data);
+          }
         }
       }
+      if (this.decoderError && !this.disposed && !signal.aborted) {
+        throw this.decoderError;
+      }
+      if (
+        finished
+        && !this.disposed
+        && !signal.aborted
+        && !this.decoderError
+        && this.codec === "opus"
+        && this.decoder?.state === "configured"
+        && typeof this.decoder.flush === "function"
+      ) {
+        await this.decoder.flush();
+      }
     } finally {
+      if (this.cancelActiveRead === cancel) {
+        this.cancelActiveRead = undefined;
+      }
       signal.removeEventListener("abort", cancel);
+      if (!finished) {
+        await reader.cancel().catch(() => undefined);
+      }
       reader.releaseLock();
     }
   }
@@ -257,17 +357,143 @@ export class ScrcpyPcmAudioPlayer {
       return;
     }
     this.disposed = true;
+    const cancel = this.cancelActiveRead;
+    this.cancelActiveRead = undefined;
+    cancel?.();
+    const decoder = this.decoder;
+    this.decoder = undefined;
+    if (decoder && decoder.state !== "closed") {
+      try {
+        decoder.close();
+      } catch {
+        // Ignore close races during teardown.
+      }
+    }
+    void this.ready?.catch(() => undefined);
     this.node?.port.postMessage({ type: "remove", id: this.id });
     this.remainder = new Uint8Array(0);
     releaseAudioContext(this.context);
   }
 
-  private enqueue(data: Uint8Array) {
+  private createOpusDecoder(): AudioDecoder {
     if (
-      this.muted
-      || document.visibilityState === "hidden"
-      || this.context.state !== "running"
+      typeof AudioDecoder === "undefined"
+      || typeof EncodedAudioChunk === "undefined"
     ) {
+      throw new Error("浏览器不支持 Opus 音频解码");
+    }
+    const decoder = new AudioDecoder({
+      output: (audioData) => this.enqueueAudioData(audioData),
+      error: (error) => this.handleDecoderError(error),
+    });
+    try {
+      decoder.configure(OPUS_AUDIO_DECODER_CONFIG);
+      if (decoder.state !== "configured") {
+        throw new Error("Opus 音频解码器初始化失败");
+      }
+      return decoder;
+    } catch (error) {
+      if (decoder.state !== "closed") {
+        try {
+          decoder.close();
+        } catch {
+          // Ignore close failure on rollback.
+        }
+      }
+      throw error;
+    }
+  }
+
+  private handleDecoderError(error: DOMException) {
+    if (this.disposed) {
+      return;
+    }
+    this.decoderError = error instanceof Error ? error : new Error(String(error));
+    this.cancelActiveRead?.();
+  }
+
+  private isPlaybackActive() {
+    return (
+      !this.muted
+      && (typeof document === "undefined" || document.visibilityState !== "hidden")
+      && this.context.state === "running"
+    );
+  }
+
+  private postStereoFrames(left: Float32Array, right: Float32Array) {
+    this.node?.port.postMessage(
+      { type: "data", id: this.id, left, right },
+      [left.buffer, right.buffer],
+    );
+  }
+
+  private enqueueOpus(data: Uint8Array, pts?: bigint) {
+    if (this.disposed || !data.byteLength || !this.isPlaybackActive()) {
+      return;
+    }
+    const decoder = this.decoder;
+    if (!decoder || decoder.state !== "configured") {
+      return;
+    }
+    if (decoder.decodeQueueSize > MAX_DECODE_QUEUE_SIZE) {
+      return;
+    }
+    const timestamp = pts !== undefined ? Number(pts) : this.fallbackTimestamp;
+    this.fallbackTimestamp = timestamp + DEFAULT_OPUS_FRAME_DURATION_US;
+    decoder.decode(
+      new EncodedAudioChunk({
+        type: "key",
+        timestamp,
+        data,
+      }),
+    );
+  }
+
+  private enqueueAudioData(audioData: AudioData) {
+    try {
+      if (this.disposed || !this.isPlaybackActive()) {
+        return;
+      }
+      const frames = audioData.numberOfFrames;
+      const channels = audioData.numberOfChannels;
+      if (!frames || !channels) {
+        return;
+      }
+      const left = new Float32Array(frames);
+      const right = new Float32Array(frames);
+      const format = audioData.format;
+      if (format === "f32-planar") {
+        audioData.copyTo(left, { planeIndex: 0 });
+        if (channels > 1) {
+          audioData.copyTo(right, { planeIndex: 1 });
+        } else {
+          right.set(left);
+        }
+      } else if (format === "f32") {
+        const interleaved = new Float32Array(frames * channels);
+        audioData.copyTo(interleaved, { planeIndex: 0 });
+        const rightOffset = channels > 1 ? 1 : 0;
+        for (let frame = 0; frame < frames; frame += 1) {
+          const base = frame * channels;
+          left[frame] = interleaved[base]!;
+          right[frame] = interleaved[base + rightOffset]!;
+        }
+      } else {
+        audioData.copyTo(left, { planeIndex: 0, format: "f32-planar" });
+        if (channels > 1) {
+          audioData.copyTo(right, { planeIndex: 1, format: "f32-planar" });
+        } else {
+          right.set(left);
+        }
+      }
+      this.postStereoFrames(left, right);
+    } finally {
+      audioData.close();
+    }
+  }
+
+  private enqueuePcm(data: Uint8Array) {
+    if (!this.isPlaybackActive()) {
       this.remainder = new Uint8Array(0);
       return;
     }
@@ -295,9 +521,8 @@ export class ScrcpyPcmAudioPlayer {
       right[frame] = samples.getInt16(frame * BYTES_PER_FRAME + 2, true) / 32_768;
     }
 
-    this.node?.port.postMessage(
-      { type: "data", id: this.id, left, right },
-      [left.buffer, right.buffer],
-    );
+    this.postStereoFrames(left, right);
   }
 }
+
+export { ScrcpyAudioPlayer as ScrcpyPcmAudioPlayer };
