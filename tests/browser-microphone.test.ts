@@ -230,7 +230,9 @@ describe("streamBrowserMicrophone lifecycle", () => {
       targetSampleRate: MICROPHONE_RATE,
       packetBytes: MICROPHONE_PACKET_BYTES,
     });
-    expect(createdSocket.url.href).toBe("wss://adb.example/ws/microphone?sessionId=session-1");
+    expect(createdSocket.url.href).toBe(
+      "wss://adb.example/ws/microphone?sessionId=session-1&shared=1",
+    );
 
     createdSocket.onmessage?.({ data: "ready" });
     expect(onReady).toHaveBeenCalledTimes(1);

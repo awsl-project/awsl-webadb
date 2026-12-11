@@ -22,7 +22,7 @@ function createMicrophoneAudioContext() {
 export async function streamBrowserMicrophone(
   sessionId: string,
   signal: AbortSignal,
-  onReady: () => void,
+  onReady: (shared: boolean) => void,
 ) {
   if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode)
     throw new Error("麦克风需要支持音频采集的浏览器，请通过 HTTPS 或 localhost 打开");
@@ -84,6 +84,7 @@ export async function streamBrowserMicrophone(
     const url = new URL("/ws/microphone", location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("sessionId", sessionId);
+    url.searchParams.set("shared", "1");
     const channel = new WebSocket(url);
     socket = channel;
     track.addEventListener("ended", () => channel.close(4000, "浏览器麦克风已断开"), { once: true });
@@ -100,11 +101,15 @@ export async function streamBrowserMicrophone(
           else reject(new Error(reason || "麦克风连接已断开"));
         };
         channel.onmessage = ({ data }) => {
-          if (signal.aborted || data !== "ready") return;
+          if (
+            signal.aborted ||
+            (data !== "ready" && data !== "ready:shared" && data !== "ready:single")
+          )
+            return;
           channel.onmessage = null;
           clearTimeout(timeout);
           source.connect(processor).connect(context.destination);
-          onReady();
+          onReady(data === "ready:shared");
         };
       });
     } finally {
