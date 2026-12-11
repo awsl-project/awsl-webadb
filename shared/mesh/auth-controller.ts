@@ -6,7 +6,7 @@ import {
   verifyPasskeyAssertion,
   verifyPassword,
   verifySessionTokenDetailed,
-  verifyTotpCode,
+  verifyTotpCodeStep,
   type AuthStateSnapshot,
   type StoredPasskey,
 } from "./auth";
@@ -22,7 +22,8 @@ const SESSION_COOKIE = "webadb_session";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const MAX_PASSKEYS = 16;
-const MAX_PENDING_CHALLENGES = 64;
+const MAX_LOGIN_CHALLENGES = 64;
+const MAX_REGISTER_CHALLENGES = 16;
 const MAX_LOGIN_FAILURES_BEFORE_LOCK = 5;
 
 interface PendingChallenge {
@@ -91,13 +92,16 @@ export function createAuthController(
   },
   options?: {
     setupToken?: string;
+    requireSetupToken?: boolean;
   },
 ) {
   const configuredSetupToken = (options?.setupToken ?? "").trim();
+  const requireSetupToken = Boolean(options?.requireSetupToken);
   let state: AuthStateSnapshot | null = null;
   let loadPromise: Promise<AuthStateSnapshot> | null = null;
   let mutationChain: Promise<unknown> = Promise.resolve();
-  const challenges = new Map<string, PendingChallenge>();
+  const loginChallenges = new Map<string, PendingChallenge>();
+  const registerChallenges = new Map<string, PendingChallenge>();
 
   function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
     const task = mutationChain.then(fn, fn);
@@ -153,15 +157,18 @@ export function createAuthController(
     return candidate;
   }
 
-  function pruneChallenges() {
+  function pruneChallengeMap(
+    map: Map<string, PendingChallenge>,
+    maxSize: number,
+  ) {
     const now = Date.now();
-    for (const [id, ch] of challenges) {
-      if (ch.expiresAt <= now) challenges.delete(id);
+    for (const [id, ch] of map) {
+      if (ch.expiresAt <= now) map.delete(id);
     }
-    while (challenges.size >= MAX_PENDING_CHALLENGES) {
-      const oldest = challenges.keys().next().value;
+    while (map.size >= maxSize) {
+      const oldest = map.keys().next().value;
       if (oldest === undefined) break;
-      challenges.delete(oldest);
+      map.delete(oldest);
     }
   }
 
@@ -200,12 +207,23 @@ export function createAuthController(
     return info.authenticated;
   }
 
-  async function recordLoginFailure(): Promise<{ locked: boolean; retryAfterSec?: number }> {
+  async function allocateLoginAttempt(): Promise<
+    | { allowed: true; snapshot: AuthStateSnapshot }
+    | { allowed: false; retryAfterSec: number }
+  > {
     return runSerialized(async () => {
-      const s = await ensureState();
-      const attempts = (s.failedLoginAttempts ?? 0) + 1;
-      let lockedUntil = s.lockedUntil;
-      let retryAfterSec: number | undefined;
+      const current = await ensureState();
+      const now = Date.now();
+      if (current.lockedUntil && current.lockedUntil > now) {
+        return {
+          allowed: false as const,
+          retryAfterSec: Math.ceil((current.lockedUntil - now) / 1000),
+        };
+      }
+      // Atomically consume an attempt slot BEFORE running password/TOTP verification
+      // so concurrent brute-force requests cannot bypass the lockout threshold.
+      const attempts = (current.failedLoginAttempts ?? 0) + 1;
+      let lockedUntil: number | undefined;
       if (attempts >= MAX_LOGIN_FAILURES_BEFORE_LOCK) {
         const lockMs =
           attempts >= 15
@@ -213,15 +231,14 @@ export function createAuthController(
             : attempts >= 10
               ? 5 * 60_000
               : 60_000;
-        lockedUntil = Date.now() + lockMs;
-        retryAfterSec = Math.ceil(lockMs / 1000);
+        lockedUntil = now + lockMs;
       }
-      await commitState({
-        ...s,
+      const saved = await commitState({
+        ...current,
         failedLoginAttempts: attempts,
         lockedUntil,
       });
-      return { locked: Boolean(retryAfterSec), retryAfterSec };
+      return { allowed: true as const, snapshot: saved };
     });
   }
 
@@ -267,6 +284,7 @@ export function createAuthController(
         authenticated,
         totpEnabled: s.totpEnabled,
         setupTokenRequired: !s.password && Boolean(configuredSetupToken),
+        setupBlocked: !s.password && requireSetupToken && !configuredSetupToken,
         passkeyCount: s.passkeys.length,
         passkeys: authenticated
           ? s.passkeys.map(({ id, name, createdAt }) => ({ id, name, createdAt }))
@@ -275,6 +293,18 @@ export function createAuthController(
     }
 
     if (url.pathname === "/auth/setup" && request.method === "POST") {
+      if (s.password) {
+        return json({ message: "管理员密码已初始化，请直接登录" }, 409);
+      }
+      if (requireSetupToken && !configuredSetupToken) {
+        return json(
+          {
+            message:
+              "公开部署首次初始化前必须配置环境变量 WEBADB_SETUP_TOKEN（如 wrangler secret put WEBADB_SETUP_TOKEN）",
+          },
+          503,
+        );
+      }
       const body = (await request.json().catch(() => null)) as {
         password?: string;
         setupToken?: string;
@@ -321,30 +351,37 @@ export function createAuthController(
       if (!s.password) {
         return json({ message: "尚未初始化管理员密码" }, 400);
       }
-      if (s.lockedUntil && s.lockedUntil > Date.now()) {
-        const waitSec = Math.ceil((s.lockedUntil - Date.now()) / 1000);
-        return json(
-          { message: `失败次数过多，请 ${waitSec} 秒后再试`, retryAfterSec: waitSec },
-          429,
-        );
-      }
       const body = (await request.json().catch(() => null)) as {
         password?: string;
         totpCode?: string;
       } | null;
+      const budget = await allocateLoginAttempt();
+      if (!budget.allowed) {
+        return json(
+          {
+            message: `失败次数过多，请 ${budget.retryAfterSec} 秒后再试`,
+            retryAfterSec: budget.retryAfterSec,
+          },
+          429,
+        );
+      }
+      const snap = budget.snapshot;
+      if (!snap.password) {
+        return json({ message: "尚未初始化管理员密码" }, 400);
+      }
       const password = typeof body?.password === "string" ? body.password : "";
-      if (!(await verifyPassword(password, s.password))) {
-        const fail = await recordLoginFailure();
-        if (fail.locked) {
+      if (!(await verifyPassword(password, snap.password))) {
+        if (snap.lockedUntil && snap.lockedUntil > Date.now()) {
+          const waitSec = Math.ceil((snap.lockedUntil - Date.now()) / 1000);
           return json(
-            { message: `密码错误，失败次数过多，请 ${fail.retryAfterSec} 秒后再试` },
+            { message: `密码错误，失败次数过多，请 ${waitSec} 秒后再试` },
             429,
           );
         }
         return json({ message: "密码错误" }, 401);
       }
       let matchedStep: number | undefined;
-      if (s.totpEnabled && s.totpSecret) {
+      if (snap.totpEnabled && snap.totpSecret) {
         const code = typeof body?.totpCode === "string" ? body.totpCode : "";
         if (!code) {
           return json(
@@ -352,37 +389,54 @@ export function createAuthController(
             401,
           );
         }
-        const currentStep = Math.floor(Date.now() / 30_000);
-        const valid = await verifyTotpCode(s.totpSecret, code);
-        if (!valid) {
-          const fail = await recordLoginFailure();
-          if (fail.locked) {
+        const step = await verifyTotpCodeStep(snap.totpSecret, code);
+        if (step === null) {
+          if (snap.lockedUntil && snap.lockedUntil > Date.now()) {
+            const waitSec = Math.ceil((snap.lockedUntil - Date.now()) / 1000);
             return json(
-              { message: `2FA 验证码错误次数过多，请 ${fail.retryAfterSec} 秒后再试` },
+              { message: `2FA 验证码错误次数过多，请 ${waitSec} 秒后再试` },
               429,
             );
           }
           return json({ message: "2FA 验证码错误或已过期" }, 401);
         }
-        if (typeof s.lastTotpStep === "number" && currentStep <= s.lastTotpStep) {
-          return json({ message: "该 2FA 验证码已被使用，请等待下一组验证码" }, 401);
-        }
-        matchedStep = currentStep;
+        matchedStep = step;
       }
-      const token = await runSerialized(async () => {
+      const outcome = await runSerialized(async () => {
         const current = await ensureState();
+        // Ensure 2FA configuration did not change during verification
+        if (
+          current.totpEnabled !== snap.totpEnabled ||
+          current.totpSecret !== snap.totpSecret
+        ) {
+          return { error: "2FA 安全配置已变更，请重新登录" as const };
+        }
+        if (
+          matchedStep !== undefined &&
+          typeof current.lastTotpStep === "number" &&
+          matchedStep <= current.lastTotpStep
+        ) {
+          return { error: "该 2FA 验证码已被使用，请等待下一组验证码" as const };
+        }
         const saved = await commitState({
           ...current,
           failedLoginAttempts: 0,
           lockedUntil: undefined,
           lastTotpStep: matchedStep ?? current.lastTotpStep,
         });
-        return signSessionToken(saved.sessionSecret, Date.now() + SESSION_TTL_MS);
+        const token = await signSessionToken(
+          saved.sessionSecret,
+          Date.now() + SESSION_TTL_MS,
+        );
+        return { token };
       });
+      if ("error" in outcome) {
+        return json({ message: outcome.error }, 401);
+      }
       return json(
-        { ok: true, token },
+        { ok: true, token: outcome.token },
         200,
-        buildSessionCookie(token, isSecure, Math.floor(SESSION_TTL_MS / 1000)),
+        buildSessionCookie(outcome.token, isSecure, Math.floor(SESSION_TTL_MS / 1000)),
       );
     }
 
@@ -410,10 +464,10 @@ export function createAuthController(
       if (!s.totpEnabled || s.passkeys.length === 0) {
         return json({ message: "尚未绑定可用 Passkey" }, 400);
       }
-      pruneChallenges();
+      pruneChallengeMap(loginChallenges, MAX_LOGIN_CHALLENGES);
       const challengeId = randomId(12);
       const challenge = randomId(32);
-      challenges.set(challengeId, {
+      loginChallenges.set(challengeId, {
         challenge,
         purpose: "login",
         expiresAt: Date.now() + CHALLENGE_TTL_MS,
@@ -437,15 +491,15 @@ export function createAuthController(
         authenticatorData?: string;
         signature?: string;
       } | null;
-      pruneChallenges();
+      pruneChallengeMap(loginChallenges, MAX_LOGIN_CHALLENGES);
       const pending = body?.challengeId
-        ? challenges.get(body.challengeId)
+        ? loginChallenges.get(body.challengeId)
         : undefined;
       if (!pending || pending.purpose !== "login" || pending.expiresAt <= Date.now()) {
-        if (body?.challengeId) challenges.delete(body.challengeId);
+        if (body?.challengeId) loginChallenges.delete(body.challengeId);
         return json({ message: "登录质询已过期，请重试" }, 400);
       }
-      challenges.delete(body!.challengeId!);
+      loginChallenges.delete(body!.challengeId!);
 
       const credId = body?.credentialId ?? "";
       const passkey = s.passkeys.find((k) => k.id === credId);
@@ -626,7 +680,8 @@ export function createAuthController(
         return json({ message: "请先开始 2FA 绑定" }, 400);
       }
       const code = typeof body?.code === "string" ? body.code : "";
-      if (!(await verifyTotpCode(pendingSecret, code))) {
+      const matchedStep = await verifyTotpCodeStep(pendingSecret, code);
+      if (matchedStep === null) {
         return json({ message: "6 位验证码错误，请重试" }, 400);
       }
       const confirmed = await runSerialized(async () => {
@@ -639,7 +694,7 @@ export function createAuthController(
           totpSecret: pendingSecret,
           pendingTotpSecret: undefined,
           totpEnabled: true,
-          lastTotpStep: Math.floor(Date.now() / 30_000),
+          lastTotpStep: matchedStep,
         });
         return true;
       });
@@ -662,10 +717,10 @@ export function createAuthController(
       if (s.passkeys.length >= MAX_PASSKEYS) {
         return json({ message: `最多绑定 ${MAX_PASSKEYS} 个 Passkey` }, 400);
       }
-      pruneChallenges();
+      pruneChallengeMap(registerChallenges, MAX_REGISTER_CHALLENGES);
       const challengeId = randomId(12);
       const challenge = randomId(32);
-      challenges.set(challengeId, {
+      registerChallenges.set(challengeId, {
         challenge,
         purpose: "register",
         expiresAt: Date.now() + CHALLENGE_TTL_MS,
@@ -694,16 +749,40 @@ export function createAuthController(
         credentialId?: string;
         name?: string;
         publicKeySpki?: string;
+        clientDataJSON?: string;
       } | null;
-      pruneChallenges();
+      pruneChallengeMap(registerChallenges, MAX_REGISTER_CHALLENGES);
       const pending = body?.challengeId
-        ? challenges.get(body.challengeId)
+        ? registerChallenges.get(body.challengeId)
         : undefined;
       if (!pending || pending.purpose !== "register" || pending.expiresAt <= Date.now()) {
-        if (body?.challengeId) challenges.delete(body.challengeId);
+        if (body?.challengeId) registerChallenges.delete(body.challengeId);
         return json({ message: "注册质询已过期，请重试" }, 400);
       }
-      challenges.delete(body!.challengeId!);
+      registerChallenges.delete(body!.challengeId!);
+
+      // Verify WebAuthn registration clientDataJSON (type, challenge, origin)
+      const clientDataB64 = typeof body?.clientDataJSON === "string" ? body.clientDataJSON.trim() : "";
+      if (!clientDataB64) {
+        return json({ message: "缺少 WebAuthn 注册响应 (clientDataJSON)" }, 400);
+      }
+      try {
+        const cdBytes = fromBase64Url(clientDataB64);
+        const cd = JSON.parse(new TextDecoder().decode(cdBytes)) as {
+          type?: string;
+          challenge?: string;
+          origin?: string;
+        };
+        if (
+          cd.type !== "webauthn.create" ||
+          cd.challenge !== pending.challenge ||
+          cd.origin !== url.origin
+        ) {
+          return json({ message: "Passkey 注册质询或来源校验失败" }, 400);
+        }
+      } catch {
+        return json({ message: "Passkey 注册响应格式无效" }, 400);
+      }
 
       const credId = body?.credentialId?.trim() ?? "";
       const spki = body?.publicKeySpki?.trim() ?? "";

@@ -7,7 +7,7 @@ import { WebSocketServer } from "ws";
 import { RelayHub, type RelaySocket } from "../shared/mesh/relay-room";
 import { createAuthController } from "../shared/mesh/auth-controller";
 import type { AuthStateSnapshot } from "../shared/mesh/auth";
-import { readNodesState, writeNodesState } from "./app-cache";
+import { readNodesStateStrict, writeNodesState } from "./app-cache";
 
 export interface RelayServerOptions {
   host?: string;
@@ -25,12 +25,17 @@ export function createRelayServer(options: RelayServerOptions = {}) {
   const server = createServer(app);
   const hub = new RelayHub();
   const reachCodes = new Map<string, { invite: string; expiresAt: number }>();
+  const isLoopbackHost =
+    host === "127.0.0.1" || host === "localhost" || host === "::1";
   const auth = createAuthController(
     {
-      load: () => readNodesState<AuthStateSnapshot>("relay-auth"),
+      load: () => readNodesStateStrict<AuthStateSnapshot>("relay-auth"),
       save: (next) => writeNodesState(next, "relay-auth"),
     },
-    { setupToken: process.env.WEBADB_SETUP_TOKEN },
+    {
+      setupToken: process.env.WEBADB_SETUP_TOKEN,
+      requireSetupToken: !isLoopbackHost,
+    },
   );
 
   const clientIpOf = (req: express.Request) => {

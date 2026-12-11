@@ -139,22 +139,30 @@ export async function generateTotpCode(
   return String(binCode % 1_000_000).padStart(6, "0");
 }
 
+export async function verifyTotpCodeStep(
+  secretBase32: string,
+  code: string,
+  timestampMs = Date.now(),
+  windowSteps = 1,
+): Promise<number | null> {
+  const normalized = code.replace(/\s+/g, "");
+  if (!/^\d{6}$/.test(normalized)) return null;
+  const baseStep = Math.floor(timestampMs / 30_000);
+  for (let delta = -windowSteps; delta <= windowSteps; delta++) {
+    const step = baseStep + delta;
+    const expected = await generateTotpCode(secretBase32, step * 30_000);
+    if (timingSafeEqualStr(expected, normalized)) return step;
+  }
+  return null;
+}
+
 export async function verifyTotpCode(
   secretBase32: string,
   code: string,
   timestampMs = Date.now(),
   windowSteps = 1,
 ): Promise<boolean> {
-  const normalized = code.replace(/\s+/g, "");
-  if (!/^\d{6}$/.test(normalized)) return false;
-  for (let delta = -windowSteps; delta <= windowSteps; delta++) {
-    const expected = await generateTotpCode(
-      secretBase32,
-      timestampMs + delta * 30_000,
-    );
-    if (timingSafeEqualStr(expected, normalized)) return true;
-  }
-  return false;
+  return (await verifyTotpCodeStep(secretBase32, code, timestampMs, windowSteps)) !== null;
 }
 
 export interface StoredPasskey {

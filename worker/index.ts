@@ -68,7 +68,10 @@ export class MeshRoom {
           memAuth = next;
         },
       },
-      { setupToken: env?.WEBADB_SETUP_TOKEN },
+      {
+        setupToken: env?.WEBADB_SETUP_TOKEN,
+        requireSetupToken: true,
+      },
     );
   }
 

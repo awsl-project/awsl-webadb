@@ -10,6 +10,7 @@ export interface ConsoleAuthStatus {
   authenticated: boolean;
   totpEnabled: boolean;
   setupTokenRequired?: boolean;
+  setupBlocked?: boolean;
   passkeyCount: number;
   passkeys?: Array<{ id: string; name: string; createdAt: number }>;
 }
@@ -316,6 +317,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
           credentialId: toBase64Url(new Uint8Array(cred.rawId)),
           name: passkeyName.trim() || "本机 Passkey",
           publicKeySpki: toBase64Url(new Uint8Array(spki)),
+          clientDataJSON: toBase64Url(new Uint8Array(response.clientDataJSON)),
         }),
       });
       const verifyData = (await verifyRes.json().catch(() => ({}))) as {
@@ -388,6 +390,24 @@ export function AuthGate({ children }: { children: ReactNode }) {
           ) : null}
 
           {!status?.initialized ? (
+            status?.setupBlocked ? (
+              <div className="grid gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-foreground">
+                <p className="font-medium">
+                  当前为公开部署，首次初始化前需先配置部署令牌以防止被他人抢先注册。
+                </p>
+                <code className="rounded bg-background/80 px-2 py-1 font-mono text-[11px]">
+                  wrangler secret put WEBADB_SETUP_TOKEN
+                </code>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void fetchStatus()}
+                  type="button"
+                >
+                  已配置，重新检查
+                </Button>
+              </div>
+            ) : (
             <form className="grid gap-3" onSubmit={handleSetup}>
               <Input
                 type="password"
@@ -422,6 +442,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 {busy ? "初始化中…" : "完成初始化并进入"}
               </Button>
             </form>
+            )
           ) : (
             <div className="grid gap-3">
               {status.totpEnabled && status.passkeyCount > 0 ? (
@@ -620,16 +641,27 @@ export function AuthGate({ children }: { children: ReactNode }) {
               variant="ghost"
               className="w-full"
               onClick={async () => {
-                await fetch("/auth/logout", {
-                  method: "POST",
-                  credentials: "include",
-                }).catch(() => undefined);
-                disconnectAllBrowserMeshNetworks();
-                setSecurityOpen(false);
-                setStatus((prev) =>
-                  prev ? { ...prev, authenticated: false } : prev,
-                );
-                await fetchStatus();
+                setError("");
+                try {
+                  const res = await fetch("/auth/logout", {
+                    method: "POST",
+                    credentials: "include",
+                  });
+                  if (!res.ok) {
+                    const data = (await res.json().catch(() => ({}))) as {
+                      message?: string;
+                    };
+                    throw new Error(data.message || `退出登录失败 (${res.status})`);
+                  }
+                  disconnectAllBrowserMeshNetworks();
+                  setSecurityOpen(false);
+                  setStatus((prev) =>
+                    prev ? { ...prev, authenticated: false } : prev,
+                  );
+                  await fetchStatus();
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                }
               }}
               type="button"
             >

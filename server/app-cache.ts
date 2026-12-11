@@ -104,6 +104,22 @@ export async function readNodesState<T>(key = "registry"): Promise<T | null> {
   return (await readState("nodes", key)) as T | null;
 }
 
+/**
+ * Strict reader for security-critical state (auth, identity, node registry):
+ * only returns null when the file does not exist (ENOENT); corrupted JSON or
+ * I/O errors propagate so callers never silently overwrite existing state.
+ */
+export async function readNodesStateStrict<T>(key = "registry"): Promise<T | null> {
+  try {
+    return JSON.parse(await readFile(statePath("nodes", key), "utf8")) as T;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  }
+}
+
 export function writeNodesState(value: unknown, key = "registry") {
   return writeState("nodes", key, value);
 }
