@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AdbScrcpyOptionsLatest } from "@yume-chan/adb-scrcpy";
-import { ScrcpyInstanceId } from "@yume-chan/scrcpy";
 import { adbClient } from "../lib/adb-client";
-import { startScrcpyServer, scrcpyServerVersion } from "../lib/scrcpy-server";
-import { ScrcpyPcmAudioPlayer } from "../lib/scrcpy-audio-player";
+import {
+  openDeviceAudioSession,
+  playDeviceAudioWithFallback,
+  type DeviceAudioPlayer,
+} from "../lib/device-audio";
 import type { AdbConnection, MirrorSession } from "../types";
 
 export function useDeviceAudio(
@@ -15,7 +16,7 @@ export function useDeviceAudio(
   const session = useRef<{
     adb: AdbConnection;
     client: MirrorSession["client"];
-    player: ScrcpyPcmAudioPlayer;
+    player: DeviceAudioPlayer;
     abort: AbortController;
     timer: number;
     leaseId: string;
@@ -76,7 +77,7 @@ export function useDeviceAudio(
     const leaseId = crypto.randomUUID();
     let adb: AdbConnection | undefined;
     let client: MirrorSession["client"] | undefined;
-    let player: ScrcpyPcmAudioPlayer | undefined;
+    let player: DeviceAudioPlayer | undefined;
     const assertCurrent = () => {
       if (generation.current !== token) throw new Error("音频启动已取消");
     };
@@ -86,31 +87,13 @@ export function useDeviceAudio(
       assertCurrent();
       adb = await adbClient.createAdb({ transportId: BigInt(transportId) });
       assertCurrent();
-      client = await startScrcpyServer(
-        adb,
-        new AdbScrcpyOptionsLatest(
-          {
-            video: false,
-            videoCodec: "h264",
-            audio: true,
-            audioCodec: "raw",
-            audioSource: "output",
-            control: false,
-            tunnelForward: true,
-            cleanup: true,
-            sendDeviceMeta: false,
-            scid: ScrcpyInstanceId.random(),
-          },
-          { version: scrcpyServerVersion },
-        ),
-        assertCurrent,
-      );
-      const stream = await client.audioStream;
-      assertCurrent();
-      if (!stream || stream.type !== "success")
-        throw new Error("手机没有返回音频流");
-      player = new ScrcpyPcmAudioPlayer(false);
-      await player.resume();
+      const opened = await openDeviceAudioSession(adb, assertCurrent);
+      client = opened.client;
+      player = opened.player;
+      if (!(await lease(key, leaseId)).granted) {
+        await opened.stream.cancel().catch(() => undefined);
+        throw new Error("另一个页面正在播放手机声音，请先在那里停止");
+      }
       assertCurrent();
       const abort = new AbortController();
       const current = {
@@ -133,9 +116,25 @@ export function useDeviceAudio(
       }, 5000);
       session.current = current;
       setPlaying(true);
-      void player
-        .play(stream.stream, abort.signal)
-        .catch(() => undefined)
+      void playDeviceAudioWithFallback(
+        adb,
+        opened,
+        abort.signal,
+        () => session.current === current && generation.current === token,
+        (next) => {
+          current.client = next.client;
+          current.player = next.player;
+        },
+      )
+        .catch((error) => {
+          if (
+            !abort.signal.aborted &&
+            session.current === current &&
+            generation.current === token
+          ) {
+            onError(String(error));
+          }
+        })
         .finally(() => {
           if (session.current === current) void stop();
         });

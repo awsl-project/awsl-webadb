@@ -1,5 +1,24 @@
 import { MICROPHONE_PACKET_BYTES, MICROPHONE_RATE } from "../../shared/microphone";
 
+export const MICROPHONE_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+  channelCount: { ideal: 1 },
+  sampleRate: { ideal: MICROPHONE_RATE },
+};
+
+function createMicrophoneAudioContext() {
+  try {
+    return new AudioContext({
+      sampleRate: MICROPHONE_RATE,
+      latencyHint: "interactive",
+    });
+  } catch {
+    return new AudioContext({ latencyHint: "interactive" });
+  }
+}
+
 export async function streamBrowserMicrophone(
   sessionId: string,
   signal: AbortSignal,
@@ -8,25 +27,45 @@ export async function streamBrowserMicrophone(
   if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode)
     throw new Error("麦克风需要支持音频采集的浏览器，请通过 HTTPS 或 localhost 打开");
   signal.throwIfAborted();
-  const context = new AudioContext({ sampleRate: MICROPHONE_RATE });
+  const context = createMicrophoneAudioContext();
   let stream: MediaStream | undefined;
   let socket: WebSocket | undefined;
   let worklet: AudioWorkletNode | undefined;
   const stop = () => {
-    stream?.getTracks().forEach((track) => track.stop());
-    worklet?.port.close();
-    if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
+    const activeStream = stream;
+    stream = undefined;
+    activeStream?.getTracks().forEach((track) => track.stop());
+    const activeWorklet = worklet;
+    worklet = undefined;
+    activeWorklet?.port.close();
+    const activeSocket = socket;
+    socket = undefined;
+    if (activeSocket && activeSocket.readyState < WebSocket.CLOSING)
+      activeSocket.close();
     if (context.state !== "closed") void context.close().catch(() => undefined);
   };
   signal.addEventListener("abort", stop, { once: true });
   try {
     const resumed = context.resume();
     void resumed.catch(() => undefined);
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const acquire = navigator.mediaDevices
+      .getUserMedia({ audio: MICROPHONE_AUDIO_CONSTRAINTS })
+      .then((media) => {
+        if (signal.aborted) {
+          media.getTracks().forEach((track) => track.stop());
+        }
+        return media;
+      });
+    stream = await Promise.race([
+      acquire,
+      new Promise<never>((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        }),
+      ),
+    ]);
     signal.throwIfAborted();
     await resumed;
-    if (context.sampleRate !== MICROPHONE_RATE)
-      throw new Error("浏览器不支持 48 kHz 麦克风采集");
     await context.audioWorklet.addModule(new URL("./microphone-worklet.js", import.meta.url));
     signal.throwIfAborted();
     const track = stream.getAudioTracks()[0];
@@ -36,6 +75,10 @@ export async function streamBrowserMicrophone(
       channelCount: 1,
       channelCountMode: "explicit",
       outputChannelCount: [1],
+      processorOptions: {
+        targetSampleRate: MICROPHONE_RATE,
+        packetBytes: MICROPHONE_PACKET_BYTES,
+      },
     });
     worklet = processor;
     const url = new URL("/ws/microphone", location.href);
