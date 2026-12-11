@@ -253,7 +253,11 @@ export function installAppSessions(
       );
     }
   };
-  const streamMicrophone = async (socket: WebSocket, id: string) => {
+  const streamMicrophone = async (
+    socket: WebSocket,
+    id: string,
+    supportsSharedHandshake = false,
+  ) => {
     socket.on("error", () => socket.terminate());
     const session = sessions.get(id);
     if (shuttingDown || !session || session.minimized) {
@@ -285,7 +289,7 @@ export function installAppSessions(
         });
         if (response.type !== "microphone")
           throw new Error("手机端麦克风响应无效");
-        entry.shared = response.shared === true;
+        entry.shared = supportsSharedHandshake && response.shared === true;
         audio = await current.adb.createSocket(`localabstract:${socketName}`);
       });
       if (!audio || socket.readyState !== WebSocket.OPEN) return;
@@ -316,7 +320,13 @@ export function installAppSessions(
             writing = false;
           });
       });
-      socket.send(entry.shared ? "ready:shared" : "ready:single");
+      socket.send(
+        supportsSharedHandshake
+          ? entry.shared
+            ? "ready:shared"
+            : "ready:single"
+          : "ready",
+      );
       await closed;
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);

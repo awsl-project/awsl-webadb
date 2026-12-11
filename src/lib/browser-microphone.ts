@@ -84,6 +84,7 @@ export async function streamBrowserMicrophone(
     const url = new URL("/ws/microphone", location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("sessionId", sessionId);
+    url.searchParams.set("shared", "1");
     const channel = new WebSocket(url);
     socket = channel;
     track.addEventListener("ended", () => channel.close(4000, "浏览器麦克风已断开"), { once: true });

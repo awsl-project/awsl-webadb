@@ -167,6 +167,7 @@ describe("multi-window shared virtual microphone", () => {
       const streaming = env.streamMicrophone(
         ws as unknown as WebSocket,
         win1.body.id,
+        true,
       );
       while (!ws.sent.includes("ready:shared")) {
         await Bun.sleep(5);
@@ -243,6 +244,7 @@ describe("multi-window shared virtual microphone", () => {
       const streaming = env.streamMicrophone(
         ws as unknown as WebSocket,
         win1.body.id,
+        true,
       );
       while (!ws.sent.includes("ready:single")) {
         await Bun.sleep(5);
@@ -271,6 +273,7 @@ describe("multi-window shared virtual microphone", () => {
       const streaming = env.streamMicrophone(
         ws as unknown as WebSocket,
         win1.body.id,
+        true,
       );
       while (!ws.sent.includes("ready:shared")) {
         await Bun.sleep(5);
@@ -285,6 +288,41 @@ describe("multi-window shared virtual microphone", () => {
       await streaming;
       expect(ws.closedCode).toBe(1011);
       expect(ws.closedReason).toContain("注册虚拟麦克风音频策略失败");
+      expect(env.requests.some((r) => r.type === "stopMicrophone")).toBe(true);
+    } finally {
+      await env.close();
+    }
+  });
+
+  test("preserves bare ready handshake and single-window lifecycle for legacy web clients", async () => {
+    const env = await createMultiWindowFixture(true);
+    try {
+      const win1 = await env.req("/api/app-sessions", "POST", {
+        transportId: "1",
+        packageName: "com.example.one",
+      });
+      const win2 = await env.req("/api/app-sessions", "POST", {
+        transportId: "1",
+        packageName: "com.example.two",
+      });
+      expect(win1.status).toBe(201);
+      expect(win2.status).toBe(201);
+
+      const ws = new FakeMicWebSocket();
+      // Legacy client does not pass shared=1 (supportsSharedHandshake defaults to false)
+      const streaming = env.streamMicrophone(
+        ws as unknown as WebSocket,
+        win1.body.id,
+      );
+      while (!ws.sent.length) {
+        await Bun.sleep(5);
+      }
+      expect(ws.sent).toEqual(["ready"]);
+
+      // Closing originating window closes legacy client cleanly instead of leaving UI desynced
+      await env.req(`/api/app-sessions/${win1.body.id}`, "DELETE");
+      await streaming;
+      expect(ws.closedCode).toBe(1001);
       expect(env.requests.some((r) => r.type === "stopMicrophone")).toBe(true);
     } finally {
       await env.close();
@@ -345,7 +383,7 @@ describe("browser microphone shared mode handshake", () => {
         bufferedAmount = 0;
         onclose: ((event: { reason?: string }) => void) | null = null;
         onmessage: ((event: { data: string }) => void) | null = null;
-        constructor() {
+        constructor(public url: URL) {
           socket = this;
         }
         close(_code?: number, reason = "") {
@@ -373,6 +411,7 @@ describe("browser microphone shared mode handshake", () => {
       while (!socket) {
         await Promise.resolve();
       }
+      expect(socket.url.searchParams.get("shared")).toBe("1");
       socket.onmessage?.({ data: handshake });
       expect(modes).toEqual([expectedShared]);
       controller.abort();
