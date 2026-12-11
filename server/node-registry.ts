@@ -102,50 +102,59 @@ export function createNodeRegistry(options: {
     hostname() ||
     "本机";
   const stateKey = options.stateKey ?? "registry";
-  let loaded = false;
+  let loadPromise: Promise<void> | null = null;
+  let mutationChain: Promise<unknown> = Promise.resolve();
   let remoteNodes: StoredNode[] = [];
   let localHidden = false;
 
-  async function ensureLoaded() {
-    if (loaded) return;
-    loaded = true;
-    const saved = await readNodesState<unknown>(stateKey).catch(() => null);
-    const list = Array.isArray(saved)
-      ? saved
-      : saved && typeof saved === "object"
-        ? (saved as { remotes?: unknown[]; localHidden?: boolean }).remotes
-        : null;
-    if (saved && !Array.isArray(saved) && typeof saved === "object") {
-      localHidden = Boolean(
-        (saved as { localHidden?: boolean }).localHidden,
-      );
+  function ensureLoaded(): Promise<void> {
+    if (!loadPromise) {
+      loadPromise = (async () => {
+        const saved = await readNodesState<unknown>(stateKey).catch(() => null);
+        const list = Array.isArray(saved)
+          ? saved
+          : saved && typeof saved === "object"
+            ? (saved as { remotes?: unknown[]; localHidden?: boolean }).remotes
+            : null;
+        if (saved && !Array.isArray(saved) && typeof saved === "object") {
+          localHidden = Boolean(
+            (saved as { localHidden?: boolean }).localHidden,
+          );
+        }
+        if (!Array.isArray(list)) return;
+        remoteNodes = list
+          .filter((item): item is StoredNode => {
+            if (!item || typeof item !== "object") return false;
+            const candidate = item as Partial<StoredNode>;
+            return (
+              typeof candidate.id === "string" &&
+              candidate.id !== LOCAL_NODE_ID &&
+              isValidNodeId(candidate.id) &&
+              typeof candidate.name === "string" &&
+              candidate.name.trim().length > 0 &&
+              typeof candidate.url === "string" &&
+              normalizeNodeUrl(candidate.url) !== null
+            );
+          })
+          .slice(0, MAX_NODES)
+          .map((item) => ({
+            id: item.id,
+            name: item.name.trim(),
+            url: normalizeNodeUrl(item.url)!,
+            token:
+              typeof item.token === "string" && item.token
+                ? item.token
+                : undefined,
+          }));
+      })();
     }
-    if (!Array.isArray(list)) return;
-    remoteNodes = list
-      .filter((item): item is StoredNode => {
-        if (!item || typeof item !== "object") return false;
-        const candidate = item as Partial<StoredNode>;
-        return (
-          typeof candidate.id === "string" &&
-          candidate.id !== LOCAL_NODE_ID &&
-          isValidNodeId(candidate.id) &&
-          typeof candidate.name === "string" &&
-          candidate.name.trim().length > 0 &&
-          typeof candidate.url === "string" &&
-          normalizeNodeUrl(candidate.url) !== null
-        );
-      })
-      .slice(0, MAX_NODES)
-      .map((item) => ({
-        id: item.id,
-        name: item.name.trim(),
-        url: normalizeNodeUrl(item.url)!,
-        token: typeof item.token === "string" && item.token ? item.token : undefined,
-      }));
+    return loadPromise;
   }
 
-  async function persist() {
-    await writeNodesState({ remotes: remoteNodes, localHidden }, stateKey);
+  function runSerializedMutation<T>(fn: () => Promise<T>): Promise<T> {
+    const task = mutationChain.then(fn, fn);
+    mutationChain = task.catch(() => undefined);
+    return task;
   }
 
   function probeRemoteAdbChannel(node: StoredNode): Promise<NodeChannelLatency> {
@@ -368,63 +377,71 @@ export function createNodeRegistry(options: {
   }
 
   async function addNode(input: AddNodeInput): Promise<NodeSummary> {
-    await ensureLoaded();
-    if (remoteNodes.length >= MAX_NODES) {
-      throw new Error(`最多支持添加 ${MAX_NODES} 台远端物理机`);
-    }
-    const name = typeof input.name === "string" ? input.name.trim() : "";
-    if (!name || name.length > 48) {
-      throw new Error("请输入 1~48 字的物理机名称");
-    }
-    const url = normalizeNodeUrl(typeof input.url === "string" ? input.url : "");
-    if (!url) {
-      throw new Error("请输入有效的节点地址，例如 http://192.168.1.10:3000");
-    }
-    const token =
-      typeof input.token === "string" && input.token.trim()
-        ? input.token.trim()
-        : undefined;
-    if (token && token.length > 256) {
-      throw new Error("访问令牌长度不能超过 256 字符");
-    }
-    if (remoteNodes.some((item) => item.url === url)) {
-      throw new Error("该物理机地址已存在");
-    }
+    const node = await runSerializedMutation(async () => {
+      await ensureLoaded();
+      if (remoteNodes.length >= MAX_NODES) {
+        throw new Error(`最多支持添加 ${MAX_NODES} 台远端物理机`);
+      }
+      const name = typeof input.name === "string" ? input.name.trim() : "";
+      if (!name || name.length > 48) {
+        throw new Error("请输入 1~48 字的物理机名称");
+      }
+      const url = normalizeNodeUrl(typeof input.url === "string" ? input.url : "");
+      if (!url) {
+        throw new Error("请输入有效的节点地址，例如 http://192.168.1.10:3000");
+      }
+      const token =
+        typeof input.token === "string" && input.token.trim()
+          ? input.token.trim()
+          : undefined;
+      if (token && token.length > 256) {
+        throw new Error("访问令牌长度不能超过 256 字符");
+      }
+      if (remoteNodes.some((item) => item.url === url)) {
+        throw new Error("该物理机地址已存在");
+      }
 
-    const existingIds = new Set(remoteNodes.map((item) => item.id));
-    existingIds.add(LOCAL_NODE_ID);
-    const node: StoredNode = {
-      id: buildNodeId(name, existingIds),
-      name,
-      url,
-      token,
-    };
-    remoteNodes = [...remoteNodes, node];
-    await persist();
+      const existingIds = new Set(remoteNodes.map((item) => item.id));
+      existingIds.add(LOCAL_NODE_ID);
+      const nextNode: StoredNode = {
+        id: buildNodeId(name, existingIds),
+        name,
+        url,
+        token,
+      };
+      const nextRemotes = [...remoteNodes, nextNode];
+      await writeNodesState({ remotes: nextRemotes, localHidden }, stateKey);
+      remoteNodes = nextRemotes;
+      return nextNode;
+    });
     return probeRemote(node);
   }
 
   async function removeNode(id: string): Promise<boolean> {
-    await ensureLoaded();
-    if (id === LOCAL_NODE_ID) {
-      if (localHidden) return false;
-      localHidden = true;
-      await persist();
+    return runSerializedMutation(async () => {
+      await ensureLoaded();
+      if (id === LOCAL_NODE_ID) {
+        if (localHidden) return false;
+        await writeNodesState({ remotes: remoteNodes, localHidden: true }, stateKey);
+        localHidden = true;
+        return true;
+      }
+      const nextRemotes = remoteNodes.filter((item) => item.id !== id);
+      if (nextRemotes.length === remoteNodes.length) return false;
+      await writeNodesState({ remotes: nextRemotes, localHidden }, stateKey);
+      remoteNodes = nextRemotes;
       return true;
-    }
-    const before = remoteNodes.length;
-    remoteNodes = remoteNodes.filter((item) => item.id !== id);
-    if (remoteNodes.length === before) return false;
-    await persist();
-    return true;
+    });
   }
 
   async function restoreLocalNode(): Promise<boolean> {
-    await ensureLoaded();
-    if (!localHidden) return false;
-    localHidden = false;
-    await persist();
-    return true;
+    return runSerializedMutation(async () => {
+      await ensureLoaded();
+      if (!localHidden) return false;
+      await writeNodesState({ remotes: remoteNodes, localHidden: false }, stateKey);
+      localHidden = false;
+      return true;
+    });
   }
 
   async function getRemoteNode(id: string): Promise<StoredNode | undefined> {

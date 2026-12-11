@@ -157,8 +157,31 @@ const adbManager = createAdbManager({
   },
 });
 
+let cachedAdbEnv: Awaited<ReturnType<typeof adbManager.detect>> | undefined;
+let adbEnvRefreshPromise: Promise<void> | null = null;
+let adbEnvUpdatedAt = 0;
+const ADB_ENV_CACHE_TTL_MS = 30_000;
+
+function refreshAdbEnvInBackground() {
+  if (adbEnvRefreshPromise) return;
+  adbEnvRefreshPromise = adbManager
+    .detect()
+    .then((env) => {
+      cachedAdbEnv = env;
+      adbEnvUpdatedAt = Date.now();
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      adbEnvRefreshPromise = null;
+    });
+}
+refreshAdbEnvInBackground();
+
 async function getLocalHealth() {
-  const adb = await adbManager.detect().catch(() => undefined);
+  if (!cachedAdbEnv || Date.now() - adbEnvUpdatedAt > ADB_ENV_CACHE_TTL_MS) {
+    refreshAdbEnvInBackground();
+  }
+  const adb = cachedAdbEnv;
   try {
     const [version, devices] = await Promise.all([
       adbClient.getVersion(),
@@ -182,11 +205,17 @@ async function getLocalHealth() {
 }
 
 app.get("/api/adb/status", async (_req, res) => {
-  res.set("Cache-Control", "no-store").json(await adbManager.detect());
+  const env = await adbManager.detect();
+  cachedAdbEnv = env;
+  adbEnvUpdatedAt = Date.now();
+  res.set("Cache-Control", "no-store").json(env);
 });
 app.post("/api/adb/start", async (_req, res) => {
   try {
-    res.json(await adbManager.startServer());
+    const env = await adbManager.startServer();
+    cachedAdbEnv = env;
+    adbEnvUpdatedAt = Date.now();
+    res.json(env);
   } catch (error) {
     res
       .status(400)
@@ -195,7 +224,10 @@ app.post("/api/adb/start", async (_req, res) => {
 });
 app.post("/api/adb/install", async (_req, res) => {
   try {
-    res.json(await adbManager.install());
+    const env = await adbManager.install();
+    cachedAdbEnv = env;
+    adbEnvUpdatedAt = Date.now();
+    res.json(env);
   } catch (error) {
     res
       .status(400)
@@ -204,7 +236,10 @@ app.post("/api/adb/install", async (_req, res) => {
 });
 app.post("/api/adb/upgrade", async (_req, res) => {
   try {
-    res.json(await adbManager.upgrade());
+    const env = await adbManager.upgrade();
+    cachedAdbEnv = env;
+    adbEnvUpdatedAt = Date.now();
+    res.json(env);
   } catch (error) {
     res
       .status(400)
@@ -213,7 +248,10 @@ app.post("/api/adb/upgrade", async (_req, res) => {
 });
 app.post("/api/adb/uninstall", async (_req, res) => {
   try {
-    res.json(await adbManager.uninstall());
+    const env = await adbManager.uninstall();
+    cachedAdbEnv = env;
+    adbEnvUpdatedAt = Date.now();
+    res.json(env);
   } catch (error) {
     res
       .status(400)
@@ -224,7 +262,7 @@ app.post("/api/adb/uninstall", async (_req, res) => {
 app.get("/api/node/version", async (_req, res) => {
   res.set("Cache-Control", "no-store").json(await getNodeVersionInfo());
 });
-app.post("/api/node/update", async (req, res) => {
+app.post("/api/node/update", express.json({ limit: "8kb" }), async (req, res) => {
   try {
     const tarballUrl =
       typeof req.body?.tarballUrl === "string" && req.body.tarballUrl.trim()
@@ -251,7 +289,12 @@ const meshAgent = createMeshAgent({
   localNodeToken: nodeToken,
   initialRelays,
 });
-void meshAgent.start();
+void meshAgent.start().catch((error) => {
+  console.error(
+    "[WebADB] Mesh 节点启动失败（本地服务仍可正常使用）：",
+    error instanceof Error ? error.message : String(error),
+  );
+});
 server.once("close", () => meshAgent.close());
 
 app.get("/api/mesh/status", async (_req, res) => {
@@ -995,7 +1038,13 @@ server.on("upgrade", (request, socket, head) => {
 
   const remoteMatch = /^\/ws\/nodes\/([^/]+)\/adb$/.exec(url.pathname);
   if (remoteMatch) {
-    const nodeId = decodeURIComponent(remoteMatch[1]);
+    let nodeId: string;
+    try {
+      nodeId = decodeURIComponent(remoteMatch[1]);
+    } catch {
+      socket.destroy();
+      return;
+    }
     if (!isValidNodeId(nodeId)) {
       socket.destroy();
       return;

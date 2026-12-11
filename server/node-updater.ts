@@ -140,14 +140,19 @@ export async function runNodeSelfUpdate(options?: {
 
     // Install dependencies if bun or npm is available
     const hasBun = (await tryExec("which", ["bun"])).ok;
-    if (hasBun) {
-      await tryExec("bun", ["install"], REPO_ROOT, 120_000);
-    } else {
-      await tryExec(
-        "npm",
-        ["install", "--no-package-lock"],
-        REPO_ROOT,
-        120_000,
+    const installResult = hasBun
+      ? await tryExec("bun", ["install"], REPO_ROOT, 120_000)
+      : await tryExec(
+          "npm",
+          ["install", "--no-package-lock"],
+          REPO_ROOT,
+          120_000,
+        );
+    if (!installResult.ok) {
+      const detail =
+        installResult.stderr || installResult.stdout || "退出码非 0";
+      throw new Error(
+        `源码可能已更新，但依赖安装失败（已跳过自动重启）：${detail}`,
       );
     }
 
