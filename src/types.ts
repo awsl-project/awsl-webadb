@@ -7,7 +7,10 @@ import type { WebCodecsVideoDecoder } from "@yume-chan/scrcpy-decoder-webcodecs"
 
 import type { adbClient } from "./lib/adb-client";
 
-export type DeviceRecord = AdbServerClient.Device;
+export type DeviceRecord = AdbServerClient.Device & {
+  nodeId?: string;
+  nodeName?: string;
+};
 export type AdbConnection = Awaited<ReturnType<typeof adbClient.createAdb>>;
 
 export interface MirrorViewport {

@@ -27,7 +27,8 @@ import {
   MIRROR_QUALITY_CONFIG,
   type MirrorQuality,
 } from "../types";
-import { adbClient } from "../lib/adb-client";
+import { getAdbClient } from "../lib/adb-client";
+import { LOCAL_NODE_ID } from "../../shared/nodes";
 import { startScrcpyServer, scrcpyServerVersion } from "../lib/scrcpy-server";
 import { ANDROID_KEYS, videoPoint, wheelScroll } from "../lib/android-input";
 import { formatError } from "../utils";
@@ -45,13 +46,34 @@ export function useMirror(
   isCompactViewport: boolean,
   onMessage: (msg: string) => void,
   panelView: string,
+  nodeId = LOCAL_NODE_ID,
+  relayed = false,
 ) {
   const [mirrorPending, setMirrorPending] = useState("");
   const [mirrorRunning, setMirrorRunning] = useState(false);
   const [mirrorStartRequested, setMirrorStartRequested] = useState(false);
   const [mirrorQuality, setMirrorQuality] = useState<MirrorQuality>(
-    isCompactViewport ? "smooth" : "sharp",
+    isCompactViewport || relayed ? "smooth" : "sharp",
   );
+  const qualityBeforeRelayRef = useRef<MirrorQuality | null>(
+    relayed && !isCompactViewport ? "sharp" : null,
+  );
+  useEffect(() => {
+    if (relayed) {
+      if (mirrorQuality !== "smooth") {
+        qualityBeforeRelayRef.current = mirrorQuality;
+        setMirrorQuality("smooth");
+        onMessage("当前走 Relay 中转通道，已自动降为流畅画质 (720p / 2.5 Mbps)");
+      }
+      return;
+    }
+    const restore = qualityBeforeRelayRef.current;
+    if (restore && restore !== mirrorQuality) {
+      qualityBeforeRelayRef.current = null;
+      setMirrorQuality(restore);
+      onMessage("已升级为直连/P2P 通道，画质已自动恢复");
+    }
+  }, [relayed]);
   const [mirrorQualityMenuOpen, setMirrorQualityMenuOpen] = useState(false);
   const [mirrorViewport, setMirrorViewport] = useState<MirrorViewport | null>(
     null,
@@ -218,7 +240,7 @@ export function useMirror(
           throw new Error("请先选择设备");
         }
 
-        adb = await adbClient.createAdb({
+        adb = await getAdbClient(nodeId).createAdb({
           transportId: BigInt(selectedTransportId),
         });
         assertCurrent();
@@ -306,6 +328,7 @@ export function useMirror(
       }
     },
     [
+      nodeId,
       selectedTransportId,
       mirrorQualityConfig,
       onMessage,
@@ -325,6 +348,7 @@ export function useMirror(
         return;
       }
 
+      qualityBeforeRelayRef.current = null;
       setMirrorQuality(nextQuality);
       setMirrorQualityMenuOpen(false);
       if (mirrorRunning) {

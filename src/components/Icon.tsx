@@ -79,6 +79,7 @@ const icons = {
   camera_alt: Camera,
   check_circle: CheckCircle2,
   check_circle_outline: CheckCircle2,
+  chevron_left: ChevronLeft,
   chevron_right: ChevronRight,
   circle: Circle,
   close: X,

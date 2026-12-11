@@ -1,0 +1,387 @@
+import {
+  decodeInviteToken,
+  type InvitePayload,
+} from "../../shared/mesh/crypto";
+import {
+  LOCAL_NODE_ID,
+  nodeApiPath,
+  normalizeNodeId,
+  type AdbEnvironmentInfo,
+  type NodeChannelLatency,
+  type NodeSummary,
+} from "../../shared/nodes";
+import { MeshTunnelClient } from "./mesh/client";
+
+const MESH_INVITES_STORAGE = "webadb.mesh.invites.v1";
+export const MESH_NODE_PREFIX = "mesh:";
+
+export function isMeshNodeId(nodeId?: string) {
+  return Boolean(nodeId && nodeId.startsWith(MESH_NODE_PREFIX));
+}
+
+export function toMeshNodeId(networkId: string, peerId: string) {
+  return `${MESH_NODE_PREFIX}${networkId}:${peerId}`;
+}
+
+export function parseMeshNodeId(nodeId: string): {
+  networkId: string;
+  peerId: string;
+} | null {
+  if (!nodeId.startsWith(MESH_NODE_PREFIX)) return null;
+  const rest = nodeId.slice(MESH_NODE_PREFIX.length);
+  const idx = rest.indexOf(":");
+  if (idx <= 0 || idx >= rest.length - 1) return null;
+  return {
+    networkId: rest.slice(0, idx),
+    peerId: rest.slice(idx + 1),
+  };
+}
+
+interface ActiveMeshNetwork {
+  inviteToken: string;
+  invite: InvitePayload;
+  client: MeshTunnelClient;
+  connected: boolean;
+  error?: string;
+}
+
+const networks = new Map<string, ActiveMeshNetwork>();
+const hiddenMeshNodes = new Set<string>();
+const p2pRetryAfter = new Map<string, number>();
+const listeners = new Set<() => void>();
+
+function scheduleP2pUpgrade(
+  networkId: string,
+  client: MeshTunnelClient,
+  peerId: string,
+) {
+  const key = `${networkId}:${peerId}`;
+  const metrics = client.getChannelMetrics(peerId);
+  if (metrics?.activePath === "p2p") return;
+  const now = Date.now();
+  if ((p2pRetryAfter.get(key) ?? 0) > now) return;
+  p2pRetryAfter.set(key, now + 20_000);
+  void client
+    .pingTunnel(peerId, "relayed")
+    .catch(() => undefined)
+    .finally(() => {
+      void client
+        .upgradeToP2P(peerId, 12_000)
+        .catch(() => false)
+        .finally(() => emitChange());
+    });
+}
+
+function emitChange() {
+  for (const fn of listeners) fn();
+}
+
+export function subscribeMeshTransport(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function loadSavedInvites(): string[] {
+  try {
+    const raw = localStorage.getItem(MESH_INVITES_STORAGE);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistSavedInvites() {
+  try {
+    const tokens = [...networks.values()].map((n) => n.inviteToken);
+    localStorage.setItem(MESH_INVITES_STORAGE, JSON.stringify(tokens));
+  } catch {}
+}
+
+async function connectNetwork(inviteToken: string, invite: InvitePayload) {
+  const existing = networks.get(invite.networkId);
+  if (existing) {
+    existing.client.close();
+  }
+  const client = new MeshTunnelClient({
+    invite,
+    onPeersChange: (peers) => {
+      emitChange();
+      for (const peer of peers) {
+        scheduleP2pUpgrade(invite.networkId, client, peer.peerId);
+      }
+    },
+  });
+  const entry: ActiveMeshNetwork = {
+    inviteToken,
+    invite,
+    client,
+    connected: false,
+  };
+  networks.set(invite.networkId, entry);
+  try {
+    await client.connect(10_000);
+    entry.connected = true;
+    entry.error = undefined;
+    emitChange();
+    for (const peer of client.listOnlineNodes()) {
+      scheduleP2pUpgrade(invite.networkId, client, peer.peerId);
+    }
+  } catch (error) {
+    entry.connected = false;
+    entry.error = error instanceof Error ? error.message : String(error);
+    emitChange();
+  }
+  return entry;
+}
+
+let hydrated = false;
+export function ensureMeshTransportHydrated() {
+  if (hydrated || typeof localStorage === "undefined") return;
+  hydrated = true;
+  for (const token of loadSavedInvites()) {
+    const invite = decodeInviteToken(token);
+    if (invite) {
+      void connectNetwork(token, invite);
+    }
+  }
+}
+
+let accountSyncPromise: Promise<void> | null = null;
+export async function syncAccountBoundNetwork(): Promise<void> {
+  if (accountSyncPromise) return accountSyncPromise;
+  accountSyncPromise = (async () => {
+    try {
+      const res = await fetch("/auth/network", {
+        cache: "no-store",
+        credentials: "include",
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        networkId?: string;
+        inviteToken?: string | null;
+      };
+      if (!data.inviteToken || !data.networkId) return;
+      if (networks.has(data.networkId)) return;
+      const invite = decodeInviteToken(data.inviteToken);
+      if (!invite) return;
+      await connectNetwork(data.inviteToken, invite);
+    } catch {}
+  })();
+  try {
+    await accountSyncPromise;
+  } finally {
+    accountSyncPromise = null;
+  }
+}
+
+export async function addBrowserMeshInvite(rawToken: string) {
+  const invite = decodeInviteToken(rawToken);
+  if (!invite) {
+    throw new Error("无效的 webadb-invite 邀请码");
+  }
+  const entry = await connectNetwork(rawToken.trim(), invite);
+  persistSavedInvites();
+  // Also persist to account if Console Auth is active so other devices auto-sync on login
+  void fetch("/auth/network", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ invite: rawToken.trim() }),
+  }).catch(() => undefined);
+  return entry;
+}
+
+export function removeBrowserMeshNode(nodeId: string): boolean {
+  const parsed = parseMeshNodeId(nodeId);
+  if (!parsed) return false;
+  hiddenMeshNodes.add(nodeId);
+  const net = networks.get(parsed.networkId);
+  if (net) {
+    const remaining = net.client
+      .listOnlineNodes()
+      .filter((p) => !hiddenMeshNodes.has(toMeshNodeId(parsed.networkId, p.peerId)));
+    if (remaining.length === 0) {
+      net.client.close();
+      networks.delete(parsed.networkId);
+      persistSavedInvites();
+    }
+  }
+  emitChange();
+  return true;
+}
+
+export function getMeshClientForNode(nodeId: string): {
+  client: MeshTunnelClient;
+  peerId: string;
+} | null {
+  const parsed = parseMeshNodeId(nodeId);
+  if (!parsed) return null;
+  const net = networks.get(parsed.networkId);
+  if (!net || !net.connected) return null;
+  return { client: net.client, peerId: parsed.peerId };
+}
+
+export async function retryBrowserMeshP2p(nodeId: string): Promise<boolean> {
+  const parsed = parseMeshNodeId(nodeId);
+  if (!parsed) return false;
+  const net = networks.get(parsed.networkId);
+  if (!net || !net.connected) return false;
+  p2pRetryAfter.delete(`${parsed.networkId}:${parsed.peerId}`);
+  const ok = await net.client
+    .upgradeToP2P(parsed.peerId, 12_000)
+    .catch(() => false);
+  emitChange();
+  return ok;
+}
+
+export function isMeshNodeRelayed(nodeId?: string): boolean {
+  if (!nodeId || !isMeshNodeId(nodeId)) return false;
+  const found = getMeshClientForNode(nodeId);
+  if (!found) return false;
+  const metrics = found.client.getChannelMetrics(found.peerId);
+  return metrics ? metrics.activePath === "relayed" : true;
+}
+
+export async function listBrowserMeshNodes(): Promise<NodeSummary[]> {
+  ensureMeshTransportHydrated();
+  const tasks: Array<Promise<NodeSummary>> = [];
+
+  for (const [networkId, net] of networks) {
+    if (!net.connected) continue;
+    for (const peer of net.client.listOnlineNodes()) {
+      const nodeId = toMeshNodeId(networkId, peer.peerId);
+      if (hiddenMeshNodes.has(nodeId)) continue;
+      scheduleP2pUpgrade(networkId, net.client, peer.peerId);
+
+      tasks.push(
+        (async (): Promise<NodeSummary> => {
+          const started = Date.now();
+          let healthData: {
+            status?: string;
+            adbServer?: string;
+            versionHex?: string;
+            deviceCount?: number;
+            adb?: AdbEnvironmentInfo;
+            message?: string;
+          } | null = null;
+          let httpLatencyMs: number | undefined;
+          let errMsg: string | undefined;
+
+          try {
+            const res = await net.client.request(peer.peerId, "/api/health");
+            httpLatencyMs = Date.now() - started;
+            healthData = res.json();
+            if (res.status >= 500 && !healthData) {
+              errMsg = `HTTP ${res.status}`;
+            } else if (healthData?.status !== "ok") {
+              errMsg = healthData?.message;
+            }
+          } catch (error) {
+            errMsg = error instanceof Error ? error.message : String(error);
+          }
+
+          const metrics = net.client.getChannelMetrics(peer.peerId);
+          const channels: NodeChannelLatency[] = [];
+          if (metrics?.activePath === "p2p") {
+            channels.push({
+              id: "p2p",
+              kind: "p2p",
+              label: "WebRTC P2P",
+              status: "online",
+              latencyMs: metrics.p2pRttMs,
+            });
+          }
+          if (metrics) {
+            channels.push({
+              id: "relay",
+              kind: "relay",
+              label: "Relay 通道",
+              status: "online",
+              latencyMs: metrics.relayRttMs,
+            });
+          }
+          channels.push({
+            id: "adb",
+            kind: "adb",
+            label: "ADB 通道",
+            status: healthData?.status === "ok" ? "online" : "offline",
+            latencyMs: httpLatencyMs,
+            error: healthData?.status === "ok" ? undefined : errMsg,
+          });
+
+          return {
+            id: nodeId,
+            name: peer.name,
+            url:
+              metrics?.activePath === "p2p"
+                ? "WebRTC P2P 直连"
+                : metrics?.relayUrl,
+            local: false,
+            status: healthData?.status === "ok" ? "online" : "offline",
+            adbServer: healthData?.adbServer,
+            versionHex: healthData?.versionHex,
+            deviceCount: healthData?.deviceCount,
+            latencyMs:
+              metrics?.activePath === "p2p"
+                ? (metrics.p2pRttMs ?? httpLatencyMs)
+                : (metrics?.relayRttMs ?? httpLatencyMs),
+            channels,
+            adb: healthData?.adb,
+            p2pDiag: metrics?.p2pDiag,
+            error: errMsg,
+          };
+        })(),
+      );
+    }
+  }
+  return Promise.all(tasks);
+}
+
+export async function nodeFetch(
+  nodeId: string | undefined,
+  apiPath: string,
+  init?: RequestInit,
+): Promise<Response> {
+  const id = normalizeNodeId(nodeId);
+  if (isMeshNodeId(id)) {
+    const found = getMeshClientForNode(id);
+    if (!found) {
+      throw new Error("Mesh 物理机节点未连接");
+    }
+    const headers: Record<string, string> = {};
+    if (init?.headers) {
+      const h = new Headers(init.headers);
+      h.forEach((v, k) => {
+        headers[k] = v;
+      });
+    }
+    let body: Uint8Array | string | undefined;
+    if (typeof init?.body === "string") {
+      body = init.body;
+    } else if (init?.body instanceof Uint8Array) {
+      body = init.body;
+    } else if (init?.body instanceof ArrayBuffer) {
+      body = new Uint8Array(init.body);
+    } else if (typeof Blob !== "undefined" && init?.body instanceof Blob) {
+      body = new Uint8Array(await init.body.arrayBuffer());
+    }
+    const res = await found.client.request(found.peerId, apiPath, {
+      method: init?.method ?? "GET",
+      headers,
+      body,
+    });
+    const bodyCopy = new Uint8Array(new ArrayBuffer(res.body.byteLength));
+    bodyCopy.set(res.body);
+    return new Response(bodyCopy, {
+      status: res.status,
+      headers: res.headers,
+    });
+  }
+  return fetch(nodeApiPath(id === LOCAL_NODE_ID ? undefined : id, apiPath), init);
+}

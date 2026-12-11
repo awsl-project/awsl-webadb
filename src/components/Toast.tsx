@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { Icon } from "@/components/Icon";
 import { Button } from "@/components/ui/button";
 import type { ToastState } from "../types";
@@ -12,7 +13,7 @@ export function Toast({ toasts, onDismiss }: ToastProps) {
     return null;
   }
 
-  return (
+  const content = (
     <div className="toast-layer" aria-live="polite">
       {toasts.map((toast) => (
         <div
@@ -46,4 +47,8 @@ export function Toast({ toasts, onDismiss }: ToastProps) {
       ))}
     </div>
   );
+
+  return typeof document !== "undefined"
+    ? createPortal(content, document.body)
+    : content;
 }

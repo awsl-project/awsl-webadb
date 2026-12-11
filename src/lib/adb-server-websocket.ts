@@ -11,7 +11,7 @@ const MAX_PENDING_MESSAGE_BYTES = 32 * 1024 * 1024;
 const SOCKET_BACKPRESSURE_BYTES = 4 * 1024 * 1024;
 const MAX_SOCKET_BUFFERED_BYTES = 16 * 1024 * 1024;
 
-function toWebSocketUrl(pathname: string) {
+export function toWebSocketUrl(pathname: string) {
   const url = new URL(pathname, window.location.origin);
   url.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   return url.toString();

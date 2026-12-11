@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { registerSW } from "virtual:pwa-register";
 
 export function UpdateNotice() {
@@ -12,6 +13,9 @@ export function UpdateNotice() {
       immediate: true,
       onRegisteredSW(_url, registration) {
         if (!mounted || !registration) return;
+        if (registration.waiting) {
+          setUpdate(() => () => updateWorker(true));
+        }
         const checkForUpdate = () => {
           if (document.visibilityState !== "visible" || !navigator.onLine) return;
           void registration.update().catch((error) => {
@@ -20,7 +24,7 @@ export function UpdateNotice() {
         };
         window.addEventListener("focus", checkForUpdate);
         document.addEventListener("visibilitychange", checkForUpdate);
-        const timer = window.setInterval(checkForUpdate, 5 * 60 * 1000);
+        const timer = window.setInterval(checkForUpdate, 60 * 1000);
         removeUpdateChecks = () => {
           window.removeEventListener("focus", checkForUpdate);
           document.removeEventListener("visibilitychange", checkForUpdate);
@@ -41,7 +45,7 @@ export function UpdateNotice() {
     };
   }, []);
   if (!update) return null;
-  return (
+  const notice = (
     <aside className="update-notice" role="status">
       <span>新版本已就绪</span>
       <Button
@@ -65,4 +69,7 @@ export function UpdateNotice() {
       </Button>
     </aside>
   );
+  return typeof document !== "undefined"
+    ? createPortal(notice, document.body)
+    : notice;
 }

@@ -1,23 +1,28 @@
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { fetchSessionExport } from "../../shared/session-export";
-import { appSessions } from "../lib/app-sessions";
+import { createAppSessionsClient } from "../lib/app-sessions";
+import { isMeshNodeId, nodeFetch } from "../lib/node-transport";
+import { LOCAL_NODE_ID, nodeApiPath } from "../../shared/nodes";
 import type { AppElement } from "../../shared/sessions";
 import { formatError } from "../utils";
 
 export function AppInspector({
   id,
+  nodeId = LOCAL_NODE_ID,
   width,
   height,
   onClose,
 }: {
   id: string;
+  nodeId?: string;
   width: number;
   height: number;
   onClose: () => void;
 }) {
+  const appSessions = useMemo(() => createAppSessionsClient(nodeId), [nodeId]);
   const [elements, setElements] = useState<AppElement[]>([]);
   const [xml, setXml] = useState("");
   const [query, setQuery] = useState("");
@@ -59,7 +64,7 @@ export function AppInspector({
     } finally {
       setBusy(false);
     }
-  }, [id]);
+  }, [appSessions, id]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
@@ -75,10 +80,20 @@ export function AppInspector({
     setBusy(true);
     setError("");
     try {
-      const blob = await fetchSessionExport(
-        `/api/app-sessions/${id}/screenshot`,
-        "screenshot",
-      );
+      let blob: Blob;
+      if (isMeshNodeId(nodeId)) {
+        const res = await nodeFetch(
+          nodeId,
+          `/api/app-sessions/${id}/screenshot`,
+        );
+        if (!res.ok) throw new Error(`截图导出失败 (${res.status})`);
+        blob = await res.blob();
+      } else {
+        blob = await fetchSessionExport(
+          nodeApiPath(nodeId, `/api/app-sessions/${id}/screenshot`),
+          "screenshot",
+        );
+      }
       download(blob, `app-${id}.jpg`);
     } catch (error) {
       setError(formatError(error));

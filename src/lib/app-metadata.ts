@@ -1,8 +1,12 @@
-export async function fetchAppMetadata(url: string, signal: AbortSignal) {
+export async function fetchAppMetadata(
+  url: string,
+  signal: AbortSignal,
+  fetcher: (input: string, init?: RequestInit) => Promise<Response> = fetch,
+) {
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     try {
-      const response = await fetch(url, {
+      const response = await fetcher(url, {
         redirect: "error",
         signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
       });

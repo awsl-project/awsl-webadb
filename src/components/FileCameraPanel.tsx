@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import { formatError } from "../utils";
 import type { CameraState } from "../../shared/sessions";
+import { LOCAL_NODE_ID, nodeApiPath } from "../../shared/nodes";
+import { isMeshNodeId, nodeFetch } from "../lib/node-transport";
 import {
   CAMERA_FORMATS,
   cameraFormat,
@@ -24,6 +26,7 @@ import { NativeSelect, NativeSelectOption } from "./ui/native-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
 interface Props {
+  nodeId?: string;
   running: boolean;
   enabled: boolean;
   camera?: CameraState;
@@ -54,6 +57,7 @@ const sources = [
 ] as const;
 
 export function FileCameraPanel({
+  nodeId = LOCAL_NODE_ID,
   running,
   enabled,
   camera,
@@ -89,6 +93,31 @@ export function FileCameraPanel({
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const previewUrl = source?.url;
+  const [meshFrameUrl, setMeshFrameUrl] = useState<string>("");
+  useEffect(() => {
+    if (!enabled || !camera?.lastFrameAt || !isMeshNodeId(nodeId)) {
+      setMeshFrameUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return "";
+      });
+      return;
+    }
+    const controller = new AbortController();
+    const apiPath = `/api/system-camera/frame?transportId=${camera.transportId}&t=${camera.lastFrameAt}`;
+    void nodeFetch(nodeId, apiPath, { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const blob = await res.blob();
+        if (controller.signal.aborted || !blob.size) return;
+        const nextUrl = URL.createObjectURL(blob);
+        setMeshFrameUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return nextUrl;
+        });
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [camera?.lastFrameAt, camera?.transportId, enabled, nodeId]);
   useEffect(
     () => () => {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -396,11 +425,24 @@ export function FileCameraPanel({
             }}
           >
             {enabled && camera?.lastFrameAt ? (
-              <img
-                className="size-full object-contain"
-                src={`/api/system-camera/frame?transportId=${camera.transportId}&t=${camera.lastFrameAt}`}
-                alt="当前推流画面"
-              />
+              isMeshNodeId(nodeId) ? (
+                meshFrameUrl ? (
+                  <img
+                    className="size-full object-contain"
+                    src={meshFrameUrl}
+                    alt="当前推流画面"
+                  />
+                ) : null
+              ) : (
+                <img
+                  className="size-full object-contain"
+                  src={nodeApiPath(
+                    nodeId,
+                    `/api/system-camera/frame?transportId=${camera.transportId}&t=${camera.lastFrameAt}`,
+                  )}
+                  alt="当前推流画面"
+                />
+              )
             ) : selectedFile ? (
               selectedFile.kind === "image" ? (
                 <img

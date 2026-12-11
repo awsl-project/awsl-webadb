@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ClipboardEvent,
@@ -13,7 +14,9 @@ import type { InstalledApp, MirrorViewport } from "../types";
 import { ANDROID_KEYS, videoPoint } from "../lib/android-input";
 import { cameraStopRequested, startBrowserCamera } from "../lib/browser-camera";
 import { streamBrowserMicrophone } from "../lib/browser-microphone";
-import { appSessions, sessionRequest } from "../lib/app-sessions";
+import { createAppSessionsClient, sessionRequest } from "../lib/app-sessions";
+import { isMeshNodeId, nodeFetch } from "../lib/node-transport";
+import { LOCAL_NODE_ID, nodeApiPath } from "../../shared/nodes";
 import type {
   AppSessionState,
   CameraState,
@@ -51,7 +54,9 @@ export function useAppWindows(
   nextZIndex: () => number,
   onMessage: (message: string) => void,
   apps: InstalledApp[],
+  nodeId = LOCAL_NODE_ID,
 ) {
+  const appSessions = useMemo(() => createAppSessionsClient(nodeId), [nodeId]);
   const [windows, setWindows] = useState<AppWindow[]>([]);
   const [activeId, setActiveId] = useState("");
   const [camera, setCamera] = useState<CameraState>();
@@ -88,7 +93,7 @@ export function useAppWindows(
   const pointers = useRef(
     new Map<string, { pointerId: number; lastMove: number }>(),
   );
-  const audio = useDeviceAudio(transportId, deviceId, onMessage);
+  const audio = useDeviceAudio(transportId, deviceId, onMessage, nodeId);
   useEffect(() => {
     if (!windows.length) void audio.stop();
   }, [windows.length, audio.stop]);
@@ -220,7 +225,29 @@ export function useAppWindows(
     setWindows([]);
     setCamera(undefined);
     setActiveId("");
-    const events = new EventSource("/api/app-events");
+    if (isMeshNodeId(nodeId)) {
+      const poll = () => {
+        if (!active || document.hidden) return;
+        void appSessions
+          .snapshot()
+          .then((snap) => {
+            if (active) applySnapshot(snap);
+          })
+          .catch(() => undefined);
+      };
+      poll();
+      const timer = window.setInterval(poll, 2500);
+      return () => {
+        active = false;
+        window.clearInterval(timer);
+      };
+    }
+    if (!transportId) {
+      return () => {
+        active = false;
+      };
+    }
+    const events = new EventSource(nodeApiPath(nodeId, "/api/app-events"));
     events.onmessage = (event) => {
       if (active) applySnapshot(JSON.parse(event.data) as SessionSnapshot);
     };
@@ -228,7 +255,7 @@ export function useAppWindows(
       active = false;
       events.close();
     };
-  }, [applySnapshot, report]);
+  }, [appSessions, applySnapshot, nodeId, report, transportId]);
   useEffect(() => {
     setWindows((current) =>
       current.map((item) => ({
@@ -263,7 +290,8 @@ export function useAppWindows(
         const controller = new AbortController();
         requests.set(item.id, controller);
         void (async () => {
-          const response = await fetch(
+          const response = await nodeFetch(
+            nodeId,
             `/api/app-sessions/${item.id}/screenshot?preview=1`,
             { cache: "no-store", signal: controller.signal },
           );
@@ -629,6 +657,7 @@ export function useAppWindows(
           facingMode,
           capture,
           report,
+          nodeId,
         );
       } catch (error) {
         capture.abort();
@@ -640,7 +669,8 @@ export function useAppWindows(
   const startCameraFile = useCallback(
     (file: File, kind: "image" | "video", aspect: CameraAspect) =>
       cameraOperation(async () => {
-        const response = await fetch(
+        const response = await nodeFetch(
+          nodeId,
           `/api/system-camera/file?transportId=${encodeURIComponent(transportId)}&kind=${kind}&name=${encodeURIComponent(file.name)}&aspect=${encodeURIComponent(aspect)}`,
           {
             method: "POST",
@@ -652,7 +682,7 @@ export function useAppWindows(
         if (!response.ok)
           throw new Error((await response.json()).message || "上传或解码失败");
       }),
-    [cameraOperation, transportId],
+    [cameraOperation, nodeId, transportId],
   );
   const startCameraUrl = useCallback(
     (url: string, kind: "image" | "video" | "stream", aspect: CameraAspect) =>
@@ -661,9 +691,10 @@ export function useAppWindows(
           `/api/system-camera/url?transportId=${encodeURIComponent(transportId)}`,
           "POST",
           { url, kind, aspect },
+          nodeId,
         ),
       ),
-    [cameraOperation, transportId],
+    [cameraOperation, nodeId, transportId],
   );
   const stopSystemCamera = useCallback(
     () =>
@@ -671,12 +702,17 @@ export function useAppWindows(
         const producerId = camera?.producerId;
         if (producerId)
           browserCaptures.current.get(producerId)?.abort(cameraStopRequested);
-        return sessionRequest(cameraPath, "DELETE", {
-          producerId,
-          cancelPending: true,
-        });
+        return sessionRequest(
+          cameraPath,
+          "DELETE",
+          {
+            producerId,
+            cancelPending: true,
+          },
+          nodeId,
+        );
       }),
-    [cameraOperation, cameraPath, camera?.producerId],
+    [cameraOperation, cameraPath, camera?.producerId, nodeId],
   );
   const pauseCamera = useCallback(
     (paused: boolean) =>
@@ -685,9 +721,10 @@ export function useAppWindows(
           `/api/system-camera/pause?transportId=${encodeURIComponent(transportId)}`,
           "POST",
           { paused },
+          nodeId,
         ),
       ),
-    [cameraOperation, transportId],
+    [cameraOperation, nodeId, transportId],
   );
   return {
     windows: windows.map((item) => ({
