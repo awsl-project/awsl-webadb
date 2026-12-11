@@ -124,12 +124,21 @@ final class MicrophoneInput implements AutoCloseable {
     void updateUids(int[] rawUids) {
         if (!shared) return;
         int[] normalized = normalizeUids(rawUids);
+        RuntimeException failure = null;
         synchronized (audioLock) {
             if (closed || Arrays.equals(activeUids, normalized)) {
                 return;
             }
             unregisterDualRoutingLocked();
-            registerDualRoutingLocked(normalized);
+            try {
+                registerDualRoutingLocked(normalized);
+            } catch (RuntimeException error) {
+                failure = error;
+            }
+        }
+        if (failure != null) {
+            close();
+            throw failure;
         }
     }
 

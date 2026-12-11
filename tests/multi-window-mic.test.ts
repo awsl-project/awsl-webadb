@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import express from "express";
 import type { AdbServerClient } from "@yume-chan/adb";
@@ -6,6 +6,7 @@ import type { WebSocket } from "ws";
 import { installAppSessions } from "../server/app-sessions";
 import type { CameraUrlSource } from "../server/camera-source";
 import { MICROPHONE_PACKET_BYTES } from "../shared/microphone";
+import { streamBrowserMicrophone } from "../src/lib/browser-microphone";
 
 class FakeMicWebSocket extends EventEmitter {
   readyState = 1;
@@ -27,7 +28,10 @@ class FakeMicWebSocket extends EventEmitter {
   }
 }
 
-async function createMultiWindowFixture(shared = true) {
+async function createMultiWindowFixture(
+  shared = true,
+  failUpdateMessage = "",
+) {
   let displayId = 0;
   const requests: Record<string, unknown>[] = [];
   const audioChunks: Uint8Array[] = [];
@@ -87,6 +91,9 @@ async function createMultiWindowFixture(shared = true) {
         displayFrame: async () => "",
         request: async (command: Record<string, unknown>) => {
           requests.push(command);
+          if (command.type === "updateMicrophone" && failUpdateMessage) {
+            throw new Error(failUpdateMessage);
+          }
           if (command.type === "startMicrophone" || command.type === "updateMicrophone") {
             return { type: "microphone", shared };
           }
@@ -161,7 +168,7 @@ describe("multi-window shared virtual microphone", () => {
         ws as unknown as WebSocket,
         win1.body.id,
       );
-      while (!ws.sent.includes("ready")) {
+      while (!ws.sent.includes("ready:shared")) {
         await Bun.sleep(5);
       }
 
@@ -237,7 +244,7 @@ describe("multi-window shared virtual microphone", () => {
         ws as unknown as WebSocket,
         win1.body.id,
       );
-      while (!ws.sent.includes("ready")) {
+      while (!ws.sent.includes("ready:single")) {
         await Bun.sleep(5);
       }
 
@@ -248,6 +255,128 @@ describe("multi-window shared virtual microphone", () => {
       expect(env.requests.some((r) => r.type === "stopMicrophone")).toBe(true);
     } finally {
       await env.close();
+    }
+  });
+
+  test("closes microphone socket with error reason when Android routing update fails", async () => {
+    const env = await createMultiWindowFixture(true, "注册虚拟麦克风音频策略失败");
+    try {
+      const win1 = await env.req("/api/app-sessions", "POST", {
+        transportId: "1",
+        packageName: "com.example.one",
+      });
+      expect(win1.status).toBe(201);
+
+      const ws = new FakeMicWebSocket();
+      const streaming = env.streamMicrophone(
+        ws as unknown as WebSocket,
+        win1.body.id,
+      );
+      while (!ws.sent.includes("ready:shared")) {
+        await Bun.sleep(5);
+      }
+
+      // Opening a second window triggers updateMicrophone which fails on Android
+      const win2 = await env.req("/api/app-sessions", "POST", {
+        transportId: "1",
+        packageName: "com.example.two",
+      });
+      expect(win2.status).toBe(201);
+      await streaming;
+      expect(ws.closedCode).toBe(1011);
+      expect(ws.closedReason).toContain("注册虚拟麦克风音频策略失败");
+      expect(env.requests.some((r) => r.type === "stopMicrophone")).toBe(true);
+    } finally {
+      await env.close();
+    }
+  });
+});
+
+describe("browser microphone shared mode handshake", () => {
+  const originalAudioContext = globalThis.AudioContext;
+  const originalAudioWorkletNode = globalThis.AudioWorkletNode;
+  const originalWebSocket = globalThis.WebSocket;
+  const originalWindow = globalThis.window;
+  const originalLocation = globalThis.location;
+
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, "mediaDevices");
+    globalThis.AudioContext = originalAudioContext;
+    globalThis.AudioWorkletNode = originalAudioWorkletNode;
+    globalThis.WebSocket = originalWebSocket;
+    globalThis.window = originalWindow;
+    globalThis.location = originalLocation;
+  });
+
+  test("reports shared=true for ready:shared and shared=false for ready:single", async () => {
+    for (const [handshake, expectedShared] of [
+      ["ready:shared", true],
+      ["ready:single", false],
+      ["ready", false],
+    ] as const) {
+      const track = Object.assign(new EventTarget(), {
+        readyState: "live",
+        stop: mock(() => {}),
+      });
+      const stream = {
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
+      };
+      class MockAudioContext {
+        sampleRate = 48_000;
+        state: AudioContextState = "running";
+        destination = {};
+        audioWorklet = { addModule: mock(async () => undefined) };
+        resume = mock(async () => undefined);
+        createMediaStreamSource = mock(() => ({ connect: (n: unknown) => n }));
+        close = mock(async () => {
+          this.state = "closed";
+        });
+      }
+      class MockWorkletNode {
+        port = { onmessage: null, close: mock(() => {}) };
+        connect = mock(() => {});
+      }
+      let socket: FakeClientWebSocket | undefined;
+      class FakeClientWebSocket {
+        static OPEN = 1;
+        static CLOSING = 2;
+        readyState = 1;
+        bufferedAmount = 0;
+        onclose: ((event: { reason?: string }) => void) | null = null;
+        onmessage: ((event: { data: string }) => void) | null = null;
+        constructor() {
+          socket = this;
+        }
+        close(_code?: number, reason = "") {
+          this.readyState = 3;
+          this.onclose?.({ reason });
+        }
+      }
+
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: { getUserMedia: async () => stream },
+      });
+      globalThis.AudioContext = MockAudioContext as unknown as typeof AudioContext;
+      globalThis.AudioWorkletNode = MockWorkletNode as unknown as typeof AudioWorkletNode;
+      globalThis.WebSocket = FakeClientWebSocket as unknown as typeof WebSocket;
+      globalThis.window = { AudioWorkletNode: MockWorkletNode } as unknown as Window &
+        typeof globalThis;
+      globalThis.location = new URL("https://adb.example/") as unknown as Location;
+
+      const modes: boolean[] = [];
+      const controller = new AbortController();
+      const running = streamBrowserMicrophone("s1", controller.signal, (shared) =>
+        modes.push(shared),
+      );
+      while (!socket) {
+        await Promise.resolve();
+      }
+      socket.onmessage?.({ data: handshake });
+      expect(modes).toEqual([expectedShared]);
+      controller.abort();
+      await running;
     }
   });
 });

@@ -3,7 +3,7 @@ import { MICROPHONE_PACKET_BYTES, MICROPHONE_RATE } from "../../shared/microphon
 export async function streamBrowserMicrophone(
   sessionId: string,
   signal: AbortSignal,
-  onReady: () => void,
+  onReady: (shared: boolean) => void,
 ) {
   if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode)
     throw new Error("麦克风需要支持音频采集的浏览器，请通过 HTTPS 或 localhost 打开");
@@ -57,11 +57,15 @@ export async function streamBrowserMicrophone(
           else reject(new Error(reason || "麦克风连接已断开"));
         };
         channel.onmessage = ({ data }) => {
-          if (signal.aborted || data !== "ready") return;
+          if (
+            signal.aborted ||
+            (data !== "ready" && data !== "ready:shared" && data !== "ready:single")
+          )
+            return;
           channel.onmessage = null;
           clearTimeout(timeout);
           source.connect(processor).connect(context.destination);
-          onReady();
+          onReady(data === "ready:shared");
         };
       });
     } finally {

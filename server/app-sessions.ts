@@ -233,10 +233,24 @@ export function installAppSessions(
       return;
     }
     const current = await devices.get(transportId)?.catch(() => undefined);
-    if (current) {
-      await current.helper
-        .request({ type: "updateMicrophone", packages })
-        .catch(() => undefined);
+    if (!current) {
+      active.socket.close(1011, "虚拟麦克风设备已断开");
+      return;
+    }
+    try {
+      const response = await current.helper.request({
+        type: "updateMicrophone",
+        packages,
+      });
+      if (response.type !== "microphone") {
+        throw new Error("虚拟麦克风路由更新失败");
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      active.socket.close(
+        1011,
+        Array.from(reason || "虚拟麦克风路由更新失败").slice(0, 30).join(""),
+      );
     }
   };
   const streamMicrophone = async (socket: WebSocket, id: string) => {
@@ -302,7 +316,7 @@ export function installAppSessions(
             writing = false;
           });
       });
-      socket.send("ready");
+      socket.send(entry.shared ? "ready:shared" : "ready:single");
       await closed;
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
