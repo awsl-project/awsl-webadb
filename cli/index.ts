@@ -148,6 +148,13 @@ async function getCliMeshClient() {
   return client;
 }
 
+class AmbiguousMeshNodeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AmbiguousMeshNodeError";
+  }
+}
+
 async function resolveMeshPeerId(target: string) {
   const client = await getCliMeshClient();
   if (!client) return null;
@@ -155,10 +162,18 @@ async function resolveMeshPeerId(target: string) {
   const clean = target.startsWith("mesh:")
     ? target.split(":").pop() || target
     : target;
-  const matched = peers.find(
-    (p) => p.peerId === clean || p.name === target || p.name === clean,
-  );
-  return matched ? { client, peer: matched } : null;
+  // Prefer exact peerId match first
+  const exact = peers.find((p) => p.peerId === clean || p.peerId === target);
+  if (exact) return { client, peer: exact };
+  // Fall back to name matching, rejecting ambiguity
+  const byName = peers.filter((p) => p.name === target || p.name === clean);
+  if (byName.length === 1) return { client, peer: byName[0]! };
+  if (byName.length > 1) {
+    throw new AmbiguousMeshNodeError(
+      `发现多个名为 "${target}" 的在线节点，请改用精确 peerId：${byName.map((p) => p.peerId).join(", ")}`,
+    );
+  }
+  return null;
 }
 
 const format = (options.get("format") ?? "json").toLowerCase();
@@ -189,8 +204,25 @@ async function rawFetch(
     const prefix = `${url}/api/nodes/${encodeURIComponent(targetHostNode)}`;
     if (targetUrl.startsWith(prefix)) {
       const apiPath = targetUrl.slice(prefix.length) || "/";
-      const mesh = await resolveMeshPeerId(targetHostNode);
+      let mesh: Awaited<ReturnType<typeof resolveMeshPeerId>> = null;
+      try {
+        mesh = await resolveMeshPeerId(targetHostNode);
+      } catch (err) {
+        if (
+          err instanceof AmbiguousMeshNodeError ||
+          targetHostNode.startsWith("mesh:")
+        ) {
+          throw err;
+        }
+        // Relay unavailable before any Mesh request was sent: fall back to HTTP node registry
+        mesh = null;
+      }
       if (mesh) {
+        if (init.duplex === "half") {
+          throw new Error(
+            "当前流式文件上传操作暂不支持通过 Mesh 隧道执行，请改用直连 HTTP 节点或本机节点",
+          );
+        }
         const headers: Record<string, string> = {};
         if (init.headers) {
           const h = new Headers(init.headers);
@@ -210,6 +242,7 @@ async function rawFetch(
           method: init.method ?? "GET",
           headers,
           body,
+          timeoutMs,
         });
         const copy = new Uint8Array(new ArrayBuffer(res.body.byteLength));
         copy.set(res.body);
@@ -488,12 +521,20 @@ async function main() {
         "用法：awsl-webadb join <webadb-invite:...> 或 awsl-webadb join <relay-url> --code <短码>",
       );
     }
+    let res: Response | null = null;
     try {
-      const res = await rawFetch(`${url}/api/mesh/join`, {
+      res = await rawFetch(`${url}/api/mesh/join`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ invite: inviteToken }),
       });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (!/无法连接到 WebADB 服务|ECONNREFUSED|Unable to connect|fetch failed/i.test(msg)) {
+        throw error;
+      }
+    }
+    if (res) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(
@@ -502,18 +543,17 @@ async function main() {
       }
       printJson(data);
       return;
-    } catch {
-      const { createMeshAgent } = await import("../server/mesh/agent");
-      const agent = createMeshAgent({
-        adbHost: process.env.ADB_SERVER_HOST ?? "127.0.0.1",
-        adbPort: Number.parseInt(process.env.ADB_SERVER_PORT ?? "5037", 10),
-        localWebOrigin: url,
-      });
-      const status = await agent.joinNetwork(inviteToken);
-      agent.close();
-      printJson(status);
-      return;
     }
+    const { createMeshAgent } = await import("../server/mesh/agent");
+    const agent = createMeshAgent({
+      adbHost: process.env.ADB_SERVER_HOST ?? "127.0.0.1",
+      adbPort: Number.parseInt(process.env.ADB_SERVER_PORT ?? "5037", 10),
+      localWebOrigin: url,
+    });
+    const status = await agent.joinNetwork(inviteToken);
+    agent.close();
+    printJson(status);
+    return;
   }
 
   if (command === "approve" || command === "reject") {
@@ -874,7 +914,7 @@ async function main() {
     const stream = createReadStream(localPath);
     try {
       const response = await rawFetch(
-        `${url}/api/device/files/upload?${params}`,
+        apiUrl(`/api/device/files/upload?${params}`),
         {
           method: "POST",
           headers: {
@@ -904,7 +944,7 @@ async function main() {
     const params = new URLSearchParams({ transportId });
     if (options.has("user"))
       params.set("userId", String(parseUserId(options.get("user"))));
-    const response = await rawFetch(`${url}/api/${command}?${params}`);
+    const response = await rawFetch(apiUrl(`/api/${command}?${params}`));
     const data = (await response.json()) as Record<string, unknown>;
     if (!response.ok)
       throw new Error(
@@ -1030,7 +1070,7 @@ async function main() {
         if (kind === "auto")
           throw new Error("媒体链接必须用 --kind image|video|stream 指明类型");
         result = await read(
-          await rawFetch(`${url}/api/system-camera/url${query}`, {
+          await rawFetch(apiUrl(`/api/system-camera/url${query}`), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ url: input, kind, aspect }),
@@ -1059,7 +1099,7 @@ async function main() {
         try {
           result = await read(
             await rawFetch(
-              `${url}/api/system-camera/file?${params}`,
+              apiUrl(`/api/system-camera/file?${params}`),
               {
                 method: "POST",
                 headers: {
@@ -1083,7 +1123,7 @@ async function main() {
       const pause = operation === "pause" || operation === "resume";
       result = await read(
         await rawFetch(
-          `${url}/api/system-camera${pause ? "/pause" : ""}${query}`,
+          apiUrl(`/api/system-camera${pause ? "/pause" : ""}${query}`),
           {
             method: pause ? "POST" : operation === "stop" ? "DELETE" : "GET",
             headers: { "Content-Type": "application/json" },
@@ -1133,8 +1173,9 @@ async function main() {
     const suffix =
       command === "screenshot" ? "/screenshot" : "/elements?format=xml";
     const blob = await fetchSessionExport(
-      url + "/api/app-sessions" + path + suffix,
+      apiUrl("/api/app-sessions" + path + suffix),
       command,
+      (target, init) => rawFetch(target, init),
     );
     if (output) {
       await writeFile(output, new Uint8Array(await blob.arrayBuffer()));
@@ -1274,8 +1315,9 @@ async function main() {
       } else if (type === "screenshot") {
         const output = String(step.output ?? `step-${i}.jpg`);
         const blob = await fetchSessionExport(
-          url + "/api/app-sessions" + path + "/screenshot",
+          apiUrl("/api/app-sessions" + path + "/screenshot"),
           "screenshot",
+          (target, init) => rawFetch(target, init),
         );
         await writeFile(output, new Uint8Array(await blob.arrayBuffer()));
         results.push({ step: i, type, ok: true, path: resolve(output) });

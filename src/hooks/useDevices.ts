@@ -38,6 +38,8 @@ export function useDevices(
     useState<DeviceConnectionError | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const refreshRef = useRef<Promise<void> | null>(null);
+  const refreshNodesKeyRef = useRef("");
+  const refreshGenRef = useRef(0);
   const actionRef = useRef(false);
   const mountedRef = useRef(false);
   const nodesRef = useRef(nodes);
@@ -56,12 +58,21 @@ export function useDevices(
 
   const refreshDevices = useCallback(
     (silent = false) => {
-      if (refreshRef.current) return refreshRef.current;
       const activeNodes = nodesRef.current;
+      const nodesKey = activeNodes
+        .map((n) => `${n.id}:${n.status}:${n.local ? "1" : "0"}`)
+        .join("|");
+      if (refreshRef.current && refreshNodesKeyRef.current === nodesKey) {
+        return refreshRef.current;
+      }
+      const gen = ++refreshGenRef.current;
+      refreshNodesKeyRef.current = nodesKey;
       if (activeNodes.length === 0) {
+        refreshRef.current = null;
         if (mountedRef.current) {
           setDevices([]);
           setConnectionError(null);
+          setSelection(undefined);
           setRefreshing(false);
         }
         return Promise.resolve();
@@ -136,7 +147,7 @@ export function useDevices(
             throw firstError;
           }
 
-          if (!mountedRef.current) return;
+          if (!mountedRef.current || refreshGenRef.current !== gen) return;
           setDevices(aggregated);
           setConnectionError(
             activeNodes.length === 1 && localHealthError
@@ -146,7 +157,7 @@ export function useDevices(
           setSelection((current) => reconcileSelection(aggregated, current));
           if (!silent) onMessage(`已同步 ${aggregated.length} 台设备`);
         } catch (error) {
-          if (!mountedRef.current) return;
+          if (!mountedRef.current || refreshGenRef.current !== gen) return;
           setDevices([]);
           const nextError =
             error instanceof DeviceConnectionError
@@ -155,7 +166,9 @@ export function useDevices(
           setConnectionError(nextError);
           if (!silent) onMessage(nextError.message);
         } finally {
-          if (mountedRef.current) setRefreshing(false);
+          if (mountedRef.current && refreshGenRef.current === gen) {
+            setRefreshing(false);
+          }
         }
       })();
       refreshRef.current = task;

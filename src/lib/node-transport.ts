@@ -43,6 +43,8 @@ interface ActiveMeshNetwork {
   client: MeshTunnelClient;
   connected: boolean;
   error?: string;
+  retryTimer?: ReturnType<typeof setTimeout>;
+  retryAttempt: number;
 }
 
 const networks = new Map<string, ActiveMeshNetwork>();
@@ -103,9 +105,51 @@ function persistSavedInvites() {
   } catch {}
 }
 
+function scheduleInitialConnectRetry(entry: ActiveMeshNetwork) {
+  if (networks.get(entry.invite.networkId) !== entry) return;
+  if (entry.retryTimer) {
+    clearTimeout(entry.retryTimer);
+    entry.retryTimer = undefined;
+  }
+  const delay = Math.min(30_000, 1_000 * 2 ** Math.min(entry.retryAttempt, 5));
+  entry.retryAttempt++;
+  entry.retryTimer = setTimeout(() => {
+    entry.retryTimer = undefined;
+    if (networks.get(entry.invite.networkId) !== entry || entry.connected) {
+      return;
+    }
+    void entry.client
+      .connect(10_000)
+      .then(() => {
+        if (networks.get(entry.invite.networkId) !== entry) {
+          entry.client.close();
+          return;
+        }
+        entry.connected = true;
+        entry.error = undefined;
+        entry.retryAttempt = 0;
+        emitChange();
+        for (const peer of entry.client.listOnlineNodes()) {
+          scheduleP2pUpgrade(entry.invite.networkId, entry.client, peer.peerId);
+        }
+      })
+      .catch((error) => {
+        if (networks.get(entry.invite.networkId) !== entry) return;
+        entry.connected = false;
+        entry.error = error instanceof Error ? error.message : String(error);
+        emitChange();
+        scheduleInitialConnectRetry(entry);
+      });
+  }, delay);
+}
+
 async function connectNetwork(inviteToken: string, invite: InvitePayload) {
   const existing = networks.get(invite.networkId);
   if (existing) {
+    if (existing.retryTimer) {
+      clearTimeout(existing.retryTimer);
+      existing.retryTimer = undefined;
+    }
     existing.client.close();
   }
   const client = new MeshTunnelClient({
@@ -122,20 +166,28 @@ async function connectNetwork(inviteToken: string, invite: InvitePayload) {
     invite,
     client,
     connected: false,
+    retryAttempt: 0,
   };
   networks.set(invite.networkId, entry);
   try {
     await client.connect(10_000);
+    if (networks.get(invite.networkId) !== entry) {
+      client.close();
+      return entry;
+    }
     entry.connected = true;
     entry.error = undefined;
+    entry.retryAttempt = 0;
     emitChange();
     for (const peer of client.listOnlineNodes()) {
       scheduleP2pUpgrade(invite.networkId, client, peer.peerId);
     }
   } catch (error) {
+    if (networks.get(invite.networkId) !== entry) return entry;
     entry.connected = false;
     entry.error = error instanceof Error ? error.message : String(error);
     emitChange();
+    scheduleInitialConnectRetry(entry);
   }
   return entry;
 }
@@ -207,6 +259,10 @@ export function removeBrowserMeshNode(nodeId: string): boolean {
       .listOnlineNodes()
       .filter((p) => !hiddenMeshNodes.has(toMeshNodeId(parsed.networkId, p.peerId)));
     if (remaining.length === 0) {
+      if (net.retryTimer) {
+        clearTimeout(net.retryTimer);
+        net.retryTimer = undefined;
+      }
       net.client.close();
       networks.delete(parsed.networkId);
       persistSavedInvites();
@@ -346,7 +402,7 @@ export async function listBrowserMeshNodes(): Promise<NodeSummary[]> {
 export async function nodeFetch(
   nodeId: string | undefined,
   apiPath: string,
-  init?: RequestInit,
+  init?: RequestInit & { timeoutMs?: number },
 ): Promise<Response> {
   const id = normalizeNodeId(nodeId);
   if (isMeshNodeId(id)) {
@@ -375,6 +431,8 @@ export async function nodeFetch(
       method: init?.method ?? "GET",
       headers,
       body,
+      timeoutMs: init?.timeoutMs,
+      signal: init?.signal ?? undefined,
     });
     const bodyCopy = new Uint8Array(new ArrayBuffer(res.body.byteLength));
     bodyCopy.set(res.body);

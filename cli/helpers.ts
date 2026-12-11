@@ -23,6 +23,7 @@ const BOOLEAN_FLAGS = new Set([
   "compact",
   "quiet",
   "stdin",
+  "no-restart",
 ]);
 
 export function parseCliArgs(argv: string[]): ParsedCliArgs {

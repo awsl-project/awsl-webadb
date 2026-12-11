@@ -1,8 +1,9 @@
 export async function fetchSessionExport(
   path: string,
   format: "screenshot" | "xml",
+  fetchImpl: (input: string, init?: RequestInit) => Promise<Response> = fetch,
 ) {
-  const response = await fetch(path, {
+  const response = await fetchImpl(path, {
     redirect: "manual",
     cache: "no-store",
     signal: AbortSignal.timeout(30_000),

@@ -325,6 +325,7 @@ export function useNodes(onMessage: (msg: string) => void) {
       try {
         const res = await nodeFetch(nodeId, `/api/adb/${action}`, {
           method: "POST",
+          timeoutMs: 180_000,
           signal: AbortSignal.timeout(180_000),
         });
         const data = (await res.json().catch(() => ({}))) as Partial<AdbEnvironmentInfo> & {
@@ -399,6 +400,7 @@ export function useNodes(onMessage: (msg: string) => void) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ restart: true }),
+          timeoutMs: 180_000,
           signal: AbortSignal.timeout(180_000),
         });
         const data = (await res.json().catch(() => ({}))) as {
