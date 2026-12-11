@@ -161,15 +161,25 @@ const adbManager = createAdbManager({
 let cachedAdbEnv: Awaited<ReturnType<typeof adbManager.detect>> | undefined;
 let adbEnvRefreshPromise: Promise<void> | null = null;
 let adbEnvUpdatedAt = 0;
+let adbEnvGen = 0;
 const ADB_ENV_CACHE_TTL_MS = 30_000;
+
+function setCachedAdbEnv(env: Awaited<ReturnType<typeof adbManager.detect>>) {
+  adbEnvGen++;
+  cachedAdbEnv = env;
+  adbEnvUpdatedAt = Date.now();
+}
 
 function refreshAdbEnvInBackground() {
   if (adbEnvRefreshPromise) return;
+  const startGen = adbEnvGen;
   adbEnvRefreshPromise = adbManager
     .detect()
     .then((env) => {
-      cachedAdbEnv = env;
-      adbEnvUpdatedAt = Date.now();
+      if (adbEnvGen === startGen) {
+        cachedAdbEnv = env;
+        adbEnvUpdatedAt = Date.now();
+      }
     })
     .catch(() => undefined)
     .finally(() => {
@@ -207,15 +217,13 @@ async function getLocalHealth() {
 
 app.get("/api/adb/status", async (_req, res) => {
   const env = await adbManager.detect();
-  cachedAdbEnv = env;
-  adbEnvUpdatedAt = Date.now();
+  setCachedAdbEnv(env);
   res.set("Cache-Control", "no-store").json(env);
 });
 app.post("/api/adb/start", async (_req, res) => {
   try {
     const env = await adbManager.startServer();
-    cachedAdbEnv = env;
-    adbEnvUpdatedAt = Date.now();
+    setCachedAdbEnv(env);
     res.json(env);
   } catch (error) {
     res
@@ -226,8 +234,7 @@ app.post("/api/adb/start", async (_req, res) => {
 app.post("/api/adb/install", async (_req, res) => {
   try {
     const env = await adbManager.install();
-    cachedAdbEnv = env;
-    adbEnvUpdatedAt = Date.now();
+    setCachedAdbEnv(env);
     res.json(env);
   } catch (error) {
     res
@@ -238,8 +245,7 @@ app.post("/api/adb/install", async (_req, res) => {
 app.post("/api/adb/upgrade", async (_req, res) => {
   try {
     const env = await adbManager.upgrade();
-    cachedAdbEnv = env;
-    adbEnvUpdatedAt = Date.now();
+    setCachedAdbEnv(env);
     res.json(env);
   } catch (error) {
     res
@@ -250,8 +256,7 @@ app.post("/api/adb/upgrade", async (_req, res) => {
 app.post("/api/adb/uninstall", async (_req, res) => {
   try {
     const env = await adbManager.uninstall();
-    cachedAdbEnv = env;
-    adbEnvUpdatedAt = Date.now();
+    setCachedAdbEnv(env);
     res.json(env);
   } catch (error) {
     res

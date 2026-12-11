@@ -187,6 +187,7 @@ export function createMeshAgent(options: {
     }
   >();
   const sessions = new Map<string, ClientSession>();
+  const peerHandshakeSeq = new Map<string, number>();
 
   async function ensureIdentity(): Promise<MeshNodeIdentity> {
     if (identity) return identity;
@@ -924,6 +925,8 @@ export function createMeshAgent(options: {
           const clientNonce =
             typeof msg.clientNonce === "string" ? msg.clientNonce : "";
           const startEpoch = networkEpoch;
+          const myHandshakeSeq = (peerHandshakeSeq.get(fromPeerId) ?? 0) + 1;
+          peerHandshakeSeq.set(fromPeerId, myHandshakeSeq);
           void (async () => {
             if (!clientNonce) {
               const rejectAck: RelayControlMessage = {
@@ -1060,10 +1063,11 @@ export function createMeshAgent(options: {
                 nodeNonce,
               ),
             ]);
-            // Re-verify authorization, network epoch, and relay socket ownership before committing session.
+            // Re-verify authorization, network epoch, handshake recency, and relay socket ownership before committing session.
             if (
               closed ||
               networkEpoch !== startEpoch ||
+              peerHandshakeSeq.get(fromPeerId) !== myHandshakeSeq ||
               relaySockets.get(relayUrl) !== entry ||
               entry.ws !== ws ||
               roster?.isRevoked(fromPeerId)

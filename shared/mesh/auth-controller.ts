@@ -157,14 +157,18 @@ export function createAuthController(
     return candidate;
   }
 
-  function pruneChallengeMap(
-    map: Map<string, PendingChallenge>,
-    maxSize: number,
-  ) {
+  function pruneExpiredChallenges(map: Map<string, PendingChallenge>) {
     const now = Date.now();
     for (const [id, ch] of map) {
       if (ch.expiresAt <= now) map.delete(id);
     }
+  }
+
+  function pruneChallengeMap(
+    map: Map<string, PendingChallenge>,
+    maxSize: number,
+  ) {
+    pruneExpiredChallenges(map);
     while (map.size >= maxSize) {
       const oldest = map.keys().next().value;
       if (oldest === undefined) break;
@@ -491,7 +495,7 @@ export function createAuthController(
         authenticatorData?: string;
         signature?: string;
       } | null;
-      pruneChallengeMap(loginChallenges, MAX_LOGIN_CHALLENGES);
+      pruneExpiredChallenges(loginChallenges);
       const pending = body?.challengeId
         ? loginChallenges.get(body.challengeId)
         : undefined;
@@ -526,7 +530,8 @@ export function createAuthController(
           return { revoked: true as const };
         }
         const nextPasskeys =
-          typeof result.newSignCount === "number"
+          typeof result.newSignCount === "number" &&
+          result.newSignCount > stillExists.signCount
             ? current.passkeys.map((k) =>
                 k.id === credId ? { ...k, signCount: result.newSignCount! } : k,
               )
@@ -608,10 +613,13 @@ export function createAuthController(
         if (!parsed) {
           return json({ message: "无效的网络邀请码" }, 400);
         }
-        const relays = parsed.relays
-          .map((r) => (typeof r === "string" ? normalizeRelayUrl(r) : null))
-          .filter((u): u is string => Boolean(u))
-          .slice(0, MAX_RELAYS);
+        const relays = Array.from(
+          new Set(
+            parsed.relays
+              .map((r) => (typeof r === "string" ? normalizeRelayUrl(r) : null))
+              .filter((u): u is string => Boolean(u)),
+          ),
+        ).slice(0, MAX_RELAYS);
         if (relays.length === 0) {
           return json({ message: "邀请码中不包含有效的 Relay 地址" }, 400);
         }
@@ -751,7 +759,7 @@ export function createAuthController(
         publicKeySpki?: string;
         clientDataJSON?: string;
       } | null;
-      pruneChallengeMap(registerChallenges, MAX_REGISTER_CHALLENGES);
+      pruneExpiredChallenges(registerChallenges);
       const pending = body?.challengeId
         ? registerChallenges.get(body.challengeId)
         : undefined;

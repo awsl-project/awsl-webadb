@@ -43,6 +43,7 @@ export function useDevices(
   const refreshRef = useRef<Promise<void> | null>(null);
   const refreshNodesKeyRef = useRef("");
   const refreshGenRef = useRef(0);
+  const rememberedGenRef = useRef(0);
   const actionRef = useRef(false);
   const mountedRef = useRef(false);
   const nodesRef = useRef(nodes);
@@ -64,9 +65,9 @@ export function useDevices(
   const refreshDevices = useCallback(
     (silent = false) => {
       const activeNodes = nodesRef.current;
-      const nodesKey = activeNodes
+      const nodesKey = `${selectedNodeId}|${activeNodes
         .map((n) => `${n.id}:${n.status}:${n.local ? "1" : "0"}`)
-        .join("|");
+        .join("|")}`;
       if (refreshRef.current && refreshNodesKeyRef.current === nodesKey) {
         return refreshRef.current;
       }
@@ -91,6 +92,7 @@ export function useDevices(
           );
           if (hasSelectedNode) {
             const targetRememberedNode = selectedNodeId;
+            const rememberedGen = ++rememberedGenRef.current;
             void sessionRequest<RememberedDevice[]>(
               "/api/connections",
               "GET",
@@ -98,7 +100,11 @@ export function useDevices(
               targetRememberedNode,
             )
               .then((saved) => {
-                if (mountedRef.current && refreshGenRef.current === gen && saved) {
+                if (
+                  mountedRef.current &&
+                  rememberedGenRef.current === rememberedGen &&
+                  saved
+                ) {
                   setRememberedState({ nodeId: targetRememberedNode, items: saved });
                 }
               })

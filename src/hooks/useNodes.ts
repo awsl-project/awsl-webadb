@@ -455,7 +455,7 @@ export function useNodes(onMessage: (msg: string) => void) {
         onMessage(
           data.restarting
             ? `节点更新完成${data.currentCommit ? ` (${data.currentCommit})` : ""}，正在自动重启…`
-            : "节点已是最新版本",
+            : `节点更新完成${data.currentCommit ? ` (${data.currentCommit})` : ""}，请手动重启节点进程以加载新版本`,
         );
         setTimeout(() => void refreshNodes(), 4000);
         return true;

@@ -300,6 +300,7 @@ export class MeshTunnelClient {
   private activeRelayUrl = "";
   private closed = false;
   private connectEpoch = 0;
+  private readonly activeRaceAborts = new Set<() => void>();
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
@@ -480,9 +481,20 @@ export class MeshTunnelClient {
       let settled = false;
       let failures = 0;
       const attempts: MeshWebSocketLike[] = [];
+      const abortRace = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.activeRaceAborts.delete(abortRace);
+        for (const sock of attempts) sock.close(1000, "Client closed");
+        reject(new Error("Client closed"));
+      };
+      this.activeRaceAborts.add(abortRace);
+
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
+        this.activeRaceAborts.delete(abortRace);
         for (const sock of attempts) sock.close(1000, "timeout");
         reject(new Error("连接 Relay 超时"));
       }, timeoutMs);
@@ -492,6 +504,7 @@ export class MeshTunnelClient {
         if (!settled && failures >= relays.length) {
           settled = true;
           clearTimeout(timer);
+          this.activeRaceAborts.delete(abortRace);
           reject(err);
         }
       };
@@ -533,6 +546,7 @@ export class MeshTunnelClient {
             }
             settled = true;
             clearTimeout(timer);
+            this.activeRaceAborts.delete(abortRace);
             for (const other of attempts) {
               if (other !== ws) other.close(1000, "lost race");
             }
@@ -1546,6 +1560,10 @@ export class MeshTunnelClient {
   close() {
     this.closed = true;
     this.connectEpoch++;
+    for (const abort of [...this.activeRaceAborts]) {
+      abort();
+    }
+    this.activeRaceAborts.clear();
     if (this.pingTimer) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
