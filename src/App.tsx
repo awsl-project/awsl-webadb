@@ -1493,8 +1493,8 @@ export default function App() {
         <PairingApprovalDialog
           knocks={nodesHook.meshStatus?.pendingKnocks ?? []}
           busy={nodesHook.nodesBusy}
-          onApprove={(peerId) =>
-            nodesHook.respondMeshKnock(peerId, "approve")
+          onApprove={(peerId, sasCode) =>
+            nodesHook.respondMeshKnock(peerId, "approve", sasCode)
           }
           onReject={(peerId) =>
             nodesHook.respondMeshKnock(peerId, "reject")

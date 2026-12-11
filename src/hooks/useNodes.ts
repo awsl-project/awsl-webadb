@@ -80,33 +80,63 @@ export function useNodes(onMessage: (msg: string) => void) {
         )
         .catch(() => null),
       shouldCheckLocal
-        ? Promise.all([
-            sessionRequest<NodeSummary[]>("/api/nodes"),
-            sessionRequest<MeshStatusSummary>("/api/mesh/status").catch(
-              () => null,
-            ),
-          ])
-            .then(([list, mesh]) => ({
-              available: Array.isArray(list),
-              nodes: Array.isArray(list) ? list : ([] as NodeSummary[]),
-              mesh,
-            }))
+        ? fetch("/api/nodes", { cache: "no-store" })
+            .then(async (res) => {
+              if (res.status === 404) {
+                return {
+                  supported: false as boolean | null,
+                  available: false,
+                  nodes: [] as NodeSummary[],
+                  mesh: null as MeshStatusSummary | null,
+                };
+              }
+              if (!res.ok) {
+                return {
+                  supported: null as boolean | null,
+                  available: false,
+                  nodes: [] as NodeSummary[],
+                  mesh: null as MeshStatusSummary | null,
+                };
+              }
+              const list = (await res.json().catch(() => null)) as NodeSummary[] | null;
+              if (!Array.isArray(list)) {
+                return {
+                  supported: false as boolean | null,
+                  available: false,
+                  nodes: [] as NodeSummary[],
+                  mesh: null as MeshStatusSummary | null,
+                };
+              }
+              const mesh = await sessionRequest<MeshStatusSummary>(
+                "/api/mesh/status",
+              ).catch(() => null);
+              return {
+                supported: true as boolean | null,
+                available: true,
+                nodes: list,
+                mesh,
+              };
+            })
             .catch(() => ({
+              supported: null as boolean | null,
               available: false,
               nodes: [] as NodeSummary[],
-              mesh: null,
+              mesh: null as MeshStatusSummary | null,
             }))
         : Promise.resolve({
+            supported: false as boolean | null,
             available: false,
             nodes: [] as NodeSummary[],
-            mesh: null,
+            mesh: null as MeshStatusSummary | null,
           }),
     ]);
 
     if (mountedRef.current && netData?.networkId) {
       setAccountNetwork(netData);
     }
-    backendCheckedRef.current = localResult.available;
+    if (localResult.supported !== null) {
+      backendCheckedRef.current = localResult.supported;
+    }
     if (mountedRef.current && localResult.mesh) {
       setMeshStatus(localResult.mesh);
     }
@@ -155,13 +185,20 @@ export function useNodes(onMessage: (msg: string) => void) {
       if (nodesBusy) return null;
       setNodesBusy(true);
       try {
-        const entry = await addBrowserMeshInvite(inviteToken);
+        const { entry, accountBound, accountBindError } =
+          await addBrowserMeshInvite(inviteToken);
         await refreshNodes();
-        onMessage(
-          entry.connected
-            ? `已通过 Relay 接入网络 ${entry.invite.networkId}（正在自动尝试 WebRTC P2P）`
-            : `连接 Relay 失败：${entry.error || "不可达"}`,
-        );
+        if (!entry.connected) {
+          onMessage(`连接 Relay 失败：${entry.error || "不可达"}`);
+        } else if (accountBound === false) {
+          onMessage(
+            `浏览器已接入网络 ${entry.invite.networkId}，但账号绑定失败（${accountBindError || "请重试"}），其他设备暂不会自动同步`,
+          );
+        } else {
+          onMessage(
+            `已通过 Relay 接入网络 ${entry.invite.networkId}（正在自动尝试 WebRTC P2P）`,
+          );
+        }
         return entry;
       } catch (error) {
         onMessage(formatError(error));
@@ -266,13 +303,14 @@ export function useNodes(onMessage: (msg: string) => void) {
   );
 
   const respondMeshKnock = useCallback(
-    async (peerId: string, action: "approve" | "reject") => {
+    async (peerId: string, action: "approve" | "reject", sasCode?: string) => {
       if (nodesBusy) return null;
       setNodesBusy(true);
       try {
         const next = await sessionRequest<MeshStatusSummary>(
           `/api/mesh/knocks/${encodeURIComponent(peerId)}/${action}`,
           "POST",
+          action === "approve" && sasCode ? { sasCode } : undefined,
         );
         if (mountedRef.current) setMeshStatus(next);
         onMessage(action === "approve" ? "已批准设备配对" : "已拒绝配对请求");

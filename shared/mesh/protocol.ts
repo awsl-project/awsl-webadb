@@ -204,7 +204,7 @@ export type TunnelCtrlMessage = TunnelHttpRequest | TunnelHttpResponse;
 export function normalizeRelayUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  const candidate = /^(wss?|https?):\/\//i.test(trimmed)
+  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
     ? trimmed
     : `wss://${trimmed}`;
   try {

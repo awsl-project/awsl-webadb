@@ -111,7 +111,7 @@ export class RelayHub {
         return;
       }
 
-      this.handleClose(socket);
+      this.detachPeer(socket);
 
       let room = this.networks.get(msg.networkId);
       if (!room) {
@@ -224,8 +224,7 @@ export class RelayHub {
     }
   }
 
-  handleClose(socket: RelaySocket) {
-    this.socketToIp.delete(socket);
+  private detachPeer(socket: RelaySocket) {
     const peer = this.socketToPeer.get(socket);
     if (!peer) return;
     this.socketToPeer.delete(socket);
@@ -244,6 +243,11 @@ export class RelayHub {
     if (room.size === 0) {
       this.networks.delete(peer.networkId);
     }
+  }
+
+  handleClose(socket: RelaySocket) {
+    this.socketToIp.delete(socket);
+    this.detachPeer(socket);
   }
 
   private sendError(socket: RelaySocket, message: string) {

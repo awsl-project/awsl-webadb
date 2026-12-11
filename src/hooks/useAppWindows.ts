@@ -330,7 +330,7 @@ export function useAppWindows(
       clearInterval(timer);
       for (const controller of requests.values()) controller.abort();
     };
-  }, [transportId, patchWindow]);
+  }, [nodeId, transportId, patchWindow]);
   useEffect(
     () => () => {
       for (const timer of resizeTimers.current.values()) clearTimeout(timer);
@@ -338,13 +338,13 @@ export function useAppWindows(
       pointers.current.clear();
       canvases.current.clear();
     },
-    [transportId],
+    [nodeId, transportId],
   );
   const update = useCallback(
     (id: string, body: object) => {
       void appSessions.update(id, body).catch(report);
     },
-    [report],
+    [appSessions, report],
   );
   const action = useCallback(
     async (id: string, body: object) => {
@@ -354,7 +354,7 @@ export function useAppWindows(
         report(error);
       }
     },
-    [report],
+    [appSessions, report],
   );
   const focusWindow = useCallback(
     (id: string) => {
@@ -382,14 +382,14 @@ export function useAppWindows(
         })
         .catch(report);
     },
-    [transportId, onMessage, report],
+    [appSessions, transportId, onMessage, report],
   );
   const closeWindow = useCallback(
     (id: string) => {
       stopMicrophone(id);
       void appSessions.close(id).catch(report);
     },
-    [report, stopMicrophone],
+    [appSessions, report, stopMicrophone],
   );
   const closePackage = useCallback(
     (packageName: string) => {
@@ -546,7 +546,7 @@ export function useAppWindows(
         patchWindow(id, { inputPending: false });
       }
     },
-    [patchWindow, report],
+    [appSessions, patchWindow, report],
   );
   const keyDown = (id: string, event: KeyboardEvent<HTMLCanvasElement>) => {
     if (
@@ -669,6 +669,11 @@ export function useAppWindows(
   const startCameraFile = useCallback(
     (file: File, kind: "image" | "video", aspect: CameraAspect) =>
       cameraOperation(async () => {
+        if (isMeshNodeId(nodeId) && file.size > 11 * 1024 * 1024) {
+          throw new Error(
+            "通过 Mesh 隧道上传的相机媒体文件不能超过 11 MiB，请压缩文件或改用媒体 URL",
+          );
+        }
         const response = await nodeFetch(
           nodeId,
           `/api/system-camera/file?transportId=${encodeURIComponent(transportId)}&kind=${kind}&name=${encodeURIComponent(file.name)}&aspect=${encodeURIComponent(aspect)}`,
@@ -676,6 +681,7 @@ export function useAppWindows(
             method: "POST",
             headers: { "Content-Type": "application/octet-stream" },
             body: file,
+            timeoutMs: 120_000,
             signal: AbortSignal.timeout(120_000),
           },
         );

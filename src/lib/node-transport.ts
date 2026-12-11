@@ -219,7 +219,8 @@ export async function syncAccountBoundNetwork(): Promise<void> {
         inviteToken?: string | null;
       };
       if (!data.inviteToken || !data.networkId) return;
-      if (networks.has(data.networkId)) return;
+      const existing = networks.get(data.networkId);
+      if (existing && existing.inviteToken === data.inviteToken) return;
       const invite = decodeInviteToken(data.inviteToken);
       if (!invite) return;
       await connectNetwork(data.inviteToken, invite);
@@ -233,20 +234,49 @@ export async function syncAccountBoundNetwork(): Promise<void> {
 }
 
 export async function addBrowserMeshInvite(rawToken: string) {
-  const invite = decodeInviteToken(rawToken);
+  const trimmed = rawToken.trim();
+  const invite = decodeInviteToken(trimmed);
   if (!invite) {
     throw new Error("无效的 webadb-invite 邀请码");
   }
-  const entry = await connectNetwork(rawToken.trim(), invite);
+  const entry = await connectNetwork(trimmed, invite);
   persistSavedInvites();
-  // Also persist to account if Console Auth is active so other devices auto-sync on login
-  void fetch("/auth/network", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify({ invite: rawToken.trim() }),
-  }).catch(() => undefined);
-  return entry;
+  // Persist to account when Console Auth is active and surface binding status explicitly
+  let accountBound: boolean | null = null;
+  let accountBindError: string | undefined;
+  try {
+    const res = await fetch("/auth/network", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ invite: trimmed }),
+    });
+    if (res.status === 404) {
+      accountBound = null;
+    } else if (res.ok) {
+      accountBound = true;
+    } else {
+      accountBound = false;
+      const errData = (await res.json().catch(() => ({}))) as { message?: string };
+      accountBindError = errData.message || `账号绑定失败 (${res.status})`;
+    }
+  } catch (err) {
+    accountBound = false;
+    accountBindError = err instanceof Error ? err.message : String(err);
+  }
+  return { entry, accountBound, accountBindError };
+}
+
+export function disconnectAllBrowserMeshNetworks() {
+  for (const net of networks.values()) {
+    if (net.retryTimer) {
+      clearTimeout(net.retryTimer);
+      net.retryTimer = undefined;
+    }
+    net.client.close();
+  }
+  networks.clear();
+  emitChange();
 }
 
 export function removeBrowserMeshNode(nodeId: string): boolean {

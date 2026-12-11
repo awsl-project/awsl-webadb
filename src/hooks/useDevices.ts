@@ -30,7 +30,10 @@ export function useDevices(
   nodes: NodeSummary[] = FALLBACK_NODES,
 ) {
   const [devices, setDevices] = useState<DeviceRecord[]>([]);
-  const [remembered, setRemembered] = useState<RememberedDevice[]>([]);
+  const [rememberedState, setRememberedState] = useState<{
+    nodeId: string;
+    items: RememberedDevice[];
+  }>({ nodeId: LOCAL_NODE_ID, items: [] });
   const [selection, setSelection] = useState<DeviceSelection>();
   const selectedSerial = selection?.serial ?? "";
   const [pendingAction, setPendingAction] = useState("");
@@ -46,6 +49,8 @@ export function useDevices(
   nodesRef.current = nodes;
 
   const selectedNodeId = normalizeNodeId(selection?.nodeId);
+  const remembered =
+    rememberedState.nodeId === selectedNodeId ? rememberedState.items : [];
   const selectedDevice =
     devices.find(
       (device) =>
@@ -85,13 +90,19 @@ export function useDevices(
             (n) => n.id === selectedNodeId,
           );
           if (hasSelectedNode) {
-            const saved = await sessionRequest<RememberedDevice[]>(
+            const targetRememberedNode = selectedNodeId;
+            void sessionRequest<RememberedDevice[]>(
               "/api/connections",
               "GET",
               undefined,
-              selectedNodeId,
-            ).catch(() => undefined);
-            if (mountedRef.current && saved) setRemembered(saved);
+              targetRememberedNode,
+            )
+              .then((saved) => {
+                if (mountedRef.current && refreshGenRef.current === gen && saved) {
+                  setRememberedState({ nodeId: targetRememberedNode, items: saved });
+                }
+              })
+              .catch(() => undefined);
           }
 
           let localHealthError: DeviceConnectionError | null = null;

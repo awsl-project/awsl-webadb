@@ -21,7 +21,7 @@ export function PairingApprovalDialog({
 }: {
   knocks: PendingKnockItem[];
   busy: boolean;
-  onApprove: (peerId: string) => Promise<unknown>;
+  onApprove: (peerId: string, sasCode: string) => Promise<unknown>;
   onReject: (peerId: string) => Promise<unknown>;
 }) {
   const current = knocks[0];
@@ -62,7 +62,7 @@ export function PairingApprovalDialog({
           <Button
             variant="default"
             disabled={busy}
-            onClick={() => void onApprove(current.peerId)}
+            onClick={() => void onApprove(current.peerId, current.sasCode)}
             type="button"
           >
             批准加入

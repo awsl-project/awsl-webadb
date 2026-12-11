@@ -241,7 +241,8 @@ export function decodeInviteToken(raw: string): InvitePayload | null {
       typeof parsed.secret !== "string" ||
       !parsed.secret ||
       !Array.isArray(parsed.relays) ||
-      parsed.relays.length === 0
+      parsed.relays.length === 0 ||
+      !parsed.relays.every((r) => typeof r === "string" && r.trim().length > 0)
     ) {
       return null;
     }
