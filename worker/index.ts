@@ -41,6 +41,27 @@ const REACH_TTL_MS = 10 * 60 * 1000;
 const MAX_REACH_ENTRIES = 256;
 const MAX_NEARBY_ENTRIES = 1024;
 const NEARBY_STORAGE_PREFIX = "nearby:";
+const NEARBY_TTL_MS = 2 * 60 * 1000;
+const NEARBY_HEARTBEAT_INTERVAL_MS = 30 * 1000;
+const MAX_NEARBY_SYNC_RETRIES = 5;
+const NEARBY_SYNC_RETRY_BASE_MS = 50;
+
+interface StoredNearbyNodeRecord extends NearbyNodeRecord {
+  expiresAt: number;
+}
+
+interface PendingNearbySyncItem {
+  networkId: string;
+  nodeId: string;
+  record: NearbyNodeRecord | null;
+  attempts: number;
+}
+
+export interface MeshRoomOptions {
+  nearbyTtlMs?: number;
+  nearbyHeartbeatIntervalMs?: number;
+  nearbySyncRetryBaseMs?: number;
+}
 
 interface DurableObjectStateLike {
   blockConcurrencyWhile?<T>(callback: () => Promise<T>): Promise<T>;
@@ -55,26 +76,44 @@ interface DurableObjectStateLike {
 export class MeshRoom {
   private readonly hub: RelayHub;
   private readonly reachCodes = new Map<string, ReachEntry>();
-  private readonly nearbyIndex = new Map<string, NearbyNodeRecord>();
-  private readonly pendingNearbySync = new Map<
-    string,
-    { networkId: string; nodeId: string; record: NearbyNodeRecord | null }
-  >();
+  private readonly nearbyIndex = new Map<string, StoredNearbyNodeRecord>();
+  private readonly pendingNearbySync = new Map<string, PendingNearbySyncItem>();
+  private readonly nearbyRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly lastNearbyHeartbeatAt = new Map<string, number>();
   private nearbySyncRunning = false;
   private readonly nearbyReady: Promise<void>;
   private readonly auth: ReturnType<typeof createAuthController>;
   private readonly env?: WorkerEnv;
+  private readonly nearbyTtlMs: number;
+  private readonly nearbyHeartbeatIntervalMs: number;
+  private readonly nearbySyncRetryBaseMs: number;
 
   constructor(
     private readonly state?: DurableObjectStateLike,
     env?: WorkerEnv,
+    options?: MeshRoomOptions,
   ) {
     this.env = env;
+    this.nearbyTtlMs = options?.nearbyTtlMs ?? NEARBY_TTL_MS;
+    this.nearbyHeartbeatIntervalMs =
+      options?.nearbyHeartbeatIntervalMs ?? NEARBY_HEARTBEAT_INTERVAL_MS;
+    this.nearbySyncRetryBaseMs =
+      options?.nearbySyncRetryBaseMs ?? NEARBY_SYNC_RETRY_BASE_MS;
     this.hub = new RelayHub({
       onNodeRegistered: (node) => {
+        this.lastNearbyHeartbeatAt.set(`${node.networkId}:${node.nodeId}`, Date.now());
+        this.enqueueNearbySync(node.networkId, node.nodeId, node);
+      },
+      onNodeHeartbeat: (node) => {
+        const key = `${node.networkId}:${node.nodeId}`;
+        const now = Date.now();
+        const last = this.lastNearbyHeartbeatAt.get(key) ?? 0;
+        if (now - last < this.nearbyHeartbeatIntervalMs) return;
+        this.lastNearbyHeartbeatAt.set(key, now);
         this.enqueueNearbySync(node.networkId, node.nodeId, node);
       },
       onNodeUnregistered: (networkId, nodeId) => {
+        this.lastNearbyHeartbeatAt.delete(`${networkId}:${nodeId}`);
         this.enqueueNearbySync(networkId, nodeId, null);
       },
     });
@@ -108,10 +147,17 @@ export class MeshRoom {
     record: NearbyNodeRecord | null,
   ): void {
     if (!this.env?.MESH_ROOM) return;
-    this.pendingNearbySync.set(`${networkId}:${nodeId}`, {
+    const key = `${networkId}:${nodeId}`;
+    const existingTimer = this.nearbyRetryTimers.get(key);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      this.nearbyRetryTimers.delete(key);
+    }
+    this.pendingNearbySync.set(key, {
       networkId,
       nodeId,
       record,
+      attempts: 0,
     });
     if (!this.nearbySyncRunning) {
       this.nearbySyncRunning = true;
@@ -119,11 +165,35 @@ export class MeshRoom {
     }
   }
 
+  private scheduleNearbyRetry(key: string, item: PendingNearbySyncItem): void {
+    if (item.attempts >= MAX_NEARBY_SYNC_RETRIES) return;
+    if (this.pendingNearbySync.has(key)) return;
+    const existingTimer = this.nearbyRetryTimers.get(key);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+    }
+    const delayMs = Math.min(2000, this.nearbySyncRetryBaseMs * 2 ** item.attempts);
+    const nextItem: PendingNearbySyncItem = {
+      ...item,
+      attempts: item.attempts + 1,
+    };
+    const timer = setTimeout(() => {
+      this.nearbyRetryTimers.delete(key);
+      if (this.pendingNearbySync.has(key) || !this.env?.MESH_ROOM) return;
+      this.pendingNearbySync.set(key, nextItem);
+      if (!this.nearbySyncRunning) {
+        this.nearbySyncRunning = true;
+        void this.drainNearbySync();
+      }
+    }, delayMs);
+    this.nearbyRetryTimers.set(key, timer);
+  }
+
   private async drainNearbySync(): Promise<void> {
     try {
       while (this.pendingNearbySync.size > 0 && this.env?.MESH_ROOM) {
         const next = this.pendingNearbySync.entries().next().value as
-          | [string, { networkId: string; nodeId: string; record: NearbyNodeRecord | null }]
+          | [string, PendingNearbySyncItem]
           | undefined;
         if (!next) break;
         const [key, item] = next;
@@ -131,29 +201,32 @@ export class MeshRoom {
         const globalRoom = this.env.MESH_ROOM.get(
           this.env.MESH_ROOM.idFromName("global:reach"),
         );
+        let ok = false;
         try {
-          if (item.record) {
-            await globalRoom.fetch(
-              new Request("https://internal/_nearby/register", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(item.record),
-              }),
-            );
-          } else {
-            await globalRoom.fetch(
-              new Request("https://internal/_nearby/unregister", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  networkId: item.networkId,
-                  nodeId: item.nodeId,
+          const res = item.record
+            ? await globalRoom.fetch(
+                new Request("https://internal/_nearby/register", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify(item.record),
                 }),
-              }),
-            );
-          }
+              )
+            : await globalRoom.fetch(
+                new Request("https://internal/_nearby/unregister", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    networkId: item.networkId,
+                    nodeId: item.nodeId,
+                  }),
+                }),
+              );
+          ok = res.ok;
         } catch {
-          // Best-effort sync; keep draining remaining updates.
+          ok = false;
+        }
+        if (!ok) {
+          this.scheduleNearbyRetry(key, item);
         }
       }
     } finally {
@@ -165,12 +238,28 @@ export class MeshRoom {
     }
   }
 
+  private async pruneExpiredNearby(now = Date.now()): Promise<void> {
+    const expiredKeys: string[] = [];
+    for (const [key, item] of this.nearbyIndex.entries()) {
+      if (item.expiresAt <= now) {
+        expiredKeys.push(key);
+      }
+    }
+    for (const key of expiredKeys) {
+      this.nearbyIndex.delete(key);
+      if (this.state?.storage.delete) {
+        await this.state.storage.delete(`${NEARBY_STORAGE_PREFIX}${key}`);
+      }
+    }
+  }
+
   private restoreNearbyIndex(): Promise<void> {
     if (!this.state?.storage.list) {
       return Promise.resolve();
     }
     const load = async () => {
-      const stored = await this.state!.storage.list<NearbyNodeRecord>({
+      const now = Date.now();
+      const stored = await this.state!.storage.list<StoredNearbyNodeRecord>({
         prefix: NEARBY_STORAGE_PREFIX,
       });
       for (const [storageKey, record] of stored) {
@@ -181,10 +270,14 @@ export class MeshRoom {
           typeof record.nodeId === "string" &&
           typeof record.name === "string" &&
           typeof record.clientIp === "string" &&
+          typeof record.expiresAt === "number" &&
+          record.expiresAt > now &&
           record.pubKey &&
           typeof record.pubKey === "object"
         ) {
           this.nearbyIndex.set(key, record);
+        } else if (this.state?.storage.delete) {
+          await this.state.storage.delete(storageKey);
         }
       }
     };
@@ -217,6 +310,8 @@ export class MeshRoom {
         return Response.json({ message: "Invalid nearby record" }, { status: 400 });
       }
       const key = `${body.networkId}:${body.nodeId}`;
+      const now = Date.now();
+      await this.pruneExpiredNearby(now);
       if (!this.nearbyIndex.has(key) && this.nearbyIndex.size >= MAX_NEARBY_ENTRIES) {
         const oldestKey = this.nearbyIndex.keys().next().value;
         if (oldestKey !== undefined) {
@@ -226,12 +321,13 @@ export class MeshRoom {
           }
         }
       }
-      const record: NearbyNodeRecord = {
+      const record: StoredNearbyNodeRecord = {
         networkId: body.networkId,
         nodeId: body.nodeId,
         name: body.name,
         pubKey: body.pubKey,
         clientIp: body.clientIp,
+        expiresAt: now + this.nearbyTtlMs,
       };
       this.nearbyIndex.set(key, record);
       if (this.state?.storage) {
@@ -258,6 +354,7 @@ export class MeshRoom {
 
     if (url.pathname === "/nearby" && request.method === "GET") {
       await this.nearbyReady;
+      await this.pruneExpiredNearby();
       const ip =
         request.headers.get("CF-Connecting-IP") ||
         request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||

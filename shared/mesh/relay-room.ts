@@ -30,6 +30,7 @@ export interface NearbyNodeRecord {
 
 export interface RelayHubHooks {
   onNodeRegistered?: (node: NearbyNodeRecord) => void;
+  onNodeHeartbeat?: (node: NearbyNodeRecord) => void;
   onNodeUnregistered?: (networkId: string, nodeId: string) => void;
 }
 
@@ -102,6 +103,16 @@ export class RelayHub {
       if (record.ts !== undefined && typeof record.ts !== "number") {
         this.sendError(socket, "Invalid ping payload");
         return;
+      }
+      const sender = this.socketToPeer.get(socket);
+      if (sender && sender.info.role === "node" && sender.clientIp) {
+        this.hooks?.onNodeHeartbeat?.({
+          networkId: sender.networkId,
+          nodeId: sender.info.peerId,
+          name: sender.info.name,
+          pubKey: sender.info.pubKey,
+          clientIp: sender.clientIp,
+        });
       }
       socket.sendText(JSON.stringify({ type: "pong", ts: msg.ts }));
       return;

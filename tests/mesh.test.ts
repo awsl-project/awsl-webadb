@@ -616,6 +616,201 @@ test("Worker /nearby discovers nodes registered in name-isolated Durable Object 
       nodeId: "node-race-1",
       name: "Node C",
     });
+
+    // 9. Transient /_nearby/unregister failure (throw + 503) retries and eventually cleans up storage
+    let failUnregisterCount = 2;
+    env.MESH_ROOM.get = (id: unknown) => {
+      const room = originalGlobalGet(id);
+      if (String(id) !== "global:reach") return room;
+      return {
+        fetch: async (req: Request) => {
+          if (failUnregisterCount > 0 && new URL(req.url).pathname === "/_nearby/unregister") {
+            failUnregisterCount -= 1;
+            if (failUnregisterCount === 1) {
+              throw new Error("Simulated transient DO RPC failure");
+            }
+            return new Response("Service Unavailable", { status: 503 });
+          }
+          return room.fetch(req);
+        },
+      };
+    };
+
+    nodeSocketC.close();
+    // Backoff retries: 50ms + 100ms -> should succeed within ~250ms
+    await new Promise((r) => setTimeout(r, 260));
+    expect(failUnregisterCount).toBe(0);
+    env.MESH_ROOM.get = originalGlobalGet;
+    rooms.delete("global:reach");
+    const afterRetryRes = await workerEntry.fetch(
+      new Request("https://relay.example.com/nearby", {
+        headers: { "CF-Connecting-IP": nodeIp },
+      }),
+      env,
+    );
+    const afterRetryBody = (await afterRetryRes.json()) as { nodes: unknown[] };
+    expect(afterRetryBody.nodes).toEqual([]);
+  } finally {
+    if (origWebSocketPair === undefined) {
+      delete (globalThis as Record<string, unknown>).WebSocketPair;
+    } else {
+      (globalThis as Record<string, unknown>).WebSocketPair = origWebSocketPair;
+    }
+  }
+});
+
+test("Worker /nearby expires stale records after TTL and renews TTL on node ping heartbeat", async () => {
+  class MockSocket {
+    peer: MockSocket | null = null;
+    closed = false;
+    private listeners = new Map<string, Array<(ev: unknown) => void>>();
+
+    accept() {}
+    send(data: string | ArrayBuffer | Uint8Array) {
+      if (this.closed || !this.peer || this.peer.closed) return;
+      for (const fn of this.peer.listeners.get("message") ?? []) {
+        fn({ data });
+      }
+    }
+    close() {
+      if (this.closed) return;
+      this.closed = true;
+      for (const fn of this.listeners.get("close") ?? []) fn({});
+      if (this.peer && !this.peer.closed) {
+        this.peer.closed = true;
+        for (const fn of this.peer.listeners.get("close") ?? []) fn({});
+      }
+    }
+    addEventListener(event: string, listener: (ev: unknown) => void) {
+      let arr = this.listeners.get(event);
+      if (!arr) {
+        arr = [];
+        this.listeners.set(event, arr);
+      }
+      arr.push(listener);
+    }
+  }
+
+  let lastClientSocket: MockSocket | null = null;
+  const origWebSocketPair = (globalThis as Record<string, unknown>).WebSocketPair;
+  (globalThis as Record<string, unknown>).WebSocketPair = class {
+    0: MockSocket;
+    1: MockSocket;
+    constructor() {
+      const client = new MockSocket();
+      const server = new MockSocket();
+      client.peer = server;
+      server.peer = client;
+      this[0] = client;
+      this[1] = server;
+      lastClientSocket = client;
+    }
+  };
+
+  try {
+    const rooms = new Map<string, MeshRoom>();
+    const storageByRoom = new Map<string, Map<string, unknown>>();
+    const makeState = (roomName: string) => {
+      let store = storageByRoom.get(roomName);
+      if (!store) {
+        store = new Map<string, unknown>();
+        storageByRoom.set(roomName, store);
+      }
+      return {
+        blockConcurrencyWhile: <T>(callback: () => Promise<T>) => callback(),
+        storage: {
+          get: async <T = unknown>(key: string) => store.get(key) as T | undefined,
+          put: async (key: string, value: unknown) => {
+            store.set(key, value);
+          },
+          delete: async (key: string) => store.delete(key),
+          list: async <T = unknown>(options?: { prefix?: string }) => {
+            const out = new Map<string, T>();
+            const prefix = options?.prefix ?? "";
+            for (const [k, v] of store.entries()) {
+              if (!prefix || k.startsWith(prefix)) {
+                out.set(k, v as T);
+              }
+            }
+            return out;
+          },
+        },
+      };
+    };
+    const roomOptions = {
+      nearbyTtlMs: 90,
+      nearbyHeartbeatIntervalMs: 25,
+      nearbySyncRetryBaseMs: 15,
+    };
+    const env = {
+      MESH_ROOM: {
+        idFromName(name: string) {
+          return name;
+        },
+        get(id: unknown) {
+          const key = String(id);
+          let room = rooms.get(key);
+          if (!room) {
+            room = new MeshRoom(makeState(key), env, roomOptions);
+            rooms.set(key, room);
+          }
+          return room;
+        },
+      },
+    };
+
+    const nodeIp = "203.0.113.88";
+    const keypair = await generateEcdhKeypair();
+    const wsRes = await workerEntry.fetch(
+      new Request("https://relay.example.com/ws?network=ttl-net", {
+        headers: { Upgrade: "websocket", "CF-Connecting-IP": nodeIp },
+      }),
+      env,
+    );
+    expect(wsRes.status).toBe(101);
+    const nodeSocket = lastClientSocket!;
+    nodeSocket.send(
+      JSON.stringify({
+        type: "register",
+        networkId: "ttl-net",
+        peerId: "node-ttl-1",
+        role: "node",
+        name: "TTL Node",
+        pubKey: keypair.publicKeyJwk,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 45));
+
+    // Ping refreshes TTL before original 90ms window elapses
+    nodeSocket.send(JSON.stringify({ type: "ping", ts: Date.now() }));
+    await new Promise((r) => setTimeout(r, 60));
+    const renewedRes = await workerEntry.fetch(
+      new Request("https://relay.example.com/nearby", {
+        headers: { "CF-Connecting-IP": nodeIp },
+      }),
+      env,
+    );
+    const renewedBody = (await renewedRes.json()) as {
+      nodes: Array<{ nodeId: string }>;
+    };
+    expect(renewedBody.nodes).toHaveLength(1);
+    expect(renewedBody.nodes[0]?.nodeId).toBe("node-ttl-1");
+
+    // Simulate Relay crash (drop net:ttl-net without sending close/unregister) and wait past TTL
+    rooms.delete("net:ttl-net");
+    await new Promise((r) => setTimeout(r, 110));
+    rooms.delete("global:reach");
+    const expiredRes = await workerEntry.fetch(
+      new Request("https://relay.example.com/nearby", {
+        headers: { "CF-Connecting-IP": nodeIp },
+      }),
+      env,
+    );
+    const expiredBody = (await expiredRes.json()) as { nodes: unknown[] };
+    expect(expiredBody.nodes).toEqual([]);
+    // Verify expired key was purged from DO storage on restore/prune
+    const globalStore = storageByRoom.get("global:reach");
+    expect(globalStore?.size ?? 0).toBe(0);
   } finally {
     if (origWebSocketPair === undefined) {
       delete (globalThis as Record<string, unknown>).WebSocketPair;
