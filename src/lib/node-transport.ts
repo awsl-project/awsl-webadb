@@ -205,24 +205,27 @@ export function ensureMeshTransportHydrated() {
 }
 
 let accountSyncPromise: Promise<void> | null = null;
+let disconnectEpoch = 0;
 export async function syncAccountBoundNetwork(): Promise<void> {
   if (accountSyncPromise) return accountSyncPromise;
+  const startEpoch = disconnectEpoch;
   accountSyncPromise = (async () => {
     try {
       const res = await fetch("/auth/network", {
         cache: "no-store",
         credentials: "include",
       });
-      if (!res.ok) return;
+      if (!res.ok || disconnectEpoch !== startEpoch) return;
       const data = (await res.json()) as {
         networkId?: string;
         inviteToken?: string | null;
       };
+      if (disconnectEpoch !== startEpoch) return;
       if (!data.inviteToken || !data.networkId) return;
       const existing = networks.get(data.networkId);
       if (existing && existing.inviteToken === data.inviteToken) return;
       const invite = decodeInviteToken(data.inviteToken);
-      if (!invite) return;
+      if (!invite || disconnectEpoch !== startEpoch) return;
       await connectNetwork(data.inviteToken, invite);
     } catch {}
   })();
@@ -268,6 +271,7 @@ export async function addBrowserMeshInvite(rawToken: string) {
 }
 
 export function disconnectAllBrowserMeshNetworks() {
+  disconnectEpoch++;
   for (const net of networks.values()) {
     if (net.retryTimer) {
       clearTimeout(net.retryTimer);

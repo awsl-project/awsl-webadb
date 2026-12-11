@@ -159,9 +159,15 @@ async function resolveMeshPeerId(target: string) {
   const client = await getCliMeshClient();
   if (!client) return null;
   const peers = client.listOnlineNodes();
-  const clean = target.startsWith("mesh:")
-    ? target.split(":").pop() || target
-    : target;
+  let clean = target;
+  if (target.startsWith("mesh:")) {
+    const rest = target.slice("mesh:".length);
+    const sep = rest.indexOf(":");
+    if (sep <= 0 || sep >= rest.length - 1) return null;
+    const netId = rest.slice(0, sep);
+    if (netId !== client.invite.networkId) return null;
+    clean = rest.slice(sep + 1);
+  }
   // Prefer exact peerId match first
   const exact = peers.find((p) => p.peerId === clean || p.peerId === target);
   if (exact) return { client, peer: exact };
@@ -535,11 +541,16 @@ async function main() {
       }
     }
     if (res) {
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => null)) as {
+        message?: string;
+        networkId?: string;
+        nodeId?: string;
+      } | null;
       if (!res.ok) {
-        throw new Error(
-          (data as { message?: string }).message || `加入失败 (${res.status})`,
-        );
+        throw new Error(data?.message || `加入失败 (${res.status})`);
+      }
+      if (!data || typeof data.networkId !== "string" || typeof data.nodeId !== "string") {
+        throw new Error(`目标地址 ${url} 未返回有效的 WebADB Mesh 节点状态`);
       }
       printJson(data);
       return;

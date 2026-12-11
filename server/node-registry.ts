@@ -15,7 +15,7 @@ import {
   type NodeChannelLatency,
   type NodeSummary,
 } from "../shared/nodes";
-import { readNodesState, writeNodesState } from "./app-cache";
+import { readNodesStateStrict, writeNodesState } from "./app-cache";
 
 export interface StoredNode {
   id: string;
@@ -110,7 +110,8 @@ export function createNodeRegistry(options: {
   function ensureLoaded(): Promise<void> {
     if (!loadPromise) {
       loadPromise = (async () => {
-        const saved = await readNodesState<unknown>(stateKey).catch(() => null);
+        // Propagate I/O and parse errors so a corrupted registry is never silently overwritten.
+        const saved = await readNodesStateStrict<unknown>(stateKey);
         const list = Array.isArray(saved)
           ? saved
           : saved && typeof saved === "object"
@@ -146,7 +147,10 @@ export function createNodeRegistry(options: {
                 ? item.token
                 : undefined,
           }));
-      })();
+      })().catch((err) => {
+        loadPromise = null;
+        throw err;
+      });
     }
     return loadPromise;
   }
@@ -396,6 +400,9 @@ export function createNodeRegistry(options: {
           : undefined;
       if (token && token.length > 256) {
         throw new Error("访问令牌长度不能超过 256 字符");
+      }
+      if (token && !/^[\x21-\x7e]+$/.test(token)) {
+        throw new Error("访问令牌只能包含可见 ASCII 字符（不能含空格或换行）");
       }
       if (remoteNodes.some((item) => item.url === url)) {
         throw new Error("该物理机地址已存在");

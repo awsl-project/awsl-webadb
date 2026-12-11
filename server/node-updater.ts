@@ -102,15 +102,15 @@ export async function runNodeSelfUpdate(options?: {
   if (updateInFlight) {
     throw new Error("节点正在更新中，请稍候");
   }
-  const before = await getNodeVersionInfo();
-  if (!before.canSelfUpdate) {
-    throw new Error(
-      "当前为独立二进制程序，请通过 Homebrew (brew upgrade awsl-webadb) 或重新下载最新发行版进行更新",
-    );
-  }
   updateInFlight = true;
   let restartScheduled = false;
   try {
+    const before = await getNodeVersionInfo();
+    if (!before.canSelfUpdate) {
+      throw new Error(
+        "当前为独立二进制程序，请通过 Homebrew (brew upgrade awsl-webadb) 或重新下载最新发行版进行更新",
+      );
+    }
     let method: "git" | "tarball" = "git";
     let output = "";
 

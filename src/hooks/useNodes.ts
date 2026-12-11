@@ -80,7 +80,10 @@ export function useNodes(onMessage: (msg: string) => void) {
         )
         .catch(() => null),
       shouldCheckLocal
-        ? fetch("/api/nodes", { cache: "no-store" })
+        ? fetch("/api/nodes", {
+            cache: "no-store",
+            signal: AbortSignal.timeout(8_000),
+          })
             .then(async (res) => {
               if (res.status === 404) {
                 return {

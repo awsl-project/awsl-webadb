@@ -197,9 +197,13 @@ export function createAdbManager(options: {
   async function detect(): Promise<AdbEnvironmentInfo> {
     const brew = findBrewBinary();
     const preferredInstaller = brew ? "homebrew" : "managed";
+    const checkWithTimeout = Promise.race([
+      options.checkServerRunning().catch(() => false),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3_000)),
+    ]);
     const [candidates, serverRunning] = await Promise.all([
       resolveAdbCandidates(),
-      options.checkServerRunning().catch(() => false),
+      checkWithTimeout,
     ]);
 
     const probed: Array<{
