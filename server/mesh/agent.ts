@@ -50,7 +50,7 @@ import {
   type TunnelHttpRequest,
   type TunnelHttpResponse,
 } from "../../shared/mesh/protocol";
-import { readNodesState, writeNodesState } from "../app-cache";
+import { readNodesStateStrict, writeNodesState } from "../app-cache";
 
 export interface MeshNodeIdentity {
   networkId: string;
@@ -109,8 +109,8 @@ interface ClientSession {
   ctrlSendChain: Promise<unknown>;
   recvChain: Promise<unknown>;
   p2pRecvChain: Promise<unknown>;
-  ctrlChunks: Uint8Array[];
-  ctrlBytes: number;
+  ctrlChunks: { relayed: Uint8Array[]; p2p: Uint8Array[] };
+  ctrlBytes: { relayed: number; p2p: number };
 }
 
 function isUsableIceCandidate(line: string): boolean {
@@ -158,6 +158,7 @@ export function createMeshAgent(options: {
     "webadb-node";
 
   let identity: MeshNodeIdentity | null = null;
+  let identityPromise: Promise<MeshNodeIdentity> | null = null;
   let roster: MeshRoster | null = null;
   let closed = false;
   let networkEpoch = 0;
@@ -189,75 +190,82 @@ export function createMeshAgent(options: {
 
   async function ensureIdentity(): Promise<MeshNodeIdentity> {
     if (identity) return identity;
-    // Propagate non-ENOENT I/O errors rather than overwriting an existing identity file.
-    const saved = await readNodesState<Partial<MeshNodeIdentity>>(stateKey);
-    const envRelays = (options.initialRelays ?? [])
-      .map(normalizeRelayUrl)
-      .filter((u): u is string => Boolean(u))
-      .slice(0, MAX_RELAYS);
+    if (!identityPromise) {
+      identityPromise = (async () => {
+        // Propagate non-ENOENT I/O and parse errors rather than overwriting an existing identity file.
+        const saved = await readNodesStateStrict<Partial<MeshNodeIdentity>>(stateKey);
+        const envRelays = (options.initialRelays ?? [])
+          .map(normalizeRelayUrl)
+          .filter((u): u is string => Boolean(u))
+          .slice(0, MAX_RELAYS);
 
-    if (
-      saved &&
-      typeof saved.networkId === "string" &&
-      typeof saved.nodeId === "string" &&
-      typeof saved.inviteSecret === "string" &&
-      saved.keypair?.publicKeyJwk &&
-      saved.keypair?.privateKeyJwk
-    ) {
-      const mergedRelays = Array.from(
-        new Set([
-          ...envRelays,
-          ...(Array.isArray(saved.relays) ? saved.relays : [])
-            .map((r) => (typeof r === "string" ? normalizeRelayUrl(r) : null))
-            .filter((u): u is string => Boolean(u)),
-        ]),
-      ).slice(0, MAX_RELAYS);
-      const signingKeypair =
-        saved.signingKeypair?.publicKeyJwk && saved.signingKeypair?.privateKeyJwk
-          ? saved.signingKeypair
-          : await generateSigningKeypair();
-      const candidate: MeshNodeIdentity = {
-        networkId: saved.networkId,
-        nodeId: saved.nodeId,
-        nodeName:
-          typeof saved.nodeName === "string" && saved.nodeName.trim()
-            ? saved.nodeName.trim()
-            : defaultName,
-        keypair: saved.keypair,
-        signingKeypair,
-        inviteSecret: saved.inviteSecret,
-        relays: mergedRelays,
-        rosterRecords: Array.isArray(saved.rosterRecords)
-          ? saved.rosterRecords
-          : [],
-      };
-      const candidateRoster = new MeshRoster(candidate.networkId);
-      for (const rec of candidate.rosterRecords ?? []) {
-        await candidateRoster.apply(rec);
-      }
-      if (!saved.signingKeypair?.publicKeyJwk) {
+        if (
+          saved &&
+          typeof saved.networkId === "string" &&
+          typeof saved.nodeId === "string" &&
+          typeof saved.inviteSecret === "string" &&
+          saved.keypair?.publicKeyJwk &&
+          saved.keypair?.privateKeyJwk
+        ) {
+          const mergedRelays = Array.from(
+            new Set([
+              ...envRelays,
+              ...(Array.isArray(saved.relays) ? saved.relays : [])
+                .map((r) => (typeof r === "string" ? normalizeRelayUrl(r) : null))
+                .filter((u): u is string => Boolean(u)),
+            ]),
+          ).slice(0, MAX_RELAYS);
+          const signingKeypair =
+            saved.signingKeypair?.publicKeyJwk && saved.signingKeypair?.privateKeyJwk
+              ? saved.signingKeypair
+              : await generateSigningKeypair();
+          const candidate: MeshNodeIdentity = {
+            networkId: saved.networkId,
+            nodeId: saved.nodeId,
+            nodeName:
+              typeof saved.nodeName === "string" && saved.nodeName.trim()
+                ? saved.nodeName.trim()
+                : defaultName,
+            keypair: saved.keypair,
+            signingKeypair,
+            inviteSecret: saved.inviteSecret,
+            relays: mergedRelays,
+            rosterRecords: Array.isArray(saved.rosterRecords)
+              ? saved.rosterRecords
+              : [],
+          };
+          const candidateRoster = new MeshRoster(candidate.networkId);
+          for (const rec of candidate.rosterRecords ?? []) {
+            await candidateRoster.apply(rec);
+          }
+          if (!saved.signingKeypair?.publicKeyJwk) {
+            await writeNodesState(candidate, stateKey);
+          }
+          identity = candidate;
+          roster = candidateRoster;
+          return identity;
+        }
+
+        const candidate: MeshNodeIdentity = {
+          networkId: `net-${randomId(10)}`,
+          nodeId: `node-${randomId(6)}`,
+          nodeName: defaultName,
+          keypair: await generateEcdhKeypair(),
+          signingKeypair: await generateSigningKeypair(),
+          inviteSecret: randomId(24),
+          relays: envRelays,
+          rosterRecords: [],
+        };
+        const candidateRoster = new MeshRoster(candidate.networkId);
         await writeNodesState(candidate, stateKey);
-      }
-      identity = candidate;
-      roster = candidateRoster;
-      return identity;
+        identity = candidate;
+        roster = candidateRoster;
+        return identity;
+      })().finally(() => {
+        identityPromise = null;
+      });
     }
-
-    const candidate: MeshNodeIdentity = {
-      networkId: `net-${randomId(10)}`,
-      nodeId: `node-${randomId(6)}`,
-      nodeName: defaultName,
-      keypair: await generateEcdhKeypair(),
-      signingKeypair: await generateSigningKeypair(),
-      inviteSecret: randomId(24),
-      relays: envRelays,
-      rosterRecords: [],
-    };
-    const candidateRoster = new MeshRoster(candidate.networkId);
-    await writeNodesState(candidate, stateKey);
-    identity = candidate;
-    roster = candidateRoster;
-    return identity;
+    return identityPromise;
   }
 
   function destroySession(peerId: string) {
@@ -338,29 +346,29 @@ export function createMeshAgent(options: {
     }
     if (frame.kind === MUX_KIND_CTRL && frame.streamId === 0) {
       if (frame.flags === MUX_FLAG_CTRL_CHUNK) {
-        if (session.ctrlBytes + frame.payload.byteLength <= MAX_CTRL_REASSEMBLY_BYTES) {
-          session.ctrlChunks.push(frame.payload);
-          session.ctrlBytes += frame.payload.byteLength;
+        if (session.ctrlBytes[via] + frame.payload.byteLength <= MAX_CTRL_REASSEMBLY_BYTES) {
+          session.ctrlChunks[via].push(frame.payload);
+          session.ctrlBytes[via] += frame.payload.byteLength;
         } else {
-          session.ctrlChunks = [];
-          session.ctrlBytes = 0;
+          session.ctrlChunks[via] = [];
+          session.ctrlBytes[via] = 0;
         }
         return;
       }
       if (frame.flags === MUX_FLAG_CTRL_END) {
         let merged: Uint8Array | null = null;
-        if (session.ctrlBytes + frame.payload.byteLength <= MAX_CTRL_REASSEMBLY_BYTES) {
-          session.ctrlChunks.push(frame.payload);
-          const total = session.ctrlBytes + frame.payload.byteLength;
+        if (session.ctrlBytes[via] + frame.payload.byteLength <= MAX_CTRL_REASSEMBLY_BYTES) {
+          session.ctrlChunks[via].push(frame.payload);
+          const total = session.ctrlBytes[via] + frame.payload.byteLength;
           merged = new Uint8Array(total);
           let off = 0;
-          for (const part of session.ctrlChunks) {
+          for (const part of session.ctrlChunks[via]) {
             merged.set(part, off);
             off += part.byteLength;
           }
         }
-        session.ctrlChunks = [];
-        session.ctrlBytes = 0;
+        session.ctrlChunks[via] = [];
+        session.ctrlBytes[via] = 0;
         if (merged) return handleCtrlRequest(session, merged);
         return;
       }
@@ -430,6 +438,26 @@ export function createMeshAgent(options: {
             if (session.rtcDc === dc) {
               session.rtcDc = undefined;
               session.activePath = "relayed";
+              session.ctrlChunks.p2p = [];
+              session.ctrlBytes.p2p = 0;
+              // Terminate ADB streams pinned to the closed P2P DataChannel
+              for (const [sid, viaPath] of [...session.adbStreamVia.entries()]) {
+                if (viaPath !== "p2p") continue;
+                session.adbStreamVia.delete(sid);
+                const sock = session.adbStreams.get(sid);
+                if (sock) {
+                  session.adbStreams.delete(sid);
+                  sock.destroy();
+                }
+                void sendEncryptedFrame(
+                  session,
+                  sid,
+                  MUX_FLAG_CLOSE,
+                  MUX_KIND_ADB,
+                  new Uint8Array(0),
+                  "relayed",
+                ).catch(() => undefined);
+              }
             }
           }
         });
@@ -833,7 +861,11 @@ export function createMeshAgent(options: {
         }
         if (msg.type === "knock" && msg.fromPeerId && msg.pubKey) {
           const fromPeerId = msg.fromPeerId;
-          const knockName = (msg.name || fromPeerId).slice(0, 64);
+          const knockName = (
+            typeof msg.name === "string" && msg.name.trim()
+              ? msg.name.trim()
+              : fromPeerId
+          ).slice(0, 64);
           void (async () => {
             pruneKnocks();
             if (roster?.isRevoked(fromPeerId)) {
@@ -948,9 +980,12 @@ export function createMeshAgent(options: {
             if (validProof && roster) {
               const activeRoster = roster;
               const grantApplied = await activeRoster.runSerialized(async () => {
+                const currentId = identity;
                 if (
                   closed ||
+                  !currentId ||
                   networkEpoch !== startEpoch ||
+                  roster !== activeRoster ||
                   activeRoster.isRevoked(fromPeerId)
                 ) {
                   return false;
@@ -959,24 +994,34 @@ export function createMeshAgent(options: {
                   {
                     v: 1,
                     kind: "grant",
-                    networkId: id.networkId,
+                    networkId: currentId.networkId,
                     seq: activeRoster.nextSeq(),
                     peerId: fromPeerId,
                     role: "client",
-                    name: (msg.name || fromPeerId).slice(0, 64),
+                    name: (
+                      typeof msg.name === "string" && msg.name.trim()
+                        ? msg.name.trim()
+                        : fromPeerId
+                    ).slice(0, 64),
                     pubKey: msg.pubKey,
                     issuedAt: Date.now(),
-                    issuedBy: id.nodeId,
-                    issuerPubKey: id.signingKeypair.publicKeyJwk,
+                    issuedBy: currentId.nodeId,
+                    issuerPubKey: currentId.signingKeypair.publicKeyJwk,
                   },
-                  id.signingKeypair.privateKeyJwk,
+                  currentId.signingKeypair.privateKeyJwk,
                 );
+                // Persist candidate records BEFORE publishing into the live roster
+                const nextRecords = [...activeRoster.exportRecords(), record];
+                const candidate: MeshNodeIdentity = {
+                  ...currentId,
+                  rosterRecords: nextRecords,
+                };
+                await writeNodesState(candidate, stateKey);
                 const applied = await activeRoster.apply(record);
                 if (!applied || activeRoster.isRevoked(fromPeerId)) {
                   return false;
                 }
-                id.rosterRecords = activeRoster.exportRecords();
-                await writeNodesState(id, stateKey);
+                identity = candidate;
                 return true;
               });
               if (!grantApplied) {
@@ -1050,8 +1095,8 @@ export function createMeshAgent(options: {
               ctrlSendChain: Promise.resolve(),
               recvChain: Promise.resolve(),
               p2pRecvChain: Promise.resolve(),
-              ctrlChunks: [],
-              ctrlBytes: 0,
+              ctrlChunks: { relayed: [], p2p: [] },
+              ctrlBytes: { relayed: 0, p2p: 0 },
             });
             const ack: RelayControlMessage = {
               type: "handshake-ack",
@@ -1129,9 +1174,13 @@ export function createMeshAgent(options: {
     const desired = new Set(id.relays);
     for (const [url, entry] of relaySockets) {
       if (!desired.has(url)) {
+        if (entry.pingTimer) clearInterval(entry.pingTimer);
         if (entry.retryTimer) clearTimeout(entry.retryTimer);
         entry.ws?.close(1000, "Relay removed");
         relaySockets.delete(url);
+        for (const [peerId, session] of [...sessions.entries()]) {
+          if (session.relayUrl === url) destroySession(peerId);
+        }
       }
     }
     for (const url of desired) {
@@ -1174,6 +1223,9 @@ export function createMeshAgent(options: {
       .map(normalizeRelayUrl)
       .filter((u): u is string => Boolean(u))
       .slice(0, MAX_RELAYS);
+    if (nextRelays.length === 0) {
+      throw new Error("邀请链接中不包含有效的 Relay 地址");
+    }
     const candidate: MeshNodeIdentity = {
       ...id,
       networkId: invite.networkId,
@@ -1208,6 +1260,7 @@ export function createMeshAgent(options: {
 
   async function approveKnock(peerId: string, expectedSasCode?: string) {
     const id = await ensureIdentity();
+    const startEpoch = networkEpoch;
     pruneKnocks();
     const knock = pendingKnocks.get(peerId);
     if (!knock) {
@@ -1221,29 +1274,39 @@ export function createMeshAgent(options: {
     }
     const activeRoster = roster;
     await activeRoster.runSerialized(async () => {
+      const currentId = identity;
+      if (
+        !currentId ||
+        networkEpoch !== startEpoch ||
+        roster !== activeRoster
+      ) {
+        throw new Error("网络配置已切换，请重新核对配对请求");
+      }
       const record = await signRosterRecord(
         {
           v: 1,
           kind: "grant",
-          networkId: id.networkId,
+          networkId: currentId.networkId,
           seq: activeRoster.nextSeq(),
           peerId: knock.peerId,
           role: "client",
           name: knock.name,
           pubKey: knock.pubKey,
           issuedAt: Date.now(),
-          issuedBy: id.nodeId,
-          issuerPubKey: id.signingKeypair.publicKeyJwk,
+          issuedBy: currentId.nodeId,
+          issuerPubKey: currentId.signingKeypair.publicKeyJwk,
         },
-        id.signingKeypair.privateKeyJwk,
+        currentId.signingKeypair.privateKeyJwk,
       );
+      const candidate: MeshNodeIdentity = {
+        ...currentId,
+        rosterRecords: [...activeRoster.exportRecords(), record],
+      };
+      await writeNodesState(candidate, stateKey);
       const applied = await activeRoster.apply(record);
       if (!applied) {
         throw new Error("成员表拒绝应用该授权记录");
       }
-      const nextRecords = activeRoster.exportRecords();
-      const candidate: MeshNodeIdentity = { ...id, rosterRecords: nextRecords };
-      await writeNodesState(candidate, stateKey);
       identity = candidate;
     });
     pendingKnocks.delete(peerId);
@@ -1284,33 +1347,44 @@ export function createMeshAgent(options: {
 
   async function revokeMember(peerId: string) {
     const id = await ensureIdentity();
+    const startEpoch = networkEpoch;
     if (!roster || roster.networkId !== id.networkId) {
       roster = new MeshRoster(id.networkId);
     }
     const activeRoster = roster;
     await activeRoster.runSerialized(async () => {
+      const currentId = identity;
+      if (
+        !currentId ||
+        networkEpoch !== startEpoch ||
+        roster !== activeRoster
+      ) {
+        throw new Error("网络配置已切换，吊销操作已取消");
+      }
       const record = await signRosterRecord(
         {
           v: 1,
           kind: "revoke",
-          networkId: id.networkId,
+          networkId: currentId.networkId,
           seq: activeRoster.nextSeq(),
           peerId,
           role: "client",
           name: peerId,
           issuedAt: Date.now(),
-          issuedBy: id.nodeId,
-          issuerPubKey: id.signingKeypair.publicKeyJwk,
+          issuedBy: currentId.nodeId,
+          issuerPubKey: currentId.signingKeypair.publicKeyJwk,
         },
-        id.signingKeypair.privateKeyJwk,
+        currentId.signingKeypair.privateKeyJwk,
       );
+      const candidate: MeshNodeIdentity = {
+        ...currentId,
+        rosterRecords: [...activeRoster.exportRecords(), record],
+      };
+      await writeNodesState(candidate, stateKey);
       const applied = await activeRoster.apply(record);
       if (!applied) {
         throw new Error("成员表拒绝应用该吊销记录");
       }
-      const nextRecords = activeRoster.exportRecords();
-      const candidate: MeshNodeIdentity = { ...id, rosterRecords: nextRecords };
-      await writeNodesState(candidate, stateKey);
       identity = candidate;
     });
     destroySession(peerId);

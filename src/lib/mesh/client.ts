@@ -256,6 +256,7 @@ interface NodeTunnelSession {
   adbStreams: Map<
     number,
     {
+      via: "p2p" | "relayed";
       push: (chunk: Uint8Array) => void;
       close: (error?: Error) => void;
     }
@@ -263,8 +264,8 @@ interface NodeTunnelSession {
   sendChain: Promise<unknown>;
   ctrlSendChain: Promise<unknown>;
   p2pRecvChain: Promise<unknown>;
-  ctrlChunks: Uint8Array[];
-  ctrlBytes: number;
+  ctrlChunks: { relayed: Uint8Array[]; p2p: Uint8Array[] };
+  ctrlBytes: { relayed: number; p2p: number };
 }
 
 const WS_OPEN = 1;
@@ -574,6 +575,13 @@ export class MeshTunnelClient {
       if (this.onlineNodes.delete(msg.peerId)) {
         this.onPeersChange?.(this.listOnlineNodes());
       }
+      const pending = this.pendingHandshakes.get(msg.peerId);
+      if (pending) {
+        pending.cancelled = true;
+        clearTimeout(pending.timer);
+        this.pendingHandshakes.delete(msg.peerId);
+        pending.reject(new Error("远端物理机已离线"));
+      }
       this.closeNodeSession(msg.peerId, new Error("远端物理机已离线"));
       return;
     }
@@ -707,8 +715,8 @@ export class MeshTunnelClient {
           sendChain: Promise.resolve(),
           ctrlSendChain: Promise.resolve(),
           p2pRecvChain: Promise.resolve(),
-          ctrlChunks: [],
-          ctrlBytes: 0,
+          ctrlChunks: { relayed: [], p2p: [] },
+          ctrlBytes: { relayed: 0, p2p: 0 },
         };
         this.sessions.set(nodeId, session);
         pending.resolve(session);
@@ -726,7 +734,11 @@ export class MeshTunnelClient {
     }
   }
 
-  private dispatchDecrypted(session: NodeTunnelSession, plain: Uint8Array) {
+  private dispatchDecrypted(
+    session: NodeTunnelSession,
+    plain: Uint8Array,
+    via: "p2p" | "relayed",
+  ) {
     const frame = decodeMuxFrame(plain);
     if (frame.kind === MUX_KIND_PING) {
       const pingId = new TextDecoder().decode(frame.payload);
@@ -743,29 +755,29 @@ export class MeshTunnelClient {
     if (frame.kind === MUX_KIND_CTRL && frame.streamId === 0) {
       let fullPayload: Uint8Array | null = null;
       if (frame.flags === MUX_FLAG_CTRL_CHUNK) {
-        if (session.ctrlBytes + frame.payload.byteLength <= MAX_CTRL_REASSEMBLY_BYTES) {
-          session.ctrlChunks.push(frame.payload);
-          session.ctrlBytes += frame.payload.byteLength;
+        if (session.ctrlBytes[via] + frame.payload.byteLength <= MAX_CTRL_REASSEMBLY_BYTES) {
+          session.ctrlChunks[via].push(frame.payload);
+          session.ctrlBytes[via] += frame.payload.byteLength;
         } else {
-          session.ctrlChunks = [];
-          session.ctrlBytes = 0;
+          session.ctrlChunks[via] = [];
+          session.ctrlBytes[via] = 0;
         }
         return;
       }
       if (frame.flags === MUX_FLAG_CTRL_END) {
-        if (session.ctrlBytes + frame.payload.byteLength <= MAX_CTRL_REASSEMBLY_BYTES) {
-          session.ctrlChunks.push(frame.payload);
-          const total = session.ctrlBytes + frame.payload.byteLength;
+        if (session.ctrlBytes[via] + frame.payload.byteLength <= MAX_CTRL_REASSEMBLY_BYTES) {
+          session.ctrlChunks[via].push(frame.payload);
+          const total = session.ctrlBytes[via] + frame.payload.byteLength;
           const merged = new Uint8Array(total);
           let off = 0;
-          for (const part of session.ctrlChunks) {
+          for (const part of session.ctrlChunks[via]) {
             merged.set(part, off);
             off += part.byteLength;
           }
           fullPayload = merged;
         }
-        session.ctrlChunks = [];
-        session.ctrlBytes = 0;
+        session.ctrlChunks[via] = [];
+        session.ctrlBytes[via] = 0;
       } else {
         fullPayload = frame.payload;
       }
@@ -805,7 +817,7 @@ export class MeshTunnelClient {
 
     try {
       const plain = await session.channel.decrypt(decoded.encryptedPayload);
-      this.dispatchDecrypted(session, plain);
+      this.dispatchDecrypted(session, plain, "relayed");
     } catch (error) {
       this.closeNodeSession(
         session.nodeId,
@@ -1062,7 +1074,7 @@ export class MeshTunnelClient {
     dc.onMessage((bytes) => {
       session.p2pRecvChain = session.p2pRecvChain
         .then(() => session.p2pChannel.decrypt(bytes))
-        .then((plain) => this.dispatchDecrypted(session, plain))
+        .then((plain) => this.dispatchDecrypted(session, plain, "p2p"))
         .catch(() => {
           if (session.rtcDc === dc) {
             session.rtcDc = undefined;
@@ -1080,6 +1092,22 @@ export class MeshTunnelClient {
         session.rtcDc = undefined;
         session.activePath = "relayed";
         session.p2pRttMs = undefined;
+        session.ctrlChunks.p2p = [];
+        session.ctrlBytes.p2p = 0;
+        // Close P2P-pinned ADB streams locally and notify remote agent over Relay
+        for (const [sid, stream] of [...session.adbStreams.entries()]) {
+          if (stream.via !== "p2p") continue;
+          session.adbStreams.delete(sid);
+          stream.close(new Error("P2P DataChannel closed"));
+          void this.sendMux(
+            session,
+            sid,
+            MUX_FLAG_CLOSE,
+            MUX_KIND_ADB,
+            new Uint8Array(0),
+            "relayed",
+          ).catch(() => undefined);
+        }
       }
     });
 
@@ -1265,11 +1293,13 @@ export class MeshTunnelClient {
 
       const payload = new TextEncoder().encode(JSON.stringify(req));
       const sendWholeMessage = async (via: "p2p" | "relayed") => {
+        if (settled || signal?.aborted) return;
         if (payload.byteLength <= MAX_P2P_CHUNK_BYTES) {
           await this.sendMux(session, 0, MUX_FLAG_DATA, MUX_KIND_CTRL, payload, via);
           return;
         }
         for (let off = 0; off < payload.byteLength; off += MAX_P2P_CHUNK_BYTES) {
+          if (settled || signal?.aborted) return;
           const end = Math.min(off + MAX_P2P_CHUNK_BYTES, payload.byteLength);
           const isLast = end >= payload.byteLength;
           await this.sendMux(
@@ -1361,8 +1391,14 @@ export class MeshTunnelClient {
           }
         };
 
+        const streamPath: "p2p" | "relayed" =
+          session.rtcDc && session.rtcDc.readyState === "open"
+            ? "p2p"
+            : "relayed";
+
         let enqueueChain = Promise.resolve();
         session.adbStreams.set(streamId, {
+          via: streamPath,
           push: (chunk) => {
             if (settled) return;
             enqueueChain = enqueueChain
@@ -1379,11 +1415,6 @@ export class MeshTunnelClient {
             }
           },
         });
-
-        const streamPath: "p2p" | "relayed" =
-          session.rtcDc && session.rtcDc.readyState === "open"
-            ? "p2p"
-            : "relayed";
 
         await this.sendMux(
           session,
