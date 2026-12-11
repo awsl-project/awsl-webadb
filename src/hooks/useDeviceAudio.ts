@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { adbClient } from "../lib/adb-client";
 import {
   openDeviceAudioSession,
+  playDeviceAudioWithFallback,
   type DeviceAudioPlayer,
 } from "../lib/device-audio";
 import type { AdbConnection, MirrorSession } from "../types";
@@ -115,9 +116,25 @@ export function useDeviceAudio(
       }, 5000);
       session.current = current;
       setPlaying(true);
-      void player
-        .play(opened.stream, abort.signal)
-        .catch(() => undefined)
+      void playDeviceAudioWithFallback(
+        adb,
+        opened,
+        abort.signal,
+        () => session.current === current && generation.current === token,
+        (next) => {
+          current.client = next.client;
+          current.player = next.player;
+        },
+      )
+        .catch((error) => {
+          if (
+            !abort.signal.aborted &&
+            session.current === current &&
+            generation.current === token
+          ) {
+            onError(String(error));
+          }
+        })
         .finally(() => {
           if (session.current === current) void stop();
         });

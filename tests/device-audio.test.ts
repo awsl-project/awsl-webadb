@@ -6,7 +6,9 @@ import {
 import { ReadableStream } from "@yume-chan/stream-extra";
 import {
   openDeviceAudioSession,
+  playDeviceAudioWithFallback,
   type DeviceAudioPlayer,
+  type DeviceAudioSession,
 } from "../src/lib/device-audio";
 import {
   OPUS_AUDIO_DECODER_CONFIG,
@@ -358,6 +360,103 @@ describe("openDeviceAudioSession codec selection and fallback", () => {
     expect(requested).toEqual(["opus"]);
     expect(opusPlayer.dispose).toHaveBeenCalledTimes(1);
     expect(opusClose).toHaveBeenCalledTimes(1);
+  });
+
+  test("playDeviceAudioWithFallback retries raw once when opus fails during playback", async () => {
+    const opusClose = mock(async () => undefined);
+    const rawClose = mock(async () => undefined);
+    const opusPlayer = fakePlayer("opus");
+    opusPlayer.play = mock(async () => {
+      throw new Error("first opus frame decode failed");
+    });
+    const rawPlayer = fakePlayer("raw");
+    const replaced: DeviceAudioSession[] = [];
+    const requested: string[] = [];
+
+    const initial: DeviceAudioSession = {
+      codec: "opus",
+      client: { close: opusClose } as unknown as MirrorSession["client"],
+      player: opusPlayer,
+      stream: makePacketStream(),
+    };
+
+    await playDeviceAudioWithFallback(
+      adb,
+      initial,
+      new AbortController().signal,
+      () => true,
+      (next) => replaced.push(next),
+      {
+        createPlayer: (_muted, codec) => {
+          expect(codec).toBe("raw");
+          return rawPlayer;
+        },
+        startServer: async (_adb, options) => {
+          requested.push(String(options.value.audioCodec));
+          return {
+            audioStream: Promise.resolve({
+              type: "success" as const,
+              codec: ScrcpyAudioCodec.Raw,
+              stream: makePacketStream(),
+            }),
+            close: rawClose,
+          } as unknown as MirrorSession["client"];
+        },
+      },
+    );
+
+    expect(opusPlayer.dispose).toHaveBeenCalledTimes(1);
+    expect(opusClose).toHaveBeenCalledTimes(1);
+    expect(requested).toEqual(["raw"]);
+    expect(replaced).toHaveLength(1);
+    expect(replaced[0]!.codec).toBe("raw");
+    expect(rawPlayer.play).toHaveBeenCalledTimes(1);
+  });
+
+  test("playDeviceAudioWithFallback does not retry when stopped or switched, and propagates raw failure", async () => {
+    const opusPlayer = fakePlayer("opus");
+    opusPlayer.play = mock(async () => {
+      throw new Error("opus decode failed");
+    });
+    const startServer = mock(async () => {
+      throw new Error("raw server failed");
+    });
+
+    const initial: DeviceAudioSession = {
+      codec: "opus",
+      client: { close: mock(async () => undefined) } as unknown as MirrorSession["client"],
+      player: opusPlayer,
+      stream: makePacketStream(),
+    };
+
+    // Inactive session must not trigger raw fallback
+    await expect(
+      playDeviceAudioWithFallback(
+        adb,
+        initial,
+        new AbortController().signal,
+        () => false,
+        () => {},
+        { startServer: startServer as never },
+      ),
+    ).rejects.toThrow("opus decode failed");
+    expect(startServer).toHaveBeenCalledTimes(0);
+
+    // Active session retries raw once and propagates error if raw also fails
+    await expect(
+      playDeviceAudioWithFallback(
+        adb,
+        initial,
+        new AbortController().signal,
+        () => true,
+        () => {},
+        {
+          createPlayer: (_muted, codec) => fakePlayer(codec),
+          startServer: startServer as never,
+        },
+      ),
+    ).rejects.toThrow("raw server failed");
+    expect(startServer).toHaveBeenCalledTimes(1);
   });
 });
 

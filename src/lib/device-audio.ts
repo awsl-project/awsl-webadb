@@ -141,3 +141,51 @@ export async function openDeviceAudioSession(
 
   throw new Error("无法启动手机音频流");
 }
+
+export async function playDeviceAudioWithFallback(
+  adb: AdbConnection,
+  initial: DeviceAudioSession,
+  signal: AbortSignal,
+  isCurrent: () => boolean,
+  onReplace: (next: DeviceAudioSession) => void,
+  overrides: Partial<DeviceAudioDependencies> = {},
+): Promise<void> {
+  try {
+    await initial.player.play(initial.stream, signal);
+    return;
+  } catch (error) {
+    if (initial.codec !== "opus" || signal.aborted || !isCurrent()) {
+      throw error;
+    }
+    initial.player.dispose();
+    await Promise.allSettled([
+      initial.stream.cancel(),
+      initial.client.close(),
+    ]);
+    if (signal.aborted || !isCurrent()) {
+      return;
+    }
+    const fallback = await openDeviceAudioSession(
+      adb,
+      () => {
+        if (signal.aborted || !isCurrent()) {
+          throw new Error("音频启动已取消");
+        }
+      },
+      {
+        ...overrides,
+        selectAudioCodecs: async () => ["raw"],
+      },
+    );
+    if (signal.aborted || !isCurrent()) {
+      fallback.player.dispose();
+      await Promise.allSettled([
+        fallback.stream.cancel(),
+        fallback.client.close(),
+      ]);
+      return;
+    }
+    onReplace(fallback);
+    await fallback.player.play(fallback.stream, signal);
+  }
+}
