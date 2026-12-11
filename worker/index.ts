@@ -56,6 +56,11 @@ export class MeshRoom {
   private readonly hub: RelayHub;
   private readonly reachCodes = new Map<string, ReachEntry>();
   private readonly nearbyIndex = new Map<string, NearbyNodeRecord>();
+  private readonly pendingNearbySync = new Map<
+    string,
+    { networkId: string; nodeId: string; record: NearbyNodeRecord | null }
+  >();
+  private nearbySyncRunning = false;
   private readonly nearbyReady: Promise<void>;
   private readonly auth: ReturnType<typeof createAuthController>;
   private readonly env?: WorkerEnv;
@@ -67,34 +72,10 @@ export class MeshRoom {
     this.env = env;
     this.hub = new RelayHub({
       onNodeRegistered: (node) => {
-        if (!this.env?.MESH_ROOM) return;
-        const globalRoom = this.env.MESH_ROOM.get(
-          this.env.MESH_ROOM.idFromName("global:reach"),
-        );
-        void globalRoom
-          .fetch(
-            new Request("https://internal/_nearby/register", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(node),
-            }),
-          )
-          .catch(() => undefined);
+        this.enqueueNearbySync(node.networkId, node.nodeId, node);
       },
       onNodeUnregistered: (networkId, nodeId) => {
-        if (!this.env?.MESH_ROOM) return;
-        const globalRoom = this.env.MESH_ROOM.get(
-          this.env.MESH_ROOM.idFromName("global:reach"),
-        );
-        void globalRoom
-          .fetch(
-            new Request("https://internal/_nearby/unregister", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ networkId, nodeId }),
-            }),
-          )
-          .catch(() => undefined);
+        this.enqueueNearbySync(networkId, nodeId, null);
       },
     });
     let memAuth: AuthStateSnapshot | null = null;
@@ -119,6 +100,69 @@ export class MeshRoom {
       },
     );
     this.nearbyReady = this.restoreNearbyIndex();
+  }
+
+  private enqueueNearbySync(
+    networkId: string,
+    nodeId: string,
+    record: NearbyNodeRecord | null,
+  ): void {
+    if (!this.env?.MESH_ROOM) return;
+    this.pendingNearbySync.set(`${networkId}:${nodeId}`, {
+      networkId,
+      nodeId,
+      record,
+    });
+    if (!this.nearbySyncRunning) {
+      this.nearbySyncRunning = true;
+      void this.drainNearbySync();
+    }
+  }
+
+  private async drainNearbySync(): Promise<void> {
+    try {
+      while (this.pendingNearbySync.size > 0 && this.env?.MESH_ROOM) {
+        const next = this.pendingNearbySync.entries().next().value as
+          | [string, { networkId: string; nodeId: string; record: NearbyNodeRecord | null }]
+          | undefined;
+        if (!next) break;
+        const [key, item] = next;
+        this.pendingNearbySync.delete(key);
+        const globalRoom = this.env.MESH_ROOM.get(
+          this.env.MESH_ROOM.idFromName("global:reach"),
+        );
+        try {
+          if (item.record) {
+            await globalRoom.fetch(
+              new Request("https://internal/_nearby/register", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(item.record),
+              }),
+            );
+          } else {
+            await globalRoom.fetch(
+              new Request("https://internal/_nearby/unregister", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  networkId: item.networkId,
+                  nodeId: item.nodeId,
+                }),
+              }),
+            );
+          }
+        } catch {
+          // Best-effort sync; keep draining remaining updates.
+        }
+      }
+    } finally {
+      this.nearbySyncRunning = false;
+      if (this.pendingNearbySync.size > 0 && this.env?.MESH_ROOM) {
+        this.nearbySyncRunning = true;
+        void this.drainNearbySync();
+      }
+    }
   }
 
   private restoreNearbyIndex(): Promise<void> {

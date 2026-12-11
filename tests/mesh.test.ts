@@ -537,6 +537,85 @@ test("Worker /nearby discovers nodes registered in name-isolated Durable Object 
     );
     const afterCloseBody = (await afterCloseRes.json()) as { nodes: unknown[] };
     expect(afterCloseBody.nodes).toEqual([]);
+
+    // 8. Rapid node -> client -> node replacement with delayed /_nearby/unregister must not erase the new node
+    const originalGlobalGet = env.MESH_ROOM.get.bind(env.MESH_ROOM);
+    let delayNextUnregister = false;
+    env.MESH_ROOM.get = (id: unknown) => {
+      const room = originalGlobalGet(id);
+      if (String(id) !== "global:reach") return room;
+      return {
+        fetch: async (req: Request) => {
+          if (delayNextUnregister && new URL(req.url).pathname === "/_nearby/unregister") {
+            delayNextUnregister = false;
+            await new Promise((r) => setTimeout(r, 40));
+          }
+          return room.fetch(req);
+        },
+      };
+    };
+
+    const wsResA = await workerEntry.fetch(wsReq, env);
+    expect(wsResA.status).toBe(101);
+    const nodeSocketA = lastClientSocket!;
+    nodeSocketA.send(
+      JSON.stringify({
+        type: "register",
+        networkId: "fixture",
+        peerId: "node-race-1",
+        role: "node",
+        name: "Node A",
+        pubKey: keypair.publicKeyJwk,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+
+    delayNextUnregister = true;
+    const wsResB = await workerEntry.fetch(wsReq, env);
+    expect(wsResB.status).toBe(101);
+    const clientSocketB = lastClientSocket!;
+    clientSocketB.send(
+      JSON.stringify({
+        type: "register",
+        networkId: "fixture",
+        peerId: "node-race-1",
+        role: "client",
+        name: "Client B",
+        pubKey: keypair.publicKeyJwk,
+      }),
+    );
+
+    // Immediately replace client B with node C while unregister is in flight
+    const wsResC = await workerEntry.fetch(wsReq, env);
+    expect(wsResC.status).toBe(101);
+    const nodeSocketC = lastClientSocket!;
+    nodeSocketC.send(
+      JSON.stringify({
+        type: "register",
+        networkId: "fixture",
+        peerId: "node-race-1",
+        role: "node",
+        name: "Node C",
+        pubKey: keypair.publicKeyJwk,
+      }),
+    );
+
+    await new Promise((r) => setTimeout(r, 80));
+    const afterRaceRes = await workerEntry.fetch(
+      new Request("https://relay.example.com/nearby", {
+        headers: { "CF-Connecting-IP": nodeIp },
+      }),
+      env,
+    );
+    const afterRaceBody = (await afterRaceRes.json()) as {
+      nodes: Array<{ networkId: string; nodeId: string; name: string }>;
+    };
+    expect(afterRaceBody.nodes).toHaveLength(1);
+    expect(afterRaceBody.nodes[0]).toMatchObject({
+      networkId: "fixture",
+      nodeId: "node-race-1",
+      name: "Node C",
+    });
   } finally {
     if (origWebSocketPair === undefined) {
       delete (globalThis as Record<string, unknown>).WebSocketPair;
