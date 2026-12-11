@@ -1,5 +1,10 @@
 import { rememberedDevices } from "./remembered-devices";
 import { createOriginGuard } from "./request-origin";
+import { createNodeRegistry, matchesNodeToken } from "./node-registry";
+import { createMeshAgent } from "./mesh/agent";
+import { createAdbManager } from "./adb-manager";
+import { getNodeVersionInfo, runNodeSelfUpdate } from "./node-updater";
+import { isValidNodeId } from "../shared/nodes";
 import { normalizeLocale } from "../shared/locale";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -97,6 +102,12 @@ const microphoneBridge = new WebSocketServer({
   noServer: true,
   maxPayload: MICROPHONE_PACKET_BYTES,
 });
+const remoteBridge = new WebSocketServer({
+  noServer: true,
+  perMessageDeflate: false,
+  maxPayload: 16 * 1024 * 1024,
+});
+const nodeToken = process.env.WEBADB_NODE_TOKEN?.trim() ?? "";
 
 function toInteger(value: string | undefined, fallback: number) {
   if (!value) {
@@ -128,12 +139,215 @@ function closeWithReason(
 const acceptsOrigin = createOriginGuard(webHost, webPort, allowedOrigins);
 
 app.use("/api", (request, response, next) => {
-  if (!acceptsOrigin(request.headers)) {
+  if (
+    !acceptsOrigin(request.headers) &&
+    !matchesNodeToken(request.headers, nodeToken)
+  ) {
     response.status(403).json({ message: "不允许此来源访问设备" });
     return;
   }
   response.setHeader("X-Content-Type-Options", "nosniff");
   next();
+});
+
+const adbManager = createAdbManager({
+  checkServerRunning: async () => {
+    await adbClient.getVersion();
+    return true;
+  },
+});
+
+async function getLocalHealth() {
+  const adb = await adbManager.detect().catch(() => undefined);
+  try {
+    const [version, devices] = await Promise.all([
+      adbClient.getVersion(),
+      adbClient.getDevices(trackedStates),
+    ]);
+    return {
+      status: "ok" as const,
+      adbServer: adbTarget,
+      versionHex: version.toString(16).padStart(8, "0"),
+      deviceCount: devices.length,
+      adb,
+    };
+  } catch (error) {
+    return {
+      status: "error" as const,
+      adbServer: adbTarget,
+      adb,
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+app.get("/api/adb/status", async (_req, res) => {
+  res.set("Cache-Control", "no-store").json(await adbManager.detect());
+});
+app.post("/api/adb/start", async (_req, res) => {
+  try {
+    res.json(await adbManager.startServer());
+  } catch (error) {
+    res
+      .status(400)
+      .json({ message: error instanceof Error ? error.message : String(error) });
+  }
+});
+app.post("/api/adb/install", async (_req, res) => {
+  try {
+    res.json(await adbManager.install());
+  } catch (error) {
+    res
+      .status(400)
+      .json({ message: error instanceof Error ? error.message : String(error) });
+  }
+});
+app.post("/api/adb/upgrade", async (_req, res) => {
+  try {
+    res.json(await adbManager.upgrade());
+  } catch (error) {
+    res
+      .status(400)
+      .json({ message: error instanceof Error ? error.message : String(error) });
+  }
+});
+app.post("/api/adb/uninstall", async (_req, res) => {
+  try {
+    res.json(await adbManager.uninstall());
+  } catch (error) {
+    res
+      .status(400)
+      .json({ message: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+app.get("/api/node/version", async (_req, res) => {
+  res.set("Cache-Control", "no-store").json(await getNodeVersionInfo());
+});
+app.post("/api/node/update", async (req, res) => {
+  try {
+    const tarballUrl =
+      typeof req.body?.tarballUrl === "string" && req.body.tarballUrl.trim()
+        ? req.body.tarballUrl.trim()
+        : undefined;
+    const restart = req.body?.restart !== false;
+    res.json(await runNodeSelfUpdate({ tarballUrl, restart }));
+  } catch (error) {
+    res
+      .status(400)
+      .json({ message: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+const nodeRegistry = createNodeRegistry({ getLocalHealth });
+const initialRelays = (process.env.WEBADB_RELAYS ?? "")
+  .split(",")
+  .map((item) => item.trim())
+  .filter(Boolean);
+const meshAgent = createMeshAgent({
+  adbHost,
+  adbPort,
+  localWebOrigin: `http://127.0.0.1:${webPort}`,
+  localNodeToken: nodeToken,
+  initialRelays,
+});
+void meshAgent.start();
+server.once("close", () => meshAgent.close());
+
+app.get("/api/mesh/status", async (_req, res) => {
+  res.set("Cache-Control", "no-store").json(await meshAgent.getStatus());
+});
+app.post("/api/mesh/relays", express.json({ limit: "4kb" }), async (req, res) => {
+  try {
+    const relays = Array.isArray(req.body?.relays) ? req.body.relays : [];
+    res.json(await meshAgent.setRelays(relays));
+  } catch (error) {
+    res
+      .status(400)
+      .json({ message: error instanceof Error ? error.message : String(error) });
+  }
+});
+app.post("/api/mesh/join", express.json({ limit: "8kb" }), async (req, res) => {
+  try {
+    const invite = typeof req.body?.invite === "string" ? req.body.invite : "";
+    res.json(await meshAgent.joinNetwork(invite));
+  } catch (error) {
+    res
+      .status(400)
+      .json({ message: error instanceof Error ? error.message : String(error) });
+  }
+});
+app.post("/api/mesh/knocks/:peerId/approve", async (req, res) => {
+  try {
+    res.json(await meshAgent.approveKnock(req.params.peerId));
+  } catch (error) {
+    res
+      .status(400)
+      .json({ message: error instanceof Error ? error.message : String(error) });
+  }
+});
+app.post("/api/mesh/knocks/:peerId/reject", async (req, res) => {
+  try {
+    res.json(await meshAgent.rejectKnock(req.params.peerId));
+  } catch (error) {
+    res
+      .status(400)
+      .json({ message: error instanceof Error ? error.message : String(error) });
+  }
+});
+app.post("/api/mesh/members/:peerId/revoke", async (req, res) => {
+  try {
+    res.json(await meshAgent.revokeMember(req.params.peerId));
+  } catch (error) {
+    res
+      .status(400)
+      .json({ message: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+app.get("/api/nodes", async (_req, res) => {
+  res.set("Cache-Control", "no-store").json(await nodeRegistry.listNodes());
+});
+app.post("/api/nodes", express.json({ limit: "4kb" }), async (req, res) => {
+  try {
+    const node = await nodeRegistry.addNode(req.body ?? {});
+    res.status(201).json(node);
+  } catch (error) {
+    res
+      .status(400)
+      .json({ message: error instanceof Error ? error.message : String(error) });
+  }
+});
+app.post("/api/nodes/local/restore", async (_req, res) => {
+  await nodeRegistry.restoreLocalNode();
+  res.json({ ok: true });
+});
+app.delete("/api/nodes/:nodeId", async (req, res) => {
+  try {
+    const { nodeId } = req.params;
+    if (!isValidNodeId(nodeId)) {
+      res.status(400).json({ message: "无效的节点标识" });
+      return;
+    }
+    const removed = await nodeRegistry.removeNode(nodeId);
+    if (!removed) {
+      res.status(404).json({ message: "物理机节点不存在" });
+      return;
+    }
+    res.json({ ok: true });
+  } catch (error) {
+    res
+      .status(400)
+      .json({ message: error instanceof Error ? error.message : String(error) });
+  }
+});
+app.use("/api/nodes/:nodeId/api", (req, res) => {
+  const { nodeId } = req.params;
+  if (!isValidNodeId(nodeId)) {
+    res.status(400).json({ message: "无效的节点标识" });
+    return;
+  }
+  void nodeRegistry.proxyHttpRequest(nodeId, `/api${req.url}`, req, res);
 });
 
 class ReconnectConnector extends AdbServerNodeTcpConnector {
@@ -176,25 +390,8 @@ const { streamMicrophone } = installAppSessions(
 installDeviceApi(app, adbClient);
 
 app.get("/api/health", async (_request, response) => {
-  try {
-    const [version, devices] = await Promise.all([
-      adbClient.getVersion(),
-      adbClient.getDevices(trackedStates),
-    ]);
-
-    response.json({
-      status: "ok",
-      adbServer: adbTarget,
-      versionHex: version.toString(16).padStart(8, "0"),
-      deviceCount: devices.length,
-    });
-  } catch (error) {
-    response.status(503).json({
-      status: "error",
-      adbServer: adbTarget,
-      message: error instanceof Error ? error.message : String(error),
-    });
-  }
+  const health = await getLocalHealth();
+  response.status(health.status === "ok" ? 200 : 503).json(health);
 });
 
 app.post(
@@ -774,24 +971,42 @@ bridge.on("connection", (webSocket) => {
 
 server.on("upgrade", (request, socket, head) => {
   const url = new URL(request.url ?? "/", "http://localhost");
-  if (!acceptsOrigin(request.headers, true)) {
+  const authorized =
+    acceptsOrigin(request.headers, true) ||
+    matchesNodeToken(request.headers, nodeToken);
+  if (!authorized) {
     socket.destroy();
     return;
   }
+
   if (url.pathname === "/ws/microphone") {
     microphoneBridge.handleUpgrade(request, socket, head, (webSocket) => {
       void streamMicrophone(webSocket, url.searchParams.get("sessionId") ?? "");
     });
     return;
   }
-  if (url.pathname !== "/ws/adb") {
-    socket.destroy();
+
+  if (url.pathname === "/ws/adb") {
+    bridge.handleUpgrade(request, socket, head, (webSocket) => {
+      bridge.emit("connection", webSocket, request);
+    });
     return;
   }
 
-  bridge.handleUpgrade(request, socket, head, (webSocket) => {
-    bridge.emit("connection", webSocket, request);
-  });
+  const remoteMatch = /^\/ws\/nodes\/([^/]+)\/adb$/.exec(url.pathname);
+  if (remoteMatch) {
+    const nodeId = decodeURIComponent(remoteMatch[1]);
+    if (!isValidNodeId(nodeId)) {
+      socket.destroy();
+      return;
+    }
+    remoteBridge.handleUpgrade(request, socket, head, (webSocket) => {
+      void nodeRegistry.proxyAdbWebSocket(nodeId, webSocket);
+    });
+    return;
+  }
+
+  socket.destroy();
 });
 
 app.use("/api", (_request, response) => {

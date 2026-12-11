@@ -7,3 +7,6 @@ dev-dist
 bin/
 .release/
 *.bun-build
+.cloudflare/
+.wrangler/
+worker/package-lock.json

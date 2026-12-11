@@ -1,0 +1,185 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import http from "node:http";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import express from "express";
+import NodeWebSocket from "ws";
+
+import {
+  EncryptedChannel,
+  decodeInviteToken,
+  deriveSessionKey,
+  encodeInviteToken,
+  generateEcdhKeypair,
+  signInviteProof,
+  verifyInviteProof,
+} from "../shared/mesh/crypto";
+import {
+  MUX_FLAG_DATA,
+  MUX_KIND_ADB,
+  decodeMuxFrame,
+  decodeRelayPacket,
+  encodeMuxFrame,
+  encodeRelayPacket,
+} from "../shared/mesh/protocol";
+import { createRelayServer } from "../server/relay";
+import { createMeshAgent } from "../server/mesh/agent";
+import {
+  MeshTunnelClient,
+  type MeshWebSocketLike,
+} from "../src/lib/mesh/client";
+
+test("E2EE EncryptedChannel rejects tampered ciphertext and replayed frames", async () => {
+  const a = await generateEcdhKeypair();
+  const b = await generateEcdhKeypair();
+  const keyA = await deriveSessionKey(a.privateKeyJwk, b.publicKeyJwk, "net:c:n");
+  const keyB = await deriveSessionKey(b.privateKeyJwk, a.publicKeyJwk, "net:c:n");
+  const clientChan = new EncryptedChannel(keyA, "client");
+  const nodeChan = new EncryptedChannel(keyB, "node");
+
+  const pt = new TextEncoder().encode("hello-scrcpy");
+  const ct = await clientChan.encrypt(pt);
+  const decrypted = await nodeChan.decrypt(ct);
+  expect(new TextDecoder().decode(decrypted)).toBe("hello-scrcpy");
+
+  // Replay rejected
+  await expect(nodeChan.decrypt(ct)).rejects.toThrow(/Replayed/);
+
+  // Tamper rejected
+  const ct2 = await clientChan.encrypt(pt);
+  ct2[ct2.length - 1] ^= 0xff;
+  await expect(nodeChan.decrypt(ct2)).rejects.toThrow();
+});
+
+test("Invite encoding, proof verification, and mux/relay framing round-trip", async () => {
+  const kp = await generateEcdhKeypair();
+  const token = encodeInviteToken({
+    v: 1,
+    networkId: "net-abc",
+    nodeId: "node-1",
+    nodeName: "Mac Mini",
+    nodePubKey: kp.publicKeyJwk,
+    secret: "top-secret",
+    relays: ["wss://relay.example.com"],
+  });
+  const decoded = decodeInviteToken(token);
+  expect(decoded?.networkId).toBe("net-abc");
+  expect(decoded?.relays).toEqual(["wss://relay.example.com"]);
+  expect(decodeInviteToken("invalid-token")).toBeNull();
+
+  const proof = await signInviteProof("top-secret", "net-abc", "cli-1");
+  expect(await verifyInviteProof("top-secret", "net-abc", "cli-1", proof)).toBe(
+    true,
+  );
+  expect(await verifyInviteProof("wrong", "net-abc", "cli-1", proof)).toBe(
+    false,
+  );
+
+  const mux = encodeMuxFrame({
+    streamId: 7,
+    flags: MUX_FLAG_DATA,
+    kind: MUX_KIND_ADB,
+    payload: new Uint8Array([1, 2, 3, 4]),
+  });
+  const parsedMux = decodeMuxFrame(mux);
+  expect(parsedMux.streamId).toBe(7);
+  expect(parsedMux.kind).toBe(MUX_KIND_ADB);
+  expect(Array.from(parsedMux.payload)).toEqual([1, 2, 3, 4]);
+
+  const pkt = encodeRelayPacket("node-1", new Uint8Array([9, 8, 7]));
+  const parsedPkt = decodeRelayPacket(pkt);
+  expect(parsedPkt.peerId).toBe("node-1");
+  expect(Array.from(parsedPkt.encryptedPayload)).toEqual([9, 8, 7]);
+});
+
+test("End-to-end Relay + MeshAgent + MeshTunnelClient proxies E2EE HTTP and ADB TCP", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "webadb-mesh-e2e-"));
+  const prevDir = process.env.WEBADB_DATA_DIR;
+  process.env.WEBADB_DATA_DIR = dataDir;
+
+  // 1. Mock local HTTP server on physical machine
+  const localApp = express();
+  localApp.get("/api/health", (_req, res) =>
+    res.json({ status: "ok", deviceCount: 3 }),
+  );
+  const localHttp = http.createServer(localApp);
+  await new Promise<void>((r) => localHttp.listen(0, "127.0.0.1", r));
+  const localHttpPort = (localHttp.address() as { port: number }).port;
+
+  // 2. Mock local ADB TCP server on physical machine
+  const mockAdb = net.createServer((sock) => {
+    sock.on("data", (chunk) => {
+      sock.write(Buffer.concat([Buffer.from("OKAY:"), chunk]));
+    });
+  });
+  await new Promise<void>((r) => mockAdb.listen(0, "127.0.0.1", r));
+  const mockAdbPort = (mockAdb.address() as { port: number }).port;
+
+  // 3. Self-hosted Relay server
+  const relay = createRelayServer({ host: "127.0.0.1", port: 0 });
+  const boundRelay = await relay.listen();
+  const relayUrl = `ws://127.0.0.1:${boundRelay.port}`;
+
+  // 4. Physical machine MeshAgent connected to Relay
+  const agent = createMeshAgent({
+    adbHost: "127.0.0.1",
+    adbPort: mockAdbPort,
+    localWebOrigin: `http://127.0.0.1:${localHttpPort}`,
+    initialRelays: [relayUrl],
+    nodeName: "MacMini-Office",
+  });
+  await agent.start();
+
+  // Wait until agent connects to relay
+  for (let i = 0; i < 30; i++) {
+    const st = await agent.getStatus();
+    if (st.relays[0]?.status === "connected") break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  const status = await agent.getStatus();
+  expect(status.relays[0]?.status).toBe("connected");
+  expect(status.inviteToken).toBeTruthy();
+
+  // 5. Client races a dead relay + live relay using the invite token
+  const invite = decodeInviteToken(status.inviteToken!)!;
+  invite.relays = ["ws://127.0.0.1:1", relayUrl];
+
+  const client = new MeshTunnelClient({
+    invite,
+    wsFactory: (url) => new NodeWebSocket(url) as unknown as MeshWebSocketLike,
+  });
+
+  try {
+    const winningRelay = await client.connect(5_000);
+    expect(winningRelay).toBe(relayUrl);
+    expect(client.listOnlineNodes().some((n) => n.peerId === status.nodeId)).toBe(
+      true,
+    );
+
+    // E2EE HTTP request through Relay
+    const healthRes = await client.request(status.nodeId, "/api/health");
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.json()).toEqual({ status: "ok", deviceCount: 3 });
+
+    // E2EE binary ADB TCP stream through Relay
+    const connector = client.createAdbConnector(status.nodeId);
+    const conn = await connector.connect();
+    const writer = conn.writable.getWriter();
+    const reader = conn.readable.getReader();
+    await writer.write(new TextEncoder().encode("000chost:version"));
+    const { value } = await reader.read();
+    expect(new TextDecoder().decode(value)).toBe("OKAY:000chost:version");
+    await conn.close();
+  } finally {
+    client.close();
+    agent.close();
+    await relay.close();
+    await new Promise<void>((r) => localHttp.close(() => r()));
+    await new Promise<void>((r) => mockAdb.close(() => r()));
+    if (prevDir === undefined) delete process.env.WEBADB_DATA_DIR;
+    else process.env.WEBADB_DATA_DIR = prevDir;
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});

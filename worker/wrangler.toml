@@ -1,0 +1,19 @@
+name = "awsl-webadb-relay"
+main = "index.ts"
+compatibility_date = "2025-12-01"
+
+routes = [
+  { pattern = "webadb.solarhell.com", custom_domain = true }
+]
+
+[assets]
+directory = "../dist"
+not_found_handling = "single-page-application"
+
+[[durable_objects.bindings]]
+name = "MESH_ROOM"
+class_name = "MeshRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MeshRoom"]

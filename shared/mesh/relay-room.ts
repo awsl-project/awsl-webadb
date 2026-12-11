@@ -1,0 +1,225 @@
+import {
+  decodeRelayPacket,
+  encodeRelayPacket,
+  type RelayControlMessage,
+  type RelayPeerInfo,
+} from "./protocol";
+
+export interface RelaySocket {
+  sendText(data: string): void;
+  sendBinary(data: Uint8Array): void;
+  close(code?: number, reason?: string): void;
+}
+
+interface AttachedPeer {
+  info: RelayPeerInfo;
+  networkId: string;
+  clientIp?: string;
+  socket: RelaySocket;
+}
+
+const MAX_PEERS_PER_NETWORK = 64;
+
+export class RelayHub {
+  private readonly networks = new Map<string, Map<string, AttachedPeer>>();
+  private readonly socketToPeer = new Map<RelaySocket, AttachedPeer>();
+  private readonly socketToIp = new Map<RelaySocket, string>();
+
+  setSocketIp(socket: RelaySocket, ip: string) {
+    if (ip) this.socketToIp.set(socket, ip);
+  }
+
+  listNearbyNodes(clientIp: string): Array<{
+    networkId: string;
+    nodeId: string;
+    name: string;
+    pubKey: JsonWebKey;
+  }> {
+    if (!clientIp) return [];
+    const out: Array<{
+      networkId: string;
+      nodeId: string;
+      name: string;
+      pubKey: JsonWebKey;
+    }> = [];
+    for (const peer of this.socketToPeer.values()) {
+      if (peer.info.role === "node" && peer.clientIp === clientIp) {
+        out.push({
+          networkId: peer.networkId,
+          nodeId: peer.info.peerId,
+          name: peer.info.name,
+          pubKey: peer.info.pubKey,
+        });
+      }
+    }
+    return out;
+  }
+
+  get stats() {
+    let peers = 0;
+    for (const room of this.networks.values()) {
+      peers += room.size;
+    }
+    return { networks: this.networks.size, peers };
+  }
+
+  handleText(socket: RelaySocket, raw: string) {
+    let msg: RelayControlMessage;
+    try {
+      msg = JSON.parse(raw) as RelayControlMessage;
+    } catch {
+      this.sendError(socket, "Invalid JSON control frame");
+      return;
+    }
+
+    if (msg.type === "ping") {
+      socket.sendText(JSON.stringify({ type: "pong", ts: msg.ts }));
+      return;
+    }
+
+    if (msg.type === "register") {
+      if (
+        !msg.networkId ||
+        !msg.peerId ||
+        !msg.name ||
+        !msg.pubKey ||
+        (msg.role !== "node" && msg.role !== "client")
+      ) {
+        this.sendError(socket, "Invalid register payload");
+        return;
+      }
+
+      this.handleClose(socket);
+
+      let room = this.networks.get(msg.networkId);
+      if (!room) {
+        room = new Map();
+        this.networks.set(msg.networkId, room);
+      }
+      if (!room.has(msg.peerId) && room.size >= MAX_PEERS_PER_NETWORK) {
+        this.sendError(socket, "Network peer limit reached");
+        socket.close(1013, "Network full");
+        return;
+      }
+
+      const existing = room.get(msg.peerId);
+      if (existing && existing.socket !== socket) {
+        this.socketToPeer.delete(existing.socket);
+        existing.socket.close(1000, "Replaced by new session");
+      }
+
+      const peer: AttachedPeer = {
+        networkId: msg.networkId,
+        clientIp: this.socketToIp.get(socket),
+        socket,
+        info: {
+          peerId: msg.peerId,
+          role: msg.role,
+          name: msg.name.slice(0, 64),
+          pubKey: msg.pubKey,
+        },
+      };
+      room.set(msg.peerId, peer);
+      this.socketToPeer.set(socket, peer);
+
+      const otherPeers = [...room.values()]
+        .filter((p) => p.info.peerId !== peer.info.peerId)
+        .map((p) => p.info);
+
+      socket.sendText(
+        JSON.stringify({
+          type: "registered",
+          peers: otherPeers,
+        } satisfies RelayControlMessage),
+      );
+
+      const joinedMsg = JSON.stringify({
+        type: "peer-joined",
+        peer: peer.info,
+      } satisfies RelayControlMessage);
+      for (const other of room.values()) {
+        if (other.info.peerId !== peer.info.peerId) {
+          other.socket.sendText(joinedMsg);
+        }
+      }
+      return;
+    }
+
+    const sender = this.socketToPeer.get(socket);
+    if (!sender) {
+      this.sendError(socket, "Must register first");
+      return;
+    }
+    const room = this.networks.get(sender.networkId);
+    if (!room) return;
+
+    if (
+      msg.type === "handshake" ||
+      msg.type === "handshake-ack" ||
+      msg.type === "knock" ||
+      msg.type === "knock-result" ||
+      msg.type === "signal"
+    ) {
+      const target = room.get(msg.toPeerId);
+      if (!target) {
+        this.sendError(socket, `Peer ${msg.toPeerId} is offline`);
+        return;
+      }
+      target.socket.sendText(
+        JSON.stringify({
+          ...msg,
+          fromPeerId: sender.info.peerId,
+        }),
+      );
+    }
+  }
+
+  handleBinary(socket: RelaySocket, data: Uint8Array) {
+    const sender = this.socketToPeer.get(socket);
+    if (!sender) {
+      socket.close(1008, "Unregistered binary frame");
+      return;
+    }
+    const room = this.networks.get(sender.networkId);
+    if (!room) return;
+
+    try {
+      const { peerId: targetPeerId, encryptedPayload } = decodeRelayPacket(data);
+      const target = room.get(targetPeerId);
+      if (!target) return;
+      target.socket.sendBinary(
+        encodeRelayPacket(sender.info.peerId, encryptedPayload),
+      );
+    } catch {
+      socket.close(1003, "Malformed binary relay packet");
+    }
+  }
+
+  handleClose(socket: RelaySocket) {
+    this.socketToIp.delete(socket);
+    const peer = this.socketToPeer.get(socket);
+    if (!peer) return;
+    this.socketToPeer.delete(socket);
+    const room = this.networks.get(peer.networkId);
+    if (!room) return;
+    if (room.get(peer.info.peerId)?.socket === socket) {
+      room.delete(peer.info.peerId);
+      const leftMsg = JSON.stringify({
+        type: "peer-left",
+        peerId: peer.info.peerId,
+      } satisfies RelayControlMessage);
+      for (const other of room.values()) {
+        other.socket.sendText(leftMsg);
+      }
+    }
+    if (room.size === 0) {
+      this.networks.delete(peer.networkId);
+    }
+  }
+
+  private sendError(socket: RelaySocket, message: string) {
+    socket.sendText(
+      JSON.stringify({ type: "error", message } satisfies RelayControlMessage),
+    );
+  }
+}
