@@ -1,4 +1,8 @@
-import { RelayHub, type RelaySocket } from "../shared/mesh/relay-room";
+import {
+  RelayHub,
+  type NearbyNodeRecord,
+  type RelaySocket,
+} from "../shared/mesh/relay-room";
 import { createAuthController } from "../shared/mesh/auth-controller";
 import type { AuthStateSnapshot } from "../shared/mesh/auth";
 
@@ -44,14 +48,49 @@ interface DurableObjectStateLike {
 }
 
 export class MeshRoom {
-  private readonly hub = new RelayHub();
+  private readonly hub: RelayHub;
   private readonly reachCodes = new Map<string, ReachEntry>();
+  private readonly nearbyIndex = new Map<string, NearbyNodeRecord>();
   private readonly auth: ReturnType<typeof createAuthController>;
+  private readonly env?: WorkerEnv;
 
   constructor(
     private readonly state?: DurableObjectStateLike,
     env?: WorkerEnv,
   ) {
+    this.env = env;
+    this.hub = new RelayHub({
+      onNodeRegistered: (node) => {
+        if (!this.env?.MESH_ROOM) return;
+        const globalRoom = this.env.MESH_ROOM.get(
+          this.env.MESH_ROOM.idFromName("global:reach"),
+        );
+        void globalRoom
+          .fetch(
+            new Request("https://internal/_nearby/register", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(node),
+            }),
+          )
+          .catch(() => undefined);
+      },
+      onNodeUnregistered: (networkId, nodeId) => {
+        if (!this.env?.MESH_ROOM) return;
+        const globalRoom = this.env.MESH_ROOM.get(
+          this.env.MESH_ROOM.idFromName("global:reach"),
+        );
+        void globalRoom
+          .fetch(
+            new Request("https://internal/_nearby/unregister", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ networkId, nodeId }),
+            }),
+          )
+          .catch(() => undefined);
+      },
+    });
     let memAuth: AuthStateSnapshot | null = null;
     this.auth = createAuthController(
       {
@@ -83,12 +122,73 @@ export class MeshRoom {
       if (authRes) return authRes;
     }
 
+    if (url.pathname === "/_nearby/register" && request.method === "POST") {
+      const body = (await request.json().catch(() => null)) as Partial<NearbyNodeRecord> | null;
+      if (
+        !body ||
+        typeof body.networkId !== "string" ||
+        typeof body.nodeId !== "string" ||
+        typeof body.name !== "string" ||
+        typeof body.clientIp !== "string" ||
+        !body.pubKey ||
+        typeof body.pubKey !== "object"
+      ) {
+        return Response.json({ message: "Invalid nearby record" }, { status: 400 });
+      }
+      this.nearbyIndex.set(`${body.networkId}:${body.nodeId}`, {
+        networkId: body.networkId,
+        nodeId: body.nodeId,
+        name: body.name,
+        pubKey: body.pubKey,
+        clientIp: body.clientIp,
+      });
+      return Response.json({ ok: true });
+    }
+
+    if (url.pathname === "/_nearby/unregister" && request.method === "POST") {
+      const body = (await request.json().catch(() => null)) as {
+        networkId?: unknown;
+        nodeId?: unknown;
+      } | null;
+      if (typeof body?.networkId === "string" && typeof body?.nodeId === "string") {
+        this.nearbyIndex.delete(`${body.networkId}:${body.nodeId}`);
+      }
+      return Response.json({ ok: true });
+    }
+
     if (url.pathname === "/nearby" && request.method === "GET") {
       const ip =
         request.headers.get("CF-Connecting-IP") ||
         request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
         "";
-      return Response.json({ nodes: this.hub.listNearbyNodes(ip) });
+      const seen = new Set<string>();
+      const nodes: Array<{
+        networkId: string;
+        nodeId: string;
+        name: string;
+        pubKey: JsonWebKey;
+      }> = [];
+      if (ip) {
+        for (const item of this.nearbyIndex.values()) {
+          if (item.clientIp !== ip) continue;
+          const key = `${item.networkId}:${item.nodeId}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          nodes.push({
+            networkId: item.networkId,
+            nodeId: item.nodeId,
+            name: item.name,
+            pubKey: item.pubKey,
+          });
+        }
+        for (const item of this.hub.listNearbyNodes(ip)) {
+          const key = `${item.networkId}:${item.nodeId}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          nodes.push(item);
+        }
+      }
+      return Response.json({ nodes });
     }
 
     if (url.pathname === "/ws") {
@@ -128,18 +228,21 @@ export class MeshRoom {
     }
 
     if (url.pathname === "/reach" && request.method === "POST") {
-      this.pruneReach();
-      if (this.reachCodes.size >= MAX_REACH_ENTRIES) {
-        return Response.json({ message: "Too many active pairing codes" }, { status: 429 });
-      }
       const body = (await request.json().catch(() => null)) as {
-        code?: string;
-        invite?: string;
+        code?: unknown;
+        invite?: unknown;
       } | null;
-      const code = body?.code?.trim().toUpperCase() ?? "";
-      const invite = body?.invite?.trim() ?? "";
+      this.pruneReach();
+      const code = typeof body?.code === "string" ? body.code.trim().toUpperCase() : "";
+      const invite = typeof body?.invite === "string" ? body.invite.trim() : "";
       if (!/^[A-Z0-9]{6,12}$/.test(code) || !invite || invite.length > 4096) {
         return Response.json({ message: "Invalid reach code payload" }, { status: 400 });
+      }
+      if (this.reachCodes.has(code)) {
+        return Response.json({ message: "Pairing code already in use" }, { status: 409 });
+      }
+      if (this.reachCodes.size >= MAX_REACH_ENTRIES) {
+        return Response.json({ message: "Too many active pairing codes" }, { status: 429 });
       }
       this.reachCodes.set(code, { invite, expiresAt: Date.now() + REACH_TTL_MS });
       return Response.json({ ok: true, code, expiresInMs: REACH_TTL_MS });
@@ -147,7 +250,12 @@ export class MeshRoom {
 
     if (url.pathname.startsWith("/reach/") && request.method === "GET") {
       this.pruneReach();
-      const code = decodeURIComponent(url.pathname.slice(7)).trim().toUpperCase();
+      let code: string;
+      try {
+        code = decodeURIComponent(url.pathname.slice(7)).trim().toUpperCase();
+      } catch {
+        return Response.json({ message: "Invalid pairing code encoding" }, { status: 400 });
+      }
       const entry = this.reachCodes.get(code);
       if (!entry) {
         return Response.json({ message: "Pairing code not found or expired" }, { status: 404 });

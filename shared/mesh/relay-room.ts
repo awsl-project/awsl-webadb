@@ -20,10 +20,25 @@ interface AttachedPeer {
 
 const MAX_PEERS_PER_NETWORK = 64;
 
+export interface NearbyNodeRecord {
+  networkId: string;
+  nodeId: string;
+  name: string;
+  pubKey: JsonWebKey;
+  clientIp: string;
+}
+
+export interface RelayHubHooks {
+  onNodeRegistered?: (node: NearbyNodeRecord) => void;
+  onNodeUnregistered?: (networkId: string, nodeId: string) => void;
+}
+
 export class RelayHub {
   private readonly networks = new Map<string, Map<string, AttachedPeer>>();
   private readonly socketToPeer = new Map<RelaySocket, AttachedPeer>();
   private readonly socketToIp = new Map<RelaySocket, string>();
+
+  constructor(private readonly hooks?: RelayHubHooks) {}
 
   setSocketIp(socket: RelaySocket, ip: string) {
     if (ip) this.socketToIp.set(socket, ip);
@@ -143,6 +158,15 @@ export class RelayHub {
       };
       room.set(msg.peerId, peer);
       this.socketToPeer.set(socket, peer);
+      if (peer.info.role === "node" && peer.clientIp) {
+        this.hooks?.onNodeRegistered?.({
+          networkId: peer.networkId,
+          nodeId: peer.info.peerId,
+          name: peer.info.name,
+          pubKey: peer.info.pubKey,
+          clientIp: peer.clientIp,
+        });
+      }
 
       const otherPeers = [...room.values()]
         .filter((p) => p.info.peerId !== peer.info.peerId)
@@ -232,6 +256,9 @@ export class RelayHub {
     if (!room) return;
     if (room.get(peer.info.peerId)?.socket === socket) {
       room.delete(peer.info.peerId);
+      if (peer.info.role === "node") {
+        this.hooks?.onNodeUnregistered?.(peer.networkId, peer.info.peerId);
+      }
       const leftMsg = JSON.stringify({
         type: "peer-left",
         peerId: peer.info.peerId,

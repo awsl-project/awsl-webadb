@@ -22,6 +22,7 @@ import {
   signRosterRecord,
 } from "../shared/mesh/roster";
 import { RelayHub, type RelaySocket } from "../shared/mesh/relay-room";
+import workerEntry, { MeshRoom } from "../worker/index";
 import { parseCliArgs } from "../cli/helpers";
 import {
   MUX_FLAG_DATA,
@@ -304,4 +305,155 @@ test("MeshRoster prevents same-seq grant from overwriting revoke and rejects mal
   // CLI --no-restart boolean flag
   const parsed = parseCliArgs(["update-node", "--no-restart"]);
   expect(parsed.flags.has("no-restart")).toBe(true);
+});
+
+test("Worker /nearby discovers nodes registered in name-isolated Durable Object rooms and cleans up on disconnect", async () => {
+  type Listener = (ev?: any) => void;
+  class MockCfSocket {
+    peer!: MockCfSocket;
+    private listeners = new Map<string, Listener[]>();
+    accepted = false;
+    closed = false;
+    accept() {
+      this.accepted = true;
+    }
+    send(data: string | ArrayBuffer | Uint8Array) {
+      if (this.closed || this.peer.closed) return;
+      for (const fn of this.peer.listeners.get("message") ?? []) {
+        fn({ data });
+      }
+    }
+    close() {
+      if (this.closed) return;
+      this.closed = true;
+      for (const fn of this.listeners.get("close") ?? []) fn();
+      if (!this.peer.closed) {
+        this.peer.closed = true;
+        for (const fn of this.peer.listeners.get("close") ?? []) fn();
+      }
+    }
+    addEventListener(event: string, listener: Listener) {
+      const list = this.listeners.get(event) ?? [];
+      list.push(listener);
+      this.listeners.set(event, list);
+    }
+  }
+
+  let lastClientSocket: MockCfSocket | null = null;
+  const origWebSocketPair = (globalThis as Record<string, unknown>).WebSocketPair;
+  (globalThis as Record<string, unknown>).WebSocketPair = class {
+    0: MockCfSocket;
+    1: MockCfSocket;
+    constructor() {
+      const client = new MockCfSocket();
+      const server = new MockCfSocket();
+      client.peer = server;
+      server.peer = client;
+      this[0] = client;
+      this[1] = server;
+      lastClientSocket = client;
+    }
+  };
+
+  try {
+    // Simulate Cloudflare Durable Objects isolated strictly by name
+    const rooms = new Map<string, MeshRoom>();
+    const env = {
+      MESH_ROOM: {
+        idFromName(name: string) {
+          return name;
+        },
+        get(id: unknown) {
+          const key = String(id);
+          let room = rooms.get(key);
+          if (!room) {
+            room = new MeshRoom(undefined, env);
+            rooms.set(key, room);
+          }
+          return room;
+        },
+      },
+    };
+
+    const nodeIp = "203.0.113.42";
+    const keypair = await generateEcdhKeypair();
+
+    // 1. Open node WS through Worker entrypoint -> routes to DO "net:fixture"
+    const wsReq = new Request("https://relay.example.com/ws?network=fixture", {
+      headers: {
+        Upgrade: "websocket",
+        "CF-Connecting-IP": nodeIp,
+      },
+    });
+    const wsRes = await workerEntry.fetch(wsReq, env);
+    expect(wsRes.status).toBe(101);
+    expect(rooms.has("net:fixture")).toBe(true);
+    expect(lastClientSocket).not.toBeNull();
+
+    // 2. Register node over the WS
+    const received: string[] = [];
+    lastClientSocket!.addEventListener("message", (ev: { data: string }) => {
+      received.push(ev.data);
+    });
+    lastClientSocket!.send(
+      JSON.stringify({
+        type: "register",
+        networkId: "fixture",
+        peerId: "node-fixture-1",
+        role: "node",
+        name: "Lab Node",
+        pubKey: keypair.publicKeyJwk,
+      }),
+    );
+    // Allow microtasks for DO-to-DO /_nearby/register sync to flush
+    await new Promise((r) => setTimeout(r, 20));
+    expect(received.some((m) => m.includes('"type":"registered"'))).toBe(true);
+
+    // 3. Query /nearby from the SAME IP through Worker entrypoint -> routes to DO "global:reach"
+    const nearbyRes = await workerEntry.fetch(
+      new Request("https://relay.example.com/nearby", {
+        headers: { "CF-Connecting-IP": nodeIp },
+      }),
+      env,
+    );
+    expect(nearbyRes.status).toBe(200);
+    expect(rooms.has("global:reach")).toBe(true);
+    const nearbyBody = (await nearbyRes.json()) as {
+      nodes: Array<{ networkId: string; nodeId: string; name: string }>;
+    };
+    expect(nearbyBody.nodes).toHaveLength(1);
+    expect(nearbyBody.nodes[0]).toMatchObject({
+      networkId: "fixture",
+      nodeId: "node-fixture-1",
+      name: "Lab Node",
+    });
+
+    // 4. Query /nearby from a DIFFERENT IP -> must NOT see the node
+    const otherIpRes = await workerEntry.fetch(
+      new Request("https://relay.example.com/nearby", {
+        headers: { "CF-Connecting-IP": "198.51.100.99" },
+      }),
+      env,
+    );
+    const otherIpBody = (await otherIpRes.json()) as { nodes: unknown[] };
+    expect(otherIpBody.nodes).toEqual([]);
+
+    // 5. Close node WS -> /nearby from the same IP must be cleaned up
+    lastClientSocket!.close();
+    await new Promise((r) => setTimeout(r, 20));
+    const afterCloseRes = await workerEntry.fetch(
+      new Request("https://relay.example.com/nearby", {
+        headers: { "CF-Connecting-IP": nodeIp },
+      }),
+      env,
+    );
+    const afterCloseBody = (await afterCloseRes.json()) as { nodes: unknown[] };
+    expect(afterCloseBody.nodes).toEqual([]);
+  } finally {
+    if (origWebSocketPair === undefined) {
+      delete (globalThis as Record<string, unknown>).WebSocketPair;
+    } else {
+      (globalThis as Record<string, unknown>).WebSocketPair = origWebSocketPair;
+    }
+  }
 });
