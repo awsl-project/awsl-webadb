@@ -7,6 +7,7 @@ import { version } from "../package.json";
 import { parseUserId } from "../shared/apps";
 import { fetchSessionExport } from "../shared/session-export";
 import { cameraFormat } from "../shared/camera-formats";
+import { LOCAL_NODE_ID, nodeApiPath } from "../shared/nodes";
 import {
   filterElements,
   formatTable,
@@ -28,6 +29,8 @@ const usage = `awsl-webadb ${version} — 同一个程序作为服务端或客�
     [--static-dir PATH] [--ffmpeg PATH] [--data-dir PATH]
   awsl-webadb health                          检查服务端与 ADB 连接
   awsl-webadb doctor                          诊断服务端、ADB、设备与 FFmpeg
+  awsl-webadb p2p-debug [--host-node NODE]    诊断 WebRTC P2P / STUN / Fake-IP / ICE 候选人
+  awsl-webadb update-node [--host-node NODE] [--tarball-url URL] 远程更新并重启物理机节点
 
 设备连接与控制：
   awsl-webadb devices [--format table]
@@ -75,6 +78,7 @@ const usage = `awsl-webadb ${version} — 同一个程序作为服务端或客�
 
 全局选项：
   --url http://127.0.0.1:3000   指定服务地址（或 WEBADB_URL）
+  --host-node NODE_ID           指定目标物理机节点（或 WEBADB_NODE，默认 local）
   -f, --format json|table       输出格式（默认 json）
   --compact                     单行紧凑 JSON 输出
   -t, --timeout MS              请求超时毫秒数（默认 30000）
@@ -86,6 +90,76 @@ const url = (
   process.env.WEBADB_URL ??
   "http://127.0.0.1:3000"
 ).replace(/\/$/, "");
+const targetHostNode =
+  options.get("host-node") ?? process.env.WEBADB_NODE ?? LOCAL_NODE_ID;
+const cliInviteArg = options.get("invite") ?? process.env.WEBADB_INVITE ?? "";
+const apiUrl = (path: string) => url + nodeApiPath(targetHostNode, path);
+
+let cliMeshClient: import("../src/lib/mesh/client").MeshTunnelClient | null =
+  null;
+
+async function loadCliInvite() {
+  const { decodeInviteToken, encodeInviteToken } = await import(
+    "../shared/mesh/crypto"
+  );
+  let invite = cliInviteArg ? decodeInviteToken(cliInviteArg) : null;
+  if (!invite) {
+    const { readNodesState } = await import("../server/app-cache");
+    const saved = await readNodesState<{
+      networkId?: string;
+      nodeId?: string;
+      nodeName?: string;
+      inviteSecret?: string;
+      relays?: string[];
+      keypair?: { publicKeyJwk: JsonWebKey };
+    }>("mesh-identity").catch(() => null);
+    if (
+      saved?.networkId &&
+      saved.nodeId &&
+      saved.inviteSecret &&
+      saved.keypair?.publicKeyJwk &&
+      Array.isArray(saved.relays) &&
+      saved.relays.length > 0
+    ) {
+      invite = decodeInviteToken(
+        encodeInviteToken({
+          v: 1,
+          networkId: saved.networkId,
+          nodeId: saved.nodeId,
+          nodeName: saved.nodeName || saved.nodeId,
+          nodePubKey: saved.keypair.publicKeyJwk,
+          secret: saved.inviteSecret,
+          relays: saved.relays,
+        }),
+      );
+    }
+  }
+  return invite;
+}
+
+async function getCliMeshClient() {
+  if (cliMeshClient) return cliMeshClient;
+  const invite = await loadCliInvite();
+  if (!invite) return null;
+  const { MeshTunnelClient } = await import("../src/lib/mesh/client");
+  const client = new MeshTunnelClient({ invite });
+  await client.connect(Math.min(requestTimeoutMs, 10_000));
+  cliMeshClient = client;
+  return client;
+}
+
+async function resolveMeshPeerId(target: string) {
+  const client = await getCliMeshClient();
+  if (!client) return null;
+  const peers = client.listOnlineNodes();
+  const clean = target.startsWith("mesh:")
+    ? target.split(":").pop() || target
+    : target;
+  const matched = peers.find(
+    (p) => p.peerId === clean || p.name === target || p.name === clean,
+  );
+  return matched ? { client, peer: matched } : null;
+}
 
 const format = (options.get("format") ?? "json").toLowerCase();
 const quiet = flags.has("quiet");
@@ -110,6 +184,39 @@ async function rawFetch(
   init: RequestInit & { duplex?: "half" } = {},
   timeoutMs = requestTimeoutMs,
 ) {
+  // Tunnel via E2EE Mesh Relay when --host-node targets a Mesh peer
+  if (targetHostNode !== LOCAL_NODE_ID) {
+    const prefix = `${url}/api/nodes/${encodeURIComponent(targetHostNode)}`;
+    if (targetUrl.startsWith(prefix)) {
+      const apiPath = targetUrl.slice(prefix.length) || "/";
+      const mesh = await resolveMeshPeerId(targetHostNode);
+      if (mesh) {
+        const headers: Record<string, string> = {};
+        if (init.headers) {
+          const h = new Headers(init.headers);
+          h.forEach((v, k) => {
+            headers[k] = v;
+          });
+        }
+        let body: Uint8Array | string | undefined;
+        if (typeof init.body === "string") {
+          body = init.body;
+        } else if (init.body instanceof Uint8Array) {
+          body = init.body;
+        } else if (init.body instanceof ArrayBuffer) {
+          body = new Uint8Array(init.body);
+        }
+        const res = await mesh.client.request(mesh.peer.peerId, apiPath, {
+          method: init.method ?? "GET",
+          headers,
+          body,
+        });
+        const copy = new Uint8Array(new ArrayBuffer(res.body.byteLength));
+        copy.set(res.body);
+        return new Response(copy, { status: res.status, headers: res.headers });
+      }
+    }
+  }
   try {
     return await fetch(targetUrl, {
       ...init,
@@ -132,7 +239,7 @@ async function request(
   body?: object,
   base = "/api/app-sessions",
 ) {
-  const response = await rawFetch(url + base + path, {
+  const response = await rawFetch(apiUrl(base + path), {
     method,
     headers: body ? { "Content-Type": "application/json" } : {},
     body: body ? JSON.stringify(body) : undefined,
@@ -242,6 +349,9 @@ async function main() {
       "static-dir": "STATIC_DIR",
       ffmpeg: "FFMPEG_PATH",
       "data-dir": "WEBADB_DATA_DIR",
+      relay: "WEBADB_RELAYS",
+      "node-name": "WEBADB_NODE_NAME",
+      "node-token": "WEBADB_NODE_TOKEN",
     };
     for (const [key, value] of options) {
       const variable = variables[key];
@@ -261,10 +371,270 @@ async function main() {
     return;
   }
 
+  if (command === "relay") {
+    if (id) throw new Error("relay 不接受位置参数，请使用 --host、--port 等选项");
+    const host = options.get("host") ?? "0.0.0.0";
+    const port = options.has("port") ? numeric(options.get("port")!, "port") : 8787;
+    if (port < 1 || port > 65535) throw new Error("port 应在 1–65535 范围内");
+    const staticDir = options.get("static-dir")
+      ? resolve(options.get("static-dir")!)
+      : undefined;
+    const { createRelayServer } = await import("../server/relay");
+    const relay = createRelayServer({ host, port, staticDir });
+    const bound = await relay.listen();
+    console.log(`WebADB relay ready at http://${bound.host}:${bound.port}`);
+    return;
+  }
+
+  if (command === "nodes") {
+    type CliNodeRow = {
+      id: string;
+      name: string;
+      status: string;
+      deviceCount?: number;
+      channels?: Array<{ label: string; status: string; latencyMs?: number }>;
+    };
+    const list: CliNodeRow[] = [];
+    try {
+      const res = await rawFetch(`${url}/api/nodes`);
+      if (res.ok) {
+        const localList = (await res.json()) as CliNodeRow[];
+        list.push(...localList.filter((n) => n.status === "online" || n.id === LOCAL_NODE_ID));
+      }
+    } catch {}
+    const mesh = await getCliMeshClient().catch(() => null);
+    if (mesh) {
+      const peers = mesh.listOnlineNodes();
+      const probed = await Promise.all(
+        peers.map(async (peer): Promise<CliNodeRow> => {
+          const started = Date.now();
+          try {
+            const h = await mesh.request(peer.peerId, "/api/health");
+            const rtt = Date.now() - started;
+            const data = h.json<{ status?: string; deviceCount?: number }>();
+            return {
+              id: peer.peerId,
+              name: peer.name,
+              status: data.status === "ok" ? "online" : "offline",
+              deviceCount: data.deviceCount,
+              channels: [
+                {
+                  label: "Relay",
+                  status: data.status === "ok" ? "online" : "offline",
+                  latencyMs: rtt,
+                },
+              ],
+            };
+          } catch {
+            return {
+              id: peer.peerId,
+              name: peer.name,
+              status: "offline",
+              channels: [{ label: "Relay", status: "offline" }],
+            };
+          }
+        }),
+      );
+      for (const row of probed) {
+        if (!list.some((existing) => existing.id === row.id)) {
+          list.push(row);
+        }
+      }
+    }
+    if (format === "table") {
+      console.log(
+        formatTable(
+          ["ID", "名称", "状态", "设备数", "通道延迟"],
+          list.map((n) => [
+            n.id,
+            n.name,
+            n.status,
+            String(n.deviceCount ?? "-"),
+            (n.channels ?? [])
+              .map((c) =>
+                c.status === "online" && typeof c.latencyMs === "number"
+                  ? `${c.label}:${c.latencyMs}ms`
+                  : `${c.label}:offline`,
+              )
+              .join(" "),
+          ]),
+        ),
+      );
+      return;
+    }
+    printJson(list);
+    return;
+  }
+
+  if (command === "join") {
+    let inviteToken = id ?? "";
+    const code = options.get("code")?.trim().toUpperCase();
+    if (code) {
+      const relayBase = (inviteToken || url).replace(/\/+$/, "");
+      const reachRes = await rawFetch(
+        `${relayBase}/reach/${encodeURIComponent(code)}`,
+      );
+      const reachData = (await reachRes.json().catch(() => ({}))) as {
+        invite?: string;
+        message?: string;
+      };
+      if (!reachRes.ok || !reachData.invite) {
+        throw new Error(reachData.message || "短码无效或已过期");
+      }
+      inviteToken = reachData.invite;
+    }
+    if (!inviteToken) {
+      throw new Error(
+        "用法：awsl-webadb join <webadb-invite:...> 或 awsl-webadb join <relay-url> --code <短码>",
+      );
+    }
+    try {
+      const res = await rawFetch(`${url}/api/mesh/join`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invite: inviteToken }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          (data as { message?: string }).message || `加入失败 (${res.status})`,
+        );
+      }
+      printJson(data);
+      return;
+    } catch {
+      const { createMeshAgent } = await import("../server/mesh/agent");
+      const agent = createMeshAgent({
+        adbHost: process.env.ADB_SERVER_HOST ?? "127.0.0.1",
+        adbPort: Number.parseInt(process.env.ADB_SERVER_PORT ?? "5037", 10),
+        localWebOrigin: url,
+      });
+      const status = await agent.joinNetwork(inviteToken);
+      agent.close();
+      printJson(status);
+      return;
+    }
+  }
+
+  if (command === "approve" || command === "reject") {
+    if (!id) throw new Error(`用法：awsl-webadb ${command} <peerId>`);
+    const res = await rawFetch(
+      `${url}/api/mesh/knocks/${encodeURIComponent(id)}/${command}`,
+      { method: "POST" },
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(
+        (data as { message?: string }).message || `操作失败 (${res.status})`,
+      );
+    }
+    printJson(data);
+    return;
+  }
+
+  if (command === "adb") {
+    const sub = id || "status";
+    if (sub === "status") {
+      const res = await rawFetch(apiUrl("/api/adb/status"));
+      if (!res.ok) throw new Error(`服务返回 ${res.status}`);
+      printJson(await res.json());
+      return;
+    }
+    if (
+      sub === "install" ||
+      sub === "start" ||
+      sub === "upgrade" ||
+      sub === "uninstall"
+    ) {
+      const res = await rawFetch(
+        apiUrl(`/api/adb/${sub}`),
+        { method: "POST" },
+        180_000,
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          (data as { message?: string }).message || `服务返回 ${res.status}`,
+        );
+      }
+      printJson(data);
+      return;
+    }
+    throw new Error("adb 子命令仅支持 status | install | start | upgrade | uninstall");
+  }
+
   if (command === "health") {
     const data = await (await request("", "GET", undefined, "/api/health")).json();
     printJson(data);
     return;
+  }
+
+  if (command === "update-node") {
+    const tarballUrl = options.get("tarball-url")?.trim() || undefined;
+    const restart = !flags.has("no-restart");
+    const res = await rawFetch(
+      apiUrl("/api/node/update"),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tarballUrl, restart }),
+      },
+      180_000,
+    );
+    const data = (await res.json().catch(() => ({}))) as { message?: string };
+    if (!res.ok) {
+      throw new Error(data.message || `更新节点失败 (${res.status})`);
+    }
+    printJson(data);
+    return;
+  }
+
+  if (command === "p2p-debug") {
+    const invite = await loadCliInvite();
+    if (!invite) {
+      throw new Error(
+        "未找到 Mesh 网络配置，请先运行 awsl-webadb join <invite> 或传入 --invite",
+      );
+    }
+    const { runP2pDebug } = await import("./p2p-debug");
+    const report = await runP2pDebug({
+      invite,
+      targetHostNode,
+      timeoutMs: Math.min(requestTimeoutMs, 12_000),
+    });
+    if (format === "table") {
+      console.log(`Relay: ${report.relayUrl}\n`);
+      console.log(
+        formatTable(
+          ["STUN 域名", "解析 IP", "Fake-IP"],
+          report.stunDns.map((s) => [
+            s.host,
+            s.address ?? s.error ?? "-",
+            s.isFakeIp ? "是 (需放行)" : "否",
+          ]),
+        ),
+      );
+      console.log("");
+      console.log(
+        formatTable(
+          ["节点", "P2P", "P2P RTT", "Relay RTT", "ICE 状态"],
+          report.peers.map((p) => [
+            `${p.name} (${p.peerId})`,
+            p.p2pOk ? "直连成功" : "仅 Relay",
+            typeof p.p2pRttMs === "number" ? `${p.p2pRttMs}ms` : "-",
+            typeof p.relayRttMs === "number" ? `${p.relayRttMs}ms` : "-",
+            p.iceStates.join(" -> ") || "-",
+          ]),
+        ),
+      );
+      if (report.recommendations.length > 0) {
+        console.log("\n建议：");
+        for (const rec of report.recommendations) console.log(`- ${rec}`);
+      }
+      process.exit(0);
+    }
+    printJson(report);
+    process.exit(0);
   }
 
   if (command === "doctor") {
@@ -984,9 +1354,21 @@ async function main() {
   printJson(await (await request(path + "/action", "POST", action)).json());
 }
 
+function closeCliMeshClient() {
+  if (cliMeshClient) {
+    cliMeshClient.close();
+    cliMeshClient = null;
+    if (command !== "serve" && command !== "relay") {
+      process.exit(typeof process.exitCode === "number" ? process.exitCode : 0);
+    }
+  }
+}
+
 try {
   await main();
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
+} finally {
+  closeCliMeshClient();
 }
