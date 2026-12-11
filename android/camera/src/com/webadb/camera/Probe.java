@@ -70,6 +70,9 @@ public final class Probe {
         result.put("createVirtualDevicePermission", context.checkPermission(
                 "android.permission.CREATE_VIRTUAL_DEVICE", android.os.Process.myPid(),
                 android.os.Process.myUid()) == PackageManager.PERMISSION_GRANTED);
+        result.put("modifyAudioRoutingPermission", context.checkPermission(
+                "android.permission.MODIFY_AUDIO_ROUTING", android.os.Process.myPid(),
+                android.os.Process.myUid()) == PackageManager.PERMISSION_GRANTED);
         boolean api;
         try {
             Class.forName("android.companion.virtual.camera.VirtualCameraConfig");
@@ -81,6 +84,20 @@ public final class Probe {
             api = false;
         }
         result.put("virtualCameraApi", api);
+        boolean dualMicApi;
+        try {
+            Class.forName("android.media.audiopolicy.AudioPolicy");
+            Class.forName("android.media.audiopolicy.AudioMix");
+            Class<?> mixingRule = Class.forName("android.media.audiopolicy.AudioMixingRule");
+            mixingRule.getField("MIX_ROLE_INJECTOR");
+            mixingRule.getField("RULE_MATCH_AUDIO_SESSION_ID");
+            Class.forName("android.companion.virtual.VirtualDeviceParams$Builder")
+                    .getMethod("setAudioRecordingSessionId", int.class);
+            dualMicApi = true;
+        } catch (ReflectiveOperationException | LinkageError ignored) {
+            dualMicApi = false;
+        }
+        result.put("virtualMicDualRoutingApi", dualMicApi);
         return result;
     }
 

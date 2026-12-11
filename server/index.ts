@@ -1034,7 +1034,11 @@ server.on("upgrade", (request, socket, head) => {
 
   if (url.pathname === "/ws/microphone") {
     microphoneBridge.handleUpgrade(request, socket, head, (webSocket) => {
-      void streamMicrophone(webSocket, url.searchParams.get("sessionId") ?? "");
+      void streamMicrophone(
+        webSocket,
+        url.searchParams.get("sessionId") ?? "",
+        url.searchParams.get("shared") === "1",
+      );
     });
     return;
   }

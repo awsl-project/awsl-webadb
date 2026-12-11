@@ -51,6 +51,7 @@ public final class CameraServer implements AutoCloseable {
     private VirtualCamera back;
     private MicrophoneInput microphone;
     private int microphoneDisplayId;
+    private int recordingSessionId;
     private final int cameraWidth;
     private final int cameraHeight;
     private String associationMac;
@@ -104,8 +105,24 @@ public final class CameraServer implements AutoCloseable {
         VirtualDeviceParams.Builder builder = new VirtualDeviceParams.Builder()
                 .setName("WebADB File Camera")
                 .setLockState(VirtualDeviceParams.LOCK_STATE_ALWAYS_UNLOCKED);
-        builder.setDevicePolicy(VirtualDeviceParams.POLICY_TYPE_CAMERA,
-                VirtualDeviceParams.DEVICE_POLICY_CUSTOM);
+        if (capabilities.optBoolean("virtualCameraApi")) {
+            builder.setDevicePolicy(VirtualDeviceParams.POLICY_TYPE_CAMERA,
+                    VirtualDeviceParams.DEVICE_POLICY_CUSTOM);
+        }
+        recordingSessionId = android.media.AudioManager.AUDIO_SESSION_ID_GENERATE;
+        if (capabilities.optBoolean("virtualMicDualRoutingApi")
+                && capabilities.optBoolean("modifyAudioRoutingPermission")) {
+            android.media.AudioManager audioManager = context.getSystemService(android.media.AudioManager.class);
+            if (audioManager != null) {
+                int generated = audioManager.generateAudioSessionId();
+                if (generated > 0) {
+                    recordingSessionId = generated;
+                    builder.setDevicePolicy(VirtualDeviceParams.POLICY_TYPE_AUDIO,
+                            VirtualDeviceParams.DEVICE_POLICY_CUSTOM);
+                    builder.setAudioRecordingSessionId(recordingSessionId);
+                }
+            }
+        }
         device = context.getSystemService(VirtualDeviceManager.class)
                 .createVirtualDevice(associationId, builder.build());
         if (withCamera) {
@@ -318,6 +335,39 @@ public final class CameraServer implements AutoCloseable {
         for (Surface surface : surfaces.values()) draw(surface);
     }
 
+    private int[] resolveMicrophoneUids(JSONObject request) {
+        java.util.List<Integer> resolved = new java.util.ArrayList<>();
+        org.json.JSONArray uidArray = request.optJSONArray("uids");
+        if (uidArray != null) {
+            for (int i = 0; i < uidArray.length(); i++) {
+                int uid = uidArray.optInt(i, -1);
+                if (uid >= 0) resolved.add(uid);
+            }
+        }
+        org.json.JSONArray packages = request.optJSONArray("packages");
+        if (packages != null) {
+            android.content.pm.PackageManager pm = context.getPackageManager();
+            for (int i = 0; i < packages.length(); i++) {
+                JSONObject item = packages.optJSONObject(i);
+                if (item == null) continue;
+                String packageName = item.optString("packageName", "");
+                int userId = item.optInt("userId", 0);
+                if (packageName.isEmpty() || userId < 0) continue;
+                try {
+                    resolved.add(pm.getPackageUidAsUser(packageName, userId));
+                } catch (Throwable ignored) {
+                    try {
+                        int baseUid = pm.getPackageUid(packageName, 0);
+                        resolved.add(userId * 100_000 + (baseUid % 100_000));
+                    } catch (Throwable ignoredFallback) {}
+                }
+            }
+        }
+        int[] result = new int[resolved.size()];
+        for (int i = 0; i < resolved.size(); i++) result[i] = resolved.get(i);
+        return MicrophoneInput.normalizeUids(result);
+    }
+
     private static void send(OutputStream output, JSONObject event) throws Exception {
         output.write((event.toString() + "\n").getBytes(StandardCharsets.UTF_8));
         output.flush();
@@ -387,25 +437,52 @@ public final class CameraServer implements AutoCloseable {
                         }
                         send(output, new JSONObject().put("type", "displayFrame").put("jpeg", encoded));
                     } else if (request.getString("type").equals("startMicrophone")) {
-                        int id = request.getInt("displayId");
-                        VirtualDisplay target = displays.get(id);
+                        int id = request.optInt("displayId", 0);
+                        VirtualDisplay target = id > 0 ? displays.get(id) : null;
                         String socketName = request.getString("socketName");
-                        if (target == null || !socketName.matches("webadb-mic-[a-f0-9-]{36}"))
+                        boolean wantShared = request.optBoolean("shared", false);
+                        if (!socketName.matches("webadb-mic-[a-f0-9-]{36}")
+                                || ((!wantShared || recordingSessionId <= 0) && target == null))
                             throw new IllegalArgumentException("无效的麦克风会话");
                         stopMicrophone();
+                        int[] uids = resolveMicrophoneUids(request);
                         try {
-                            microphone = new MicrophoneInput(device, target, socketName);
-                            microphoneDisplayId = id;
+                            if (wantShared && recordingSessionId > 0) {
+                                try {
+                                    microphone = new MicrophoneInput(
+                                            device.createContext(),
+                                            displayThread.getLooper(),
+                                            recordingSessionId,
+                                            uids,
+                                            socketName);
+                                    microphoneDisplayId = 0;
+                                } catch (RuntimeException | LinkageError dualError) {
+                                    if (target == null) throw dualError;
+                                    microphone = new MicrophoneInput(device, target, socketName);
+                                    microphoneDisplayId = id;
+                                }
+                            } else {
+                                microphone = new MicrophoneInput(device, target, socketName);
+                                microphoneDisplayId = id;
+                            }
                         } catch (LinkageError error) {
                             throw new IllegalStateException("此 Android 系统不支持虚拟麦克风", error);
                         }
-                        send(output, new JSONObject().put("type", "microphone"));
+                        send(output, new JSONObject().put("type", "microphone")
+                                .put("shared", microphone.isShared()));
+                    } else if (request.getString("type").equals("updateMicrophone")) {
+                        if (microphone != null && microphone.isShared()) {
+                            microphone.updateUids(resolveMicrophoneUids(request));
+                        }
+                        send(output, new JSONObject().put("type", "microphone")
+                                .put("shared", microphone != null && microphone.isShared()));
                     } else if (request.getString("type").equals("stopMicrophone")) {
                         stopMicrophone();
                         send(output, new JSONObject().put("type", "microphone"));
                     } else if (request.getString("type").equals("releaseDisplay")) {
                         int id = request.getInt("displayId");
-                        if (id == microphoneDisplayId) stopMicrophone();
+                        if (microphone != null && !microphone.isShared() && id == microphoneDisplayId)
+                            stopMicrophone();
                         android.hardware.input.VirtualTouchscreen touchscreen = touchscreens.remove(id);
                         if (touchscreen != null) touchscreen.close();
                         VirtualDisplay removed = displays.remove(id);
@@ -419,6 +496,7 @@ public final class CameraServer implements AutoCloseable {
                                 displayTimes.remove(removedReader);
                             }
                         }
+                        if (displays.isEmpty()) stopMicrophone();
                         send(output, new JSONObject().put("type", "released"));
                     } else if (request.getString("type").equals("authorizeCamera")) {
                         String packageName = request.getString("packageName");
