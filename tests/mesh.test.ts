@@ -33,7 +33,11 @@ import {
   encodeMuxFrame,
   encodeRelayPacket,
 } from "../shared/mesh/protocol";
-import { createRelayServer } from "../server/relay";
+import {
+  createClientIpResolver,
+  createRelayServer,
+  normalizeClientIp,
+} from "../server/relay";
 import { createMeshAgent } from "../server/mesh/agent";
 import {
   MeshTunnelClient,
@@ -836,4 +840,248 @@ test("toUpstreamWsUrl keeps query parameters separate from pathname", () => {
   expect(withoutLeadingQ.pathname).toBe("/ws/microphone");
   expect(withoutLeadingQ.searchParams.get("sessionId")).toBe("xyz");
   expect(withoutLeadingQ.searchParams.get("stale")).toBeNull();
+});
+
+test("createClientIpResolver enforces trusted proxies and safely walks multi-hop X-Forwarded-For", () => {
+  // 1. Default (no trusted proxies): ignores forged X-Forwarded-For and normalizes IPv4-mapped IPv6
+  const directOnly = createClientIpResolver([]);
+  expect(
+    directOnly.resolveClientIp({
+      socket: { remoteAddress: "::ffff:198.51.100.5" },
+      headers: { "x-forwarded-for": "203.0.113.10" },
+    }),
+  ).toBe("198.51.100.5");
+
+  // 2. Configured trusted proxies (IPv4, IPv6, CIDR)
+  const withProxies = createClientIpResolver([
+    "127.0.0.1",
+    "::1",
+    "10.0.0.0/8",
+    "fd00::/8",
+  ]);
+
+  // Untrusted direct peer cannot spoof X-Forwarded-For
+  expect(
+    withProxies.resolveClientIp({
+      socket: { remoteAddress: "192.0.2.50" },
+      headers: { "x-forwarded-for": "203.0.113.10" },
+    }),
+  ).toBe("192.0.2.50");
+
+  // Single trusted proxy forwards real client IP
+  expect(
+    withProxies.resolveClientIp({
+      socket: { remoteAddress: "::ffff:127.0.0.1" },
+      headers: { "x-forwarded-for": "203.0.113.10" },
+    }),
+  ).toBe("203.0.113.10");
+
+  // Multi-hop with client-forged leftmost prefix: walks right-to-left past trusted 10.0.0.5
+  expect(
+    withProxies.resolveClientIp({
+      socket: { remoteAddress: "127.0.0.1" },
+      headers: { "x-forwarded-for": "198.51.100.99, 203.0.113.10, 10.0.0.5" },
+    }),
+  ).toBe("203.0.113.10");
+
+  // IPv6 trusted proxy CIDR + canonical IPv6 client normalization
+  expect(
+    withProxies.resolveClientIp({
+      socket: { remoteAddress: "fd12::1" },
+      headers: { "x-forwarded-for": "2001:0db8:0000:0000:0000:0000:0000:0001" },
+    }),
+  ).toBe("2001:db8::1");
+  expect(normalizeClientIp("0000:0000:0000:0000:0000:0000:0000:0001")).toBe("::1");
+
+  // Missing, blank, or malformed/trailing-comma X-Forwarded-For falls back safely
+  expect(
+    withProxies.resolveClientIp({
+      socket: { remoteAddress: "127.0.0.1" },
+      headers: {},
+    }),
+  ).toBe("127.0.0.1");
+  expect(
+    withProxies.resolveClientIp({
+      socket: { remoteAddress: "127.0.0.1" },
+      headers: { "x-forwarded-for": "   " },
+    }),
+  ).toBe("127.0.0.1");
+  expect(
+    withProxies.resolveClientIp({
+      socket: { remoteAddress: "127.0.0.1" },
+      headers: { "x-forwarded-for": "203.0.113.10, not-an-ip" },
+    }),
+  ).toBe("127.0.0.1");
+  expect(
+    withProxies.resolveClientIp({
+      socket: { remoteAddress: "127.0.0.1" },
+      headers: { "x-forwarded-for": "203.0.113.10, " },
+    }),
+  ).toBe("127.0.0.1");
+
+  // Invalid CIDR config fails fast
+  expect(() => createClientIpResolver(["not-an-ip"])).toThrow();
+  expect(() => createClientIpResolver(["10.0.0.0/33"])).toThrow();
+});
+
+test("Self-hosted Relay unifies HTTP /nearby and WS registration IP resolution with trusted proxies", async () => {
+  const keypair = await generateEcdhKeypair();
+
+  const registerWsNode = async (
+    port: number,
+    nodeId: string,
+    name: string,
+    headers?: Record<string, string>,
+  ) => {
+    const ws = new NodeWebSocket(`ws://127.0.0.1:${port}/ws?network=lan`, {
+      headers,
+    });
+    await new Promise<void>((resolveOpen, rejectOpen) => {
+      ws.once("open", () => resolveOpen());
+      ws.once("error", rejectOpen);
+    });
+    const registered = new Promise<void>((resolveReg) => {
+      ws.on("message", (data) => {
+        if (String(data).includes('"type":"registered"')) resolveReg();
+      });
+    });
+    ws.send(
+      JSON.stringify({
+        type: "register",
+        networkId: "lan",
+        peerId: nodeId,
+        role: "node",
+        name,
+        pubKey: keypair.publicKeyJwk,
+      }),
+    );
+    await registered;
+    return ws;
+  };
+
+  // A. Direct / unconfigured trustedProxies: forged X-Forwarded-For is ignored on both WS and HTTP
+  const directRelay = createRelayServer({
+    host: "127.0.0.1",
+    port: 0,
+    trustedProxies: [],
+  });
+  const directBound = await directRelay.listen();
+  // Seed a remote-IP node directly in hub to verify a direct client cannot spoof its IP via /nearby
+  const foreignSock: RelaySocket = {
+    sendText: () => {},
+    sendBinary: () => {},
+    close: () => {},
+  };
+  directRelay.hub.setSocketIp(foreignSock, "203.0.113.10");
+  directRelay.hub.handleText(
+    foreignSock,
+    JSON.stringify({
+      type: "register",
+      networkId: "lan",
+      peerId: "foreign-node",
+      role: "node",
+      name: "Foreign Node",
+      pubKey: keypair.publicKeyJwk,
+    }),
+  );
+
+  const directWs = await registerWsNode(directBound.port, "direct-node", "Direct Node", {
+    "X-Forwarded-For": "203.0.113.10",
+  });
+  try {
+    // WS registration must NOT have been placed under forged IP 203.0.113.10
+    expect(
+      directRelay.hub.listNearbyNodes("203.0.113.10").map((n) => n.nodeId),
+    ).toEqual(["foreign-node"]);
+    expect(
+      directRelay.hub.listNearbyNodes("127.0.0.1").map((n) => n.nodeId),
+    ).toEqual(["direct-node"]);
+
+    // HTTP /nearby with forged X-Forwarded-For must NOT discover foreign-node
+    const spoofedRes = await fetch(`http://127.0.0.1:${directBound.port}/nearby`, {
+      headers: { "X-Forwarded-For": "203.0.113.10" },
+    });
+    const spoofedBody = (await spoofedRes.json()) as {
+      nodes: Array<{ nodeId: string }>;
+    };
+    expect(spoofedBody.nodes.map((n) => n.nodeId)).toEqual(["direct-node"]);
+  } finally {
+    directWs.close();
+    await directRelay.close();
+  }
+
+  // B. Untrusted proxy configured (only 10.0.0.0/8 trusted; direct 127.0.0.1 is NOT trusted)
+  const untrustedRelay = createRelayServer({
+    host: "127.0.0.1",
+    port: 0,
+    trustedProxies: ["10.0.0.0/8"],
+  });
+  const untrustedBound = await untrustedRelay.listen();
+  const untrustedWs = await registerWsNode(
+    untrustedBound.port,
+    "untrusted-node",
+    "Untrusted Peer Node",
+    { "X-Forwarded-For": "203.0.113.20" },
+  );
+  try {
+    expect(untrustedRelay.hub.listNearbyNodes("203.0.113.20")).toEqual([]);
+    expect(
+      untrustedRelay.hub.listNearbyNodes("127.0.0.1").map((n) => n.nodeId),
+    ).toEqual(["untrusted-node"]);
+  } finally {
+    untrustedWs.close();
+    await untrustedRelay.close();
+  }
+
+  // C. Trusted proxy configured (127.0.0.1 + 10.0.0.0/8): multi-hop XFF works safely across WS & HTTP
+  const proxiedRelay = createRelayServer({
+    host: "127.0.0.1",
+    port: 0,
+    trustedProxies: ["127.0.0.1", "10.0.0.0/8"],
+  });
+  const proxiedBound = await proxiedRelay.listen();
+  const proxiedWs = await registerWsNode(
+    proxiedBound.port,
+    "proxied-node",
+    "Proxied Node",
+    {
+      // Client spoofed 198.51.100.99; real client is 203.0.113.30 behind trusted hop 10.0.0.4
+      "X-Forwarded-For": "198.51.100.99, 203.0.113.30, 10.0.0.4",
+    },
+  );
+  try {
+    // Matching real client IP discovers the node
+    const matchRes = await fetch(`http://127.0.0.1:${proxiedBound.port}/nearby`, {
+      headers: { "X-Forwarded-For": "203.0.113.30" },
+    });
+    const matchBody = (await matchRes.json()) as {
+      nodes: Array<{ nodeId: string }>;
+    };
+    expect(matchBody.nodes.map((n) => n.nodeId)).toEqual(["proxied-node"]);
+
+    // Forged leftmost IP does NOT match
+    const forgedLeftRes = await fetch(`http://127.0.0.1:${proxiedBound.port}/nearby`, {
+      headers: { "X-Forwarded-For": "198.51.100.99" },
+    });
+    const forgedLeftBody = (await forgedLeftRes.json()) as { nodes: unknown[] };
+    expect(forgedLeftBody.nodes).toEqual([]);
+
+    // Different client IP does NOT match
+    const otherRes = await fetch(`http://127.0.0.1:${proxiedBound.port}/nearby`, {
+      headers: { "X-Forwarded-For": "198.51.100.50" },
+    });
+    const otherBody = (await otherRes.json()) as { nodes: unknown[] };
+    expect(otherBody.nodes).toEqual([]);
+
+    // Missing or invalid X-Forwarded-For falls back to 127.0.0.1 and does NOT leak 203.0.113.30's node
+    const missingRes = await fetch(`http://127.0.0.1:${proxiedBound.port}/nearby`);
+    expect(((await missingRes.json()) as { nodes: unknown[] }).nodes).toEqual([]);
+    const invalidRes = await fetch(`http://127.0.0.1:${proxiedBound.port}/nearby`, {
+      headers: { "X-Forwarded-For": "203.0.113.30, invalid-hop" },
+    });
+    expect(((await invalidRes.json()) as { nodes: unknown[] }).nodes).toEqual([]);
+  } finally {
+    proxiedWs.close();
+    await proxiedRelay.close();
+  }
 });

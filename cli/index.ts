@@ -440,8 +440,15 @@ async function main() {
     const staticDir = options.get("static-dir")
       ? resolve(options.get("static-dir")!)
       : undefined;
+    const trustedProxies = options.has("trusted-proxies")
+      ? options
+          .get("trusted-proxies")!
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined;
     const { createRelayServer } = await import("../server/relay");
-    const relay = createRelayServer({ host, port, staticDir });
+    const relay = createRelayServer({ host, port, staticDir, trustedProxies });
     const bound = await relay.listen();
     console.log(`WebADB relay ready at http://${bound.host}:${bound.port}`);
     return;
