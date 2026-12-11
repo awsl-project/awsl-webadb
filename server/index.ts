@@ -151,6 +151,7 @@ app.use("/api", (request, response, next) => {
 });
 
 const adbManager = createAdbManager({
+  adbPort,
   checkServerRunning: async () => {
     await adbClient.getVersion();
     return true;
@@ -320,13 +321,17 @@ app.post("/api/mesh/join", express.json({ limit: "8kb" }), async (req, res) => {
       .json({ message: error instanceof Error ? error.message : String(error) });
   }
 });
-app.post("/api/mesh/knocks/:peerId/approve", async (req, res) => {
+app.post("/api/mesh/knocks/:peerId/approve", express.json({ limit: "2kb" }), async (req, res) => {
   try {
-    res.json(await meshAgent.approveKnock(req.params.peerId));
+    const sasCode =
+      typeof req.body?.sasCode === "string" && req.body.sasCode.trim()
+        ? req.body.sasCode.trim()
+        : undefined;
+    res.json(await meshAgent.approveKnock(req.params.peerId, sasCode));
   } catch (error) {
-    res
-      .status(400)
-      .json({ message: error instanceof Error ? error.message : String(error) });
+    const message = error instanceof Error ? error.message : String(error);
+    const status = message.includes("验证码不匹配") ? 409 : 400;
+    res.status(status).json({ message });
   }
 });
 app.post("/api/mesh/knocks/:peerId/reject", async (req, res) => {

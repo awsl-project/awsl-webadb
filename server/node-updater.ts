@@ -8,7 +8,23 @@ import { promisify } from "node:util";
 import { version as pkgVersion } from "../package.json";
 
 const execFileAsync = promisify(execFile);
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const MODULE_PATH = fileURLToPath(import.meta.url);
+const IS_STANDALONE_BINARY =
+  MODULE_PATH.startsWith("/$bunfs") || MODULE_PATH.includes("/$bunfs/");
+const REPO_ROOT = IS_STANDALONE_BINARY
+  ? ""
+  : resolve(dirname(MODULE_PATH), "..");
+
+function isSupervisedProcess(): boolean {
+  return Boolean(
+    process.env.WEBADB_SUPERVISED === "1" ||
+      process.env.LAUNCH_JOB_LABEL ||
+      process.env.INVOCATION_ID ||
+      process.env.PM2_HOME ||
+      process.env.CONTAINER ||
+      existsSync("/.dockerenv"),
+  );
+}
 
 export interface NodeVersionInfo {
   version: string;
@@ -43,7 +59,8 @@ async function tryExec(
 }
 
 export async function getNodeVersionInfo(): Promise<NodeVersionInfo> {
-  const isGit = existsSync(join(REPO_ROOT, ".git"));
+  const hasSourceDir = !IS_STANDALONE_BINARY && Boolean(REPO_ROOT) && existsSync(join(REPO_ROOT, "package.json"));
+  const isGit = hasSourceDir && existsSync(join(REPO_ROOT, ".git"));
   let gitCommit: string | undefined;
   let gitBranch: string | undefined;
   if (isGit) {
@@ -63,8 +80,8 @@ export async function getNodeVersionInfo(): Promise<NodeVersionInfo> {
     version: pkgVersion,
     gitCommit,
     gitBranch,
-    canSelfUpdate: true,
-    updateMethod: isGit ? "git" : "tarball",
+    canSelfUpdate: hasSourceDir,
+    updateMethod: isGit ? "git" : hasSourceDir ? "tarball" : "none",
     runtime,
   };
 }
@@ -85,9 +102,15 @@ export async function runNodeSelfUpdate(options?: {
   if (updateInFlight) {
     throw new Error("节点正在更新中，请稍候");
   }
+  const before = await getNodeVersionInfo();
+  if (!before.canSelfUpdate) {
+    throw new Error(
+      "当前为独立二进制程序，请通过 Homebrew (brew upgrade awsl-webadb) 或重新下载最新发行版进行更新",
+    );
+  }
   updateInFlight = true;
+  let restartScheduled = false;
   try {
-    const before = await getNodeVersionInfo();
     let method: "git" | "tarball" = "git";
     let output = "";
 
@@ -156,10 +179,23 @@ export async function runNodeSelfUpdate(options?: {
       );
     }
 
+    // Rebuild production web assets after source & dependency update
+    const buildResult = hasBun
+      ? await tryExec("bun", ["run", "build"], REPO_ROOT, 120_000)
+      : await tryExec("npm", ["run", "build"], REPO_ROOT, 120_000);
+    if (!buildResult.ok) {
+      const detail = buildResult.stderr || buildResult.stdout || "退出码非 0";
+      throw new Error(
+        `源码和依赖已更新，但前端构建失败（已跳过自动重启）：${detail}`,
+      );
+    }
+
     const after = await getNodeVersionInfo();
-    const restarting = options?.restart !== false;
+    const supervised = isSupervisedProcess();
+    const restarting = options?.restart !== false && supervised;
     if (restarting) {
-      // Allow HTTP/Mesh response to flush before exiting so launchd/systemd restarts us cleanly
+      restartScheduled = true;
+      // Allow HTTP/Mesh response to flush before exiting so launchd/systemd/Docker restarts us cleanly
       setTimeout(() => process.exit(0), 600);
     }
 
@@ -169,9 +205,14 @@ export async function runNodeSelfUpdate(options?: {
       previousCommit: before.gitCommit,
       currentCommit: after.gitCommit,
       restarting,
-      output,
+      output:
+        options?.restart !== false && !supervised
+          ? `${output}\n（当前非守护进程模式，未自动退出，请手动重启服务以加载新版本）`
+          : output,
     };
   } finally {
-    updateInFlight = false;
+    if (!restartScheduled) {
+      updateInFlight = false;
+    }
   }
 }

@@ -1206,12 +1206,15 @@ export function createMeshAgent(options: {
     return getStatus();
   }
 
-  async function approveKnock(peerId: string) {
+  async function approveKnock(peerId: string, expectedSasCode?: string) {
     const id = await ensureIdentity();
     pruneKnocks();
     const knock = pendingKnocks.get(peerId);
     if (!knock) {
       throw new Error("未找到该配对请求或已过期");
+    }
+    if (expectedSasCode && knock.sasCode !== expectedSasCode) {
+      throw new Error("配对请求已更新，验证码不匹配，请重新核对 6 位验证码");
     }
     if (!roster || roster.networkId !== id.networkId) {
       roster = new MeshRoster(id.networkId);

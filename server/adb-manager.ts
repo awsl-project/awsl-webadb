@@ -148,13 +148,25 @@ async function classifySource(binaryPath: string): Promise<AdbSource> {
 
 export function createAdbManager(options: {
   checkServerRunning: () => Promise<boolean>;
+  adbPort?: number;
 }) {
+  const adbPort = options.adbPort ?? 5037;
+  const adbServerArgs = (cmd: "start-server" | "kill-server") =>
+    adbPort !== 5037 ? ["-P", String(adbPort), cmd] : [cmd];
+
+  function isManagedPlatformSupported(): boolean {
+    if (!PLATFORM_TOOLS_URLS[process.platform]) return false;
+    // Official Google Linux platform-tools ZIP only ships x86_64 binaries.
+    if (process.platform === "linux" && process.arch !== "x64") return false;
+    return true;
+  }
+
   let activeTask: Promise<AdbEnvironmentInfo> | null = null;
   let brewOutdatedCache: { outdated: boolean; checkedAt: number } | null = null;
   let managedUpToDate = false;
   const OUTDATED_TTL_MS = 10 * 60 * 1000;
 
-  async function isBrewCaskOutdated(brew: string): Promise<boolean> {
+  async function isBrewCaskOutdated(brew: string): Promise<boolean | null> {
     if (
       brewOutdatedCache &&
       Date.now() - brewOutdatedCache.checkedAt < OUTDATED_TTL_MS
@@ -171,8 +183,14 @@ export function createAdbManager(options: {
       const outdated = stdout.trim().length > 0;
       brewOutdatedCache = { outdated, checkedAt: Date.now() };
       return outdated;
-    } catch {
-      return false;
+    } catch (error) {
+      const err = error as { code?: number | string; stdout?: string };
+      // Homebrew exits with code 1 when the named cask IS outdated and prints its name to stdout.
+      if (err.code === 1 && typeof err.stdout === "string" && err.stdout.trim().length > 0) {
+        brewOutdatedCache = { outdated: true, checkedAt: Date.now() };
+        return true;
+      }
+      return null;
     }
   }
 
@@ -207,7 +225,7 @@ export function createAdbManager(options: {
         installed: false,
         source: "none",
         serverRunning,
-        canInstall: true,
+        canInstall: Boolean(brew) || isManagedPlatformSupported(),
         canUpgrade: false,
         canUninstall: false,
         preferredInstaller,
@@ -233,14 +251,16 @@ export function createAdbManager(options: {
     }
 
     let canUpgrade = false;
-    let upToDate = false;
+    let upToDate: boolean | undefined = undefined;
     if (primary.source === "homebrew" && brew) {
       const outdated = await isBrewCaskOutdated(brew);
-      canUpgrade = outdated;
-      upToDate = !outdated;
+      if (outdated !== null) {
+        canUpgrade = outdated;
+        upToDate = !outdated;
+      }
     } else if (primary.source === "managed") {
-      canUpgrade = !managedUpToDate;
-      upToDate = managedUpToDate;
+      canUpgrade = isManagedPlatformSupported();
+      upToDate = managedUpToDate ? true : undefined;
     }
 
     const canUninstall =
@@ -278,10 +298,12 @@ export function createAdbManager(options: {
   }
 
   async function installManagedPlatformTools() {
-    const downloadUrl = PLATFORM_TOOLS_URLS[process.platform];
-    if (!downloadUrl) {
-      throw new Error(`暂不支持自动安装 ${process.platform} 平台的 ADB`);
+    if (!isManagedPlatformSupported()) {
+      throw new Error(
+        `暂不支持自动安装 ${process.platform}/${process.arch} 平台的托管 ADB，请通过系统包管理器安装 android-tools`,
+      );
     }
+    const downloadUrl = PLATFORM_TOOLS_URLS[process.platform]!;
     const tmpRoot = join(appDataDirectory(), "tmp", `adb-${Date.now()}`);
     const zipPath = join(tmpRoot, "platform-tools.zip");
     const extractDir = join(tmpRoot, "extract");
@@ -306,14 +328,16 @@ export function createAdbManager(options: {
       const targetDir = managedPlatformToolsDir();
       const adbBin = managedAdbPath();
       if (existsSync(adbBin)) {
-        await runCommand(adbBin, ["kill-server"], 5_000).catch(() => undefined);
+        await runCommand(adbBin, adbServerArgs("kill-server"), 5_000).catch(
+          () => undefined,
+        );
       }
       await rm(targetDir, { recursive: true, force: true });
       await rename(extractedDir, targetDir);
       if (process.platform !== "win32") {
         await chmod(adbBin, 0o755);
       }
-      await runCommand(adbBin, ["start-server"], 15_000);
+      await runCommand(adbBin, adbServerArgs("start-server"), 15_000);
     } finally {
       await rm(tmpRoot, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -325,7 +349,7 @@ export function createAdbManager(options: {
       if (!info.installed || !info.binaryPath) {
         throw new Error("尚未安装 ADB，请先安装");
       }
-      await runCommand(info.binaryPath, ["start-server"], 15_000);
+      await runCommand(info.binaryPath, adbServerArgs("start-server"), 15_000);
       return detect();
     });
   }
@@ -349,9 +373,11 @@ export function createAdbManager(options: {
         brewOutdatedCache = { outdated: false, checkedAt: Date.now() };
         const after = await detect();
         if (after.binaryPath) {
-          await runCommand(after.binaryPath, ["start-server"], 15_000).catch(
-            () => undefined,
-          );
+          await runCommand(
+            after.binaryPath,
+            adbServerArgs("start-server"),
+            15_000,
+          ).catch(() => undefined);
         }
         return detect();
       }
@@ -371,21 +397,35 @@ export function createAdbManager(options: {
       if (info.source === "homebrew") {
         const brew = findBrewBinary();
         if (!brew) throw new Error("未找到 Homebrew");
-        await runCommand(info.binaryPath, ["kill-server"], 5_000).catch(
-          () => undefined,
-        );
         await runCommand(
-          brew,
-          ["upgrade", "--cask", "android-platform-tools"],
-          180_000,
-          { HOMEBREW_NO_AUTO_UPDATE: "1" },
+          info.binaryPath,
+          adbServerArgs("kill-server"),
+          5_000,
         ).catch(() => undefined);
+        try {
+          await runCommand(
+            brew,
+            ["upgrade", "--cask", "android-platform-tools"],
+            180_000,
+            { HOMEBREW_NO_AUTO_UPDATE: "1" },
+          );
+        } catch (upgradeErr) {
+          // Best-effort restore of the existing ADB daemon, then propagate the upgrade failure.
+          await runCommand(
+            info.binaryPath,
+            adbServerArgs("start-server"),
+            15_000,
+          ).catch(() => undefined);
+          throw upgradeErr;
+        }
         brewOutdatedCache = { outdated: false, checkedAt: Date.now() };
         const after = await detect();
         if (after.binaryPath) {
-          await runCommand(after.binaryPath, ["start-server"], 15_000).catch(
-            () => undefined,
-          );
+          await runCommand(
+            after.binaryPath,
+            adbServerArgs("start-server"),
+            15_000,
+          ).catch(() => undefined);
         }
         return detect();
       }
@@ -409,7 +449,7 @@ export function createAdbManager(options: {
       if (info.source === "homebrew") {
         const brew = findBrewBinary();
         if (!brew) throw new Error("未找到 Homebrew");
-        await runCommand(info.binaryPath, ["kill-server"], 5_000).catch(
+        await runCommand(info.binaryPath, adbServerArgs("kill-server"), 5_000).catch(
           () => undefined,
         );
         await runCommand(
@@ -422,7 +462,7 @@ export function createAdbManager(options: {
         return detect();
       }
       if (info.source === "managed") {
-        await runCommand(info.binaryPath, ["kill-server"], 5_000).catch(
+        await runCommand(info.binaryPath, adbServerArgs("kill-server"), 5_000).catch(
           () => undefined,
         );
         await rm(managedPlatformToolsDir(), { recursive: true, force: true });
