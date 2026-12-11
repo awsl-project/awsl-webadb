@@ -17,6 +17,13 @@ import {
   verifyInviteProof,
 } from "../shared/mesh/crypto";
 import {
+  MeshRoster,
+  generateSigningKeypair,
+  signRosterRecord,
+} from "../shared/mesh/roster";
+import { RelayHub, type RelaySocket } from "../shared/mesh/relay-room";
+import { parseCliArgs } from "../cli/helpers";
+import {
   MUX_FLAG_DATA,
   MUX_KIND_ADB,
   decodeMuxFrame,
@@ -172,6 +179,51 @@ test("End-to-end Relay + MeshAgent + MeshTunnelClient proxies E2EE HTTP and ADB 
     const { value } = await reader.read();
     expect(new TextDecoder().decode(value)).toBe("OKAY:000chost:version");
     await conn.close();
+
+    // Concurrent multi-chunk (>15,800 B) control requests must not interleave chunks
+    const payloadA = "A".repeat(24_000);
+    const payloadB = "B".repeat(24_000);
+    localApp.post("/api/echo", express.text({ type: "*/*", limit: "1mb" }), (req, res) => {
+      res.type("text/plain").send(String(req.body));
+    });
+    const [resA, resB] = await Promise.all([
+      client.request(status.nodeId, "/api/echo", {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: payloadA,
+      }),
+      client.request(status.nodeId, "/api/echo", {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: payloadB,
+      }),
+    ]);
+    expect(resA.status).toBe(200);
+    expect(resB.status).toBe(200);
+    expect(new TextDecoder().decode(resA.body)).toBe(payloadA);
+    expect(new TextDecoder().decode(resB.body)).toBe(payloadB);
+
+    // Reconnecting with the same long-term clientId/keypair succeeds with fresh session keys
+    client.close();
+    await client.connect(5_000);
+    const afterReconnect = await client.request(status.nodeId, "/api/health");
+    expect(afterReconnect.status).toBe(200);
+    expect(afterReconnect.json()).toEqual({ status: "ok", deviceCount: 3 });
+
+    // Mismatched invited nodePubKey must be rejected before establishing a session
+    const fakeKeypair = await generateEcdhKeypair();
+    const badClient = new MeshTunnelClient({
+      invite: { ...invite, nodePubKey: fakeKeypair.publicKeyJwk },
+      wsFactory: (url) => new NodeWebSocket(url) as unknown as MeshWebSocketLike,
+    });
+    try {
+      await badClient.connect(5_000);
+      await expect(
+        badClient.request(status.nodeId, "/api/health"),
+      ).rejects.toThrow(/公钥/);
+    } finally {
+      badClient.close();
+    }
   } finally {
     client.close();
     agent.close();
@@ -182,4 +234,74 @@ test("End-to-end Relay + MeshAgent + MeshTunnelClient proxies E2EE HTTP and ADB 
     else process.env.WEBADB_DATA_DIR = prevDir;
     await rm(dataDir, { recursive: true, force: true });
   }
+});
+
+test("MeshRoster prevents same-seq grant from overwriting revoke and rejects malformed RelayRoom control frames", async () => {
+  const signing = await generateSigningKeypair();
+  const roster = new MeshRoster("net-test");
+
+  const revokeRec = await signRosterRecord(
+    {
+      v: 1,
+      kind: "revoke",
+      networkId: "net-test",
+      seq: 5,
+      peerId: "cli-1",
+      role: "client",
+      name: "cli-1",
+      issuedAt: Date.now(),
+      issuedBy: "node-1",
+      issuerPubKey: signing.publicKeyJwk,
+    },
+    signing.privateKeyJwk,
+  );
+  const sameSeqGrant = await signRosterRecord(
+    {
+      v: 1,
+      kind: "grant",
+      networkId: "net-test",
+      seq: 5,
+      peerId: "cli-1",
+      role: "client",
+      name: "cli-1",
+      issuedAt: Date.now(),
+      issuedBy: "node-1",
+      issuerPubKey: signing.publicKeyJwk,
+    },
+    signing.privateKeyJwk,
+  );
+  expect(await roster.apply(revokeRec)).toBe(true);
+  expect(roster.isRevoked("cli-1")).toBe(true);
+  expect(await roster.apply(sameSeqGrant)).toBe(true);
+  expect(roster.isRevoked("cli-1")).toBe(true);
+  expect(roster.isGranted("cli-1")).toBe(false);
+
+  // RelayRoom must validate non-object JSON and non-string register fields without throwing
+  const room = new RelayHub();
+  const errors: string[] = [];
+  const fakeSocket: RelaySocket = {
+    sendText: (text) => errors.push(text),
+    sendBinary: () => undefined,
+    close: () => undefined,
+  };
+  expect(() => room.handleText(fakeSocket, "null")).not.toThrow();
+  expect(() => room.handleText(fakeSocket, "123")).not.toThrow();
+  expect(() =>
+    room.handleText(
+      fakeSocket,
+      JSON.stringify({
+        type: "register",
+        networkId: "net-1",
+        peerId: "p-1",
+        role: "client",
+        name: 12345,
+        pubKey: { kty: "EC" },
+      }),
+    ),
+  ).not.toThrow();
+  expect(errors.length).toBe(3);
+
+  // CLI --no-restart boolean flag
+  const parsed = parseCliArgs(["update-node", "--no-restart"]);
+  expect(parsed.flags.has("no-restart")).toBe(true);
 });

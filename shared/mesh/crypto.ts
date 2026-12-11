@@ -122,6 +122,84 @@ export async function signInviteProof(
   return toBase64Url(new Uint8Array(sig));
 }
 
+export function sameEcPublicKey(
+  a: JsonWebKey | undefined | null,
+  b: JsonWebKey | undefined | null,
+): boolean {
+  if (!a || !b) return false;
+  return (
+    a.kty === b.kty &&
+    a.crv === b.crv &&
+    typeof a.x === "string" &&
+    a.x.length > 0 &&
+    a.x === b.x &&
+    typeof a.y === "string" &&
+    a.y.length > 0 &&
+    a.y === b.y
+  );
+}
+
+function canonicalEcPubKey(jwk: JsonWebKey): string {
+  return JSON.stringify({
+    kty: jwk.kty ?? "",
+    crv: jwk.crv ?? "",
+    x: jwk.x ?? "",
+    y: jwk.y ?? "",
+  });
+}
+
+export async function signHandshakeAckProof(
+  secret: string,
+  networkId: string,
+  nodeId: string,
+  nodePubKey: JsonWebKey,
+  clientNonce: string,
+  nodeNonce: string,
+): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await subtle.sign(
+    "HMAC",
+    key,
+    enc.encode(
+      `ack-v1:${networkId}:${nodeId}:${canonicalEcPubKey(nodePubKey)}:${clientNonce}:${nodeNonce}`,
+    ),
+  );
+  return toBase64Url(new Uint8Array(sig));
+}
+
+export async function verifyHandshakeAckProof(
+  secret: string,
+  networkId: string,
+  nodeId: string,
+  nodePubKey: JsonWebKey,
+  clientNonce: string,
+  nodeNonce: string,
+  proof: string,
+): Promise<boolean> {
+  if (!proof || !clientNonce || !nodeNonce) return false;
+  const expected = await signHandshakeAckProof(
+    secret,
+    networkId,
+    nodeId,
+    nodePubKey,
+    clientNonce,
+    nodeNonce,
+  );
+  if (expected.length !== proof.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) {
+    diff |= expected.charCodeAt(i) ^ proof.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
 export async function verifyInviteProof(
   secret: string,
   networkId: string,

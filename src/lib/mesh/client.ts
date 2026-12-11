@@ -7,7 +7,9 @@ import {
   deriveSessionKey,
   generateEcdhKeypair,
   randomId,
+  sameEcPublicKey,
   signInviteProof,
+  verifyHandshakeAckProof,
   type ExportedKeypair,
   type InvitePayload,
 } from "../../../shared/mesh/crypto";
@@ -259,6 +261,7 @@ interface NodeTunnelSession {
     }
   >;
   sendChain: Promise<unknown>;
+  ctrlSendChain: Promise<unknown>;
   p2pRecvChain: Promise<unknown>;
   ctrlChunks: Uint8Array[];
   ctrlBytes: number;
@@ -295,6 +298,7 @@ export class MeshTunnelClient {
   private ws: MeshWebSocketLike | null = null;
   private activeRelayUrl = "";
   private closed = false;
+  private connectEpoch = 0;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
@@ -312,6 +316,10 @@ export class MeshTunnelClient {
       resolve: (session: NodeTunnelSession) => void;
       reject: (err: Error) => void;
       timer: ReturnType<typeof setTimeout>;
+      clientNonce: string;
+      epoch: number;
+      cancelled: boolean;
+      deriving: boolean;
     }
   >();
   private readonly pendingKnocks = new Map<
@@ -359,6 +367,7 @@ export class MeshTunnelClient {
 
   async connect(timeoutMs = 10_000): Promise<string> {
     this.closed = false;
+    const epoch = ++this.connectEpoch;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -366,10 +375,17 @@ export class MeshTunnelClient {
     if (!this.keypair) {
       this.keypair = await generateEcdhKeypair();
     }
+    if (this.closed || this.connectEpoch !== epoch) {
+      throw new Error("Client closed");
+    }
     const relays = this.invite.relays;
     if (!relays.length) throw new Error("邀请链接中未包含 Relay 地址");
 
     const winner = await this.raceRelays(relays, timeoutMs);
+    if (this.closed || this.connectEpoch !== epoch) {
+      winner.ws.close(1000, "Client closed");
+      throw new Error("Client closed");
+    }
     this.attachRelaySocket(winner.relayUrl, winner.ws, winner.initialPeers);
     return this.activeRelayUrl;
   }
@@ -428,14 +444,15 @@ export class MeshTunnelClient {
 
   private scheduleReconnect() {
     if (this.closed || this.reconnectTimer) return;
+    const epoch = this.connectEpoch;
     const delay = Math.min(15_000, 1_000 * 2 ** this.reconnectAttempt);
     this.reconnectAttempt = Math.min(this.reconnectAttempt + 1, 5);
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      if (this.closed) return;
+      if (this.closed || this.connectEpoch !== epoch) return;
       void this.raceRelays(this.invite.relays, 10_000)
         .then((winner) => {
-          if (this.closed) {
+          if (this.closed || this.connectEpoch !== epoch) {
             winner.ws.close(1000, "Client closed");
             return;
           }
@@ -446,7 +463,9 @@ export class MeshTunnelClient {
           );
         })
         .catch(() => {
-          if (!this.closed) this.scheduleReconnect();
+          if (!this.closed && this.connectEpoch === epoch) {
+            this.scheduleReconnect();
+          }
         });
     }, delay);
   }
@@ -601,48 +620,109 @@ export class MeshTunnelClient {
       return;
     }
     if (msg.type === "handshake-ack" && msg.fromPeerId) {
-      const pending = this.pendingHandshakes.get(msg.fromPeerId);
-      if (!pending) return;
-      this.pendingHandshakes.delete(msg.fromPeerId);
-      clearTimeout(pending.timer);
+      const nodeId = msg.fromPeerId;
+      const pending = this.pendingHandshakes.get(nodeId);
+      if (!pending || pending.deriving || pending.cancelled) return;
+      if (msg.clientNonce && msg.clientNonce !== pending.clientNonce) return;
       if (!msg.ok) {
+        this.pendingHandshakes.delete(nodeId);
+        clearTimeout(pending.timer);
         pending.reject(new Error(msg.error || "物理机拒绝握手"));
         return;
       }
-      const nodeId = msg.fromPeerId;
-      void Promise.all([
-        deriveSessionKey(
-          this.keypair!.privateKeyJwk,
-          msg.pubKey,
-          `${this.invite.networkId}:${this.clientId}:${nodeId}`,
-        ),
-        deriveSessionKey(
-          this.keypair!.privateKeyJwk,
-          msg.pubKey,
-          `${this.invite.networkId}:${this.clientId}:${nodeId}:p2p`,
-        ),
-      ])
-        .then(([key, p2pKey]) => {
-          const session: NodeTunnelSession = {
+      if (
+        msg.clientNonce !== pending.clientNonce ||
+        typeof msg.nodeNonce !== "string" ||
+        !msg.nodeNonce
+      ) {
+        this.pendingHandshakes.delete(nodeId);
+        clearTimeout(pending.timer);
+        pending.reject(new Error("握手应答缺少有效的随机数"));
+        return;
+      }
+      // Verify pinned nodePubKey for the invited node when present.
+      if (
+        nodeId === this.invite.nodeId &&
+        this.invite.nodePubKey?.x &&
+        this.invite.nodePubKey?.y &&
+        !sameEcPublicKey(msg.pubKey, this.invite.nodePubKey)
+      ) {
+        this.pendingHandshakes.delete(nodeId);
+        clearTimeout(pending.timer);
+        pending.reject(new Error("物理机公钥与邀请链接不匹配"));
+        return;
+      }
+
+      pending.deriving = true;
+      const nodeNonce = msg.nodeNonce;
+      const ackProof = typeof msg.proof === "string" ? msg.proof : "";
+      const finishHandshake = async () => {
+        if (this.invite.secret) {
+          const proofValid = await verifyHandshakeAckProof(
+            this.invite.secret,
+            this.invite.networkId,
             nodeId,
-            channel: new EncryptedChannel(key, "client"),
-            p2pChannel: new EncryptedChannel(p2pKey, "client"),
-            activePath: "relayed",
-            pendingPings: new Map(),
-            nextStreamId: 1,
-            pendingHttp: new Map(),
-            adbStreams: new Map(),
-            sendChain: Promise.resolve(),
-            p2pRecvChain: Promise.resolve(),
-            ctrlChunks: [],
-            ctrlBytes: 0,
-          };
-          this.sessions.set(nodeId, session);
-          pending.resolve(session);
-        })
-        .catch((err) =>
-          pending.reject(err instanceof Error ? err : new Error(String(err))),
-        );
+            msg.pubKey,
+            pending.clientNonce,
+            nodeNonce,
+            ackProof,
+          );
+          if (!proofValid) {
+            throw new Error("物理机身份证明校验失败");
+          }
+        }
+        const [key, p2pKey] = await Promise.all([
+          deriveSessionKey(
+            this.keypair!.privateKeyJwk,
+            msg.pubKey,
+            `relay:${this.invite.networkId}:${this.clientId}:${nodeId}:${pending.clientNonce}:${nodeNonce}`,
+          ),
+          deriveSessionKey(
+            this.keypair!.privateKeyJwk,
+            msg.pubKey,
+            `p2p:${this.invite.networkId}:${this.clientId}:${nodeId}:${pending.clientNonce}:${nodeNonce}`,
+          ),
+        ]);
+        if (
+          pending.cancelled ||
+          this.closed ||
+          this.connectEpoch !== pending.epoch ||
+          !this.ws ||
+          this.ws.readyState !== WS_OPEN ||
+          this.pendingHandshakes.get(nodeId) !== pending
+        ) {
+          throw new Error("握手已在完成前取消");
+        }
+        this.pendingHandshakes.delete(nodeId);
+        clearTimeout(pending.timer);
+        const session: NodeTunnelSession = {
+          nodeId,
+          channel: new EncryptedChannel(key, "client"),
+          p2pChannel: new EncryptedChannel(p2pKey, "client"),
+          activePath: "relayed",
+          pendingPings: new Map(),
+          nextStreamId: 1,
+          pendingHttp: new Map(),
+          adbStreams: new Map(),
+          sendChain: Promise.resolve(),
+          ctrlSendChain: Promise.resolve(),
+          p2pRecvChain: Promise.resolve(),
+          ctrlChunks: [],
+          ctrlBytes: 0,
+        };
+        this.sessions.set(nodeId, session);
+        pending.resolve(session);
+      };
+
+      void finishHandshake().catch((err) => {
+        if (this.pendingHandshakes.get(nodeId) === pending) {
+          this.pendingHandshakes.delete(nodeId);
+          clearTimeout(pending.timer);
+        }
+        if (!pending.cancelled) {
+          pending.reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
     }
   }
 
@@ -782,6 +862,7 @@ export class MeshTunnelClient {
     if (!this.ws || this.ws.readyState !== WS_OPEN || !this.keypair) {
       throw new Error("未连接到 Relay");
     }
+    const epoch = this.connectEpoch;
     const promise = (async () => {
       const proof = this.invite.secret
         ? await signInviteProof(
@@ -790,18 +871,34 @@ export class MeshTunnelClient {
             this.clientId,
           )
         : undefined;
+      if (this.closed || this.connectEpoch !== epoch || !this.ws || this.ws.readyState !== WS_OPEN) {
+        throw new Error("未连接到 Relay");
+      }
+      const clientNonce = randomId(16);
       return new Promise<NodeTunnelSession>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          this.pendingHandshakes.delete(nodeId);
-          reject(new Error("与物理机建立加密握手超时"));
-        }, 10_000);
-        this.pendingHandshakes.set(nodeId, { resolve, reject, timer });
+        const entry = {
+          resolve,
+          reject,
+          timer: setTimeout(() => {
+            entry.cancelled = true;
+            if (this.pendingHandshakes.get(nodeId) === entry) {
+              this.pendingHandshakes.delete(nodeId);
+            }
+            reject(new Error("与物理机建立加密握手超时"));
+          }, 10_000),
+          clientNonce,
+          epoch,
+          cancelled: false,
+          deriving: false,
+        };
+        this.pendingHandshakes.set(nodeId, entry);
         const msg: RelayControlMessage = {
           type: "handshake",
           toPeerId: nodeId,
           pubKey: this.keypair!.publicKeyJwk,
           proof,
           name: "webadb-client",
+          clientNonce,
         };
         this.ws!.send(JSON.stringify(msg));
       });
@@ -1063,6 +1160,8 @@ export class MeshTunnelClient {
       method?: string;
       headers?: Record<string, string>;
       body?: Uint8Array | string;
+      timeoutMs?: number;
+      signal?: AbortSignal;
     },
   ): Promise<{
     status: number;
@@ -1070,7 +1169,44 @@ export class MeshTunnelClient {
     body: Uint8Array;
     json<T = unknown>(): T;
   }> {
-    const session = await this.ensureSession(nodeId);
+    const signal = options?.signal;
+    const makeAbortError = () => {
+      const reason = signal?.reason;
+      if (reason instanceof Error) return reason;
+      const err = new Error(typeof reason === "string" ? reason : "The operation was aborted");
+      err.name = "AbortError";
+      return err;
+    };
+    if (signal?.aborted) {
+      throw makeAbortError();
+    }
+
+    const session = await (signal
+      ? new Promise<NodeTunnelSession>((resolve, reject) => {
+          const onAbort = () => reject(makeAbortError());
+          signal.addEventListener("abort", onAbort, { once: true });
+          this.ensureSession(nodeId).then(
+            (s) => {
+              signal.removeEventListener("abort", onAbort);
+              resolve(s);
+            },
+            (err) => {
+              signal.removeEventListener("abort", onAbort);
+              reject(err);
+            },
+          );
+        })
+      : this.ensureSession(nodeId));
+
+    if (signal?.aborted) {
+      throw makeAbortError();
+    }
+
+    const effectiveTimeoutMs =
+      typeof options?.timeoutMs === "number" && Number.isFinite(options.timeoutMs)
+        ? Math.min(300_000, Math.max(1_000, Math.round(options.timeoutMs)))
+        : 25_000;
+
     const reqId = randomId(8);
     const bodyBytes =
       options?.body === undefined
@@ -1086,24 +1222,53 @@ export class MeshTunnelClient {
       path,
       headers: options?.headers,
       bodyBase64: bodyBytes ? bytesToBase64(bodyBytes) : undefined,
+      timeoutMs: effectiveTimeoutMs,
     };
 
     const reply = await new Promise<TunnelHttpResponse>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      let settled = false;
+      let sent = false;
+      const cleanup = () => {
         session.pendingHttp.delete(reqId);
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(makeAbortError());
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
         reject(new Error("加密隧道 HTTP 请求超时"));
-      }, 25_000);
-      session.pendingHttp.set(reqId, { resolve, reject, timer });
+      }, effectiveTimeoutMs);
+
+      signal?.addEventListener("abort", onAbort, { once: true });
+      session.pendingHttp.set(reqId, {
+        resolve: (res) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(res);
+        },
+        reject: (err) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(err);
+        },
+        timer,
+      });
+
       const payload = new TextEncoder().encode(JSON.stringify(req));
-      void (async () => {
+      const sendWholeMessage = async (via: "p2p" | "relayed") => {
         if (payload.byteLength <= MAX_P2P_CHUNK_BYTES) {
-          await this.sendMux(session, 0, MUX_FLAG_DATA, MUX_KIND_CTRL, payload);
+          await this.sendMux(session, 0, MUX_FLAG_DATA, MUX_KIND_CTRL, payload, via);
           return;
         }
-        const path: "p2p" | "relayed" =
-          session.rtcDc && session.rtcDc.readyState === "open"
-            ? "p2p"
-            : "relayed";
         for (let off = 0; off < payload.byteLength; off += MAX_P2P_CHUNK_BYTES) {
           const end = Math.min(off + MAX_P2P_CHUNK_BYTES, payload.byteLength);
           const isLast = end >= payload.byteLength;
@@ -1113,12 +1278,35 @@ export class MeshTunnelClient {
             isLast ? MUX_FLAG_CTRL_END : MUX_FLAG_CTRL_CHUNK,
             MUX_KIND_CTRL,
             payload.subarray(off, end),
-            path,
+            via,
           );
         }
-      })().catch((err) => {
-        session.pendingHttp.delete(reqId);
-        clearTimeout(timer);
+      };
+
+      const sendTask = session.ctrlSendChain.then(async () => {
+        if (settled || signal?.aborted) return;
+        sent = true;
+        const preferP2p =
+          session.rtcDc && session.rtcDc.readyState === "open";
+        if (preferP2p) {
+          try {
+            await sendWholeMessage("p2p");
+            return;
+          } catch {
+            // If P2P fails mid-message, resend the full request over Relay.
+          }
+        }
+        await sendWholeMessage("relayed");
+      });
+      session.ctrlSendChain = sendTask.catch(() => undefined);
+      void sendTask.catch((err) => {
+        if (settled) return;
+        if (!sent && signal?.aborted) {
+          onAbort();
+          return;
+        }
+        settled = true;
+        cleanup();
         reject(err instanceof Error ? err : new Error(String(err)));
       });
     });
@@ -1222,11 +1410,7 @@ export class MeshTunnelClient {
                 MUX_FLAG_DATA,
                 MUX_KIND_ADB,
                 slice,
-                streamPath === "p2p" &&
-                  session.rtcDc &&
-                  session.rtcDc.readyState === "open"
-                  ? "p2p"
-                  : "relayed",
+                streamPath,
               );
             }
           },
@@ -1238,11 +1422,7 @@ export class MeshTunnelClient {
                 MUX_FLAG_CLOSE,
                 MUX_KIND_ADB,
                 new Uint8Array(0),
-                streamPath === "p2p" &&
-                  session.rtcDc &&
-                  session.rtcDc.readyState === "open"
-                  ? "p2p"
-                  : "relayed",
+                streamPath,
               ).catch(() => undefined);
               finish();
             }
@@ -1255,11 +1435,7 @@ export class MeshTunnelClient {
                 MUX_FLAG_CLOSE,
                 MUX_KIND_ADB,
                 new Uint8Array(0),
-                streamPath === "p2p" &&
-                  session.rtcDc &&
-                  session.rtcDc.readyState === "open"
-                  ? "p2p"
-                  : "relayed",
+                streamPath,
               ).catch(() => undefined);
               finish(
                 reason instanceof Error
@@ -1282,6 +1458,7 @@ export class MeshTunnelClient {
                 MUX_FLAG_CLOSE,
                 MUX_KIND_ADB,
                 new Uint8Array(0),
+                streamPath,
               ).catch(() => undefined);
               finish();
             }
@@ -1324,6 +1501,7 @@ export class MeshTunnelClient {
 
   private failAllSessions(error: Error) {
     for (const pending of this.pendingHandshakes.values()) {
+      pending.cancelled = true;
       clearTimeout(pending.timer);
       pending.reject(error);
     }
@@ -1336,6 +1514,7 @@ export class MeshTunnelClient {
 
   close() {
     this.closed = true;
+    this.connectEpoch++;
     if (this.pingTimer) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;

@@ -152,12 +152,24 @@ export async function deriveSasCode(
 export class MeshRoster {
   private readonly records: SignedRosterRecord[] = [];
   private readonly members = new Map<string, RosterMember>();
+  private readonly memberSeq = new Map<string, number>();
   private maxSeq = 0;
+  private opChain: Promise<unknown> = Promise.resolve();
 
   constructor(readonly networkId: string) {}
 
   nextSeq() {
     return this.maxSeq + 1;
+  }
+
+  /**
+   * Serialize check -> nextSeq -> sign -> apply mutations so concurrent
+   * grant/revoke operations never collide on the same sequence number.
+   */
+  runSerialized<T>(fn: () => Promise<T>): Promise<T> {
+    const task = this.opChain.then(fn, fn);
+    this.opChain = task.catch(() => undefined);
+    return task;
   }
 
   async apply(record: SignedRosterRecord): Promise<boolean> {
@@ -167,19 +179,29 @@ export class MeshRoster {
     this.records.push(record);
 
     const existing = this.members.get(record.peerId);
+    const lastSeq = this.memberSeq.get(record.peerId) ?? 0;
+
+    if (record.seq < lastSeq) {
+      return true;
+    }
+
     if (record.kind === "grant") {
-      // A grant only reactivates if strictly newer than any prior revoke
-      if (!existing || !existing.revoked || record.seq >= this.maxSeq) {
-        this.members.set(record.peerId, {
-          peerId: record.peerId,
-          role: record.role,
-          name: record.name,
-          pubKey: record.pubKey,
-          grantedAt: record.issuedAt,
-          revoked: false,
-        });
+      // Same-seq grant must never overwrite an existing revoke; strictly newer seq reactivates.
+      if (existing?.revoked && record.seq <= lastSeq) {
+        return true;
       }
+      this.memberSeq.set(record.peerId, record.seq);
+      this.members.set(record.peerId, {
+        peerId: record.peerId,
+        role: record.role,
+        name: record.name,
+        pubKey: record.pubKey,
+        grantedAt: record.issuedAt,
+        revoked: false,
+      });
     } else if (record.kind === "revoke") {
+      // Revoke wins ties at the same seq and always applies for >= lastSeq.
+      this.memberSeq.set(record.peerId, record.seq);
       this.members.set(record.peerId, {
         peerId: record.peerId,
         role: existing?.role ?? record.role,

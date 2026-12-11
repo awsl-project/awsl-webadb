@@ -133,6 +133,7 @@ export type RelayControlMessage =
       pubKey: JsonWebKey;
       proof?: string;
       name?: string;
+      clientNonce: string;
     }
   | {
       type: "handshake-ack";
@@ -141,6 +142,9 @@ export type RelayControlMessage =
       pubKey: JsonWebKey;
       ok: boolean;
       error?: string;
+      clientNonce?: string;
+      nodeNonce?: string;
+      proof?: string;
     }
   | {
       type: "knock";
@@ -183,6 +187,7 @@ export interface TunnelHttpRequest {
   path: string;
   headers?: Record<string, string>;
   bodyBase64?: string;
+  timeoutMs?: number;
 }
 
 export interface TunnelHttpResponse {

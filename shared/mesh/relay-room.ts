@@ -64,26 +64,48 @@ export class RelayHub {
   }
 
   handleText(socket: RelaySocket, raw: string) {
-    let msg: RelayControlMessage;
+    let parsed: unknown;
     try {
-      msg = JSON.parse(raw) as RelayControlMessage;
+      parsed = JSON.parse(raw);
     } catch {
       this.sendError(socket, "Invalid JSON control frame");
       return;
     }
 
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      this.sendError(socket, "Invalid control message");
+      return;
+    }
+    const record = parsed as Record<string, unknown>;
+    if (typeof record.type !== "string") {
+      this.sendError(socket, "Missing control message type");
+      return;
+    }
+    const msg = parsed as RelayControlMessage;
+
     if (msg.type === "ping") {
+      if (record.ts !== undefined && typeof record.ts !== "number") {
+        this.sendError(socket, "Invalid ping payload");
+        return;
+      }
       socket.sendText(JSON.stringify({ type: "pong", ts: msg.ts }));
       return;
     }
 
     if (msg.type === "register") {
       if (
-        !msg.networkId ||
-        !msg.peerId ||
-        !msg.name ||
-        !msg.pubKey ||
-        (msg.role !== "node" && msg.role !== "client")
+        typeof record.networkId !== "string" ||
+        !record.networkId ||
+        record.networkId.length > 128 ||
+        typeof record.peerId !== "string" ||
+        !record.peerId ||
+        record.peerId.length > 128 ||
+        typeof record.name !== "string" ||
+        !record.name ||
+        !record.pubKey ||
+        typeof record.pubKey !== "object" ||
+        Array.isArray(record.pubKey) ||
+        (record.role !== "node" && record.role !== "client")
       ) {
         this.sendError(socket, "Invalid register payload");
         return;
@@ -160,6 +182,10 @@ export class RelayHub {
       msg.type === "knock-result" ||
       msg.type === "signal"
     ) {
+      if (typeof record.toPeerId !== "string" || !record.toPeerId) {
+        this.sendError(socket, "Missing target peerId");
+        return;
+      }
       const target = room.get(msg.toPeerId);
       if (!target) {
         this.sendError(socket, `Peer ${msg.toPeerId} is offline`);
@@ -171,7 +197,10 @@ export class RelayHub {
           fromPeerId: sender.info.peerId,
         }),
       );
+      return;
     }
+
+    this.sendError(socket, "Unknown control message type");
   }
 
   handleBinary(socket: RelaySocket, data: Uint8Array) {
