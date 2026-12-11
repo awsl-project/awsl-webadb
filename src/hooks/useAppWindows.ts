@@ -130,11 +130,16 @@ export function useAppWindows(
       setMicrophone(undefined);
     };
     controller.signal.addEventListener("abort", clear, { once: true });
-    void streamBrowserMicrophone(id, controller.signal, (shared) => {
-      if (microphoneCapture.current !== capture) return;
-      capture.shared = shared;
-      setMicrophone({ id, active: true, shared });
-    })
+    void streamBrowserMicrophone(
+      id,
+      controller.signal,
+      (shared) => {
+        if (microphoneCapture.current !== capture) return;
+        capture.shared = shared;
+        setMicrophone({ id, active: true, shared });
+      },
+      nodeId,
+    )
       .catch((error) => {
         if (!controller.signal.aborted) report(error);
       })

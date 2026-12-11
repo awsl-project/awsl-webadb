@@ -224,11 +224,6 @@ async function rawFetch(
         mesh = null;
       }
       if (mesh) {
-        if (init.duplex === "half") {
-          throw new Error(
-            "当前流式文件上传操作暂不支持通过 Mesh 隧道执行，请改用直连 HTTP 节点或本机节点",
-          );
-        }
         const headers: Record<string, string> = {};
         if (init.headers) {
           const h = new Headers(init.headers);
@@ -243,13 +238,37 @@ async function rawFetch(
           body = init.body;
         } else if (init.body instanceof ArrayBuffer) {
           body = new Uint8Array(init.body);
+        } else if (
+          init.body &&
+          typeof (init.body as unknown as AsyncIterable<Uint8Array>)[Symbol.asyncIterator] === "function"
+        ) {
+          const MAX_MESH_UPLOAD_BYTES = 11 * 1024 * 1024;
+          const chunks: Buffer[] = [];
+          let total = 0;
+          for await (const part of init.body as unknown as AsyncIterable<Uint8Array | Buffer>) {
+            const buf = Buffer.isBuffer(part) ? part : Buffer.from(part);
+            total += buf.byteLength;
+            if (total > MAX_MESH_UPLOAD_BYTES) {
+              throw new Error(
+                "通过 Mesh 隧道上传的文件不能超过 11 MiB，请改用直连 HTTP 节点或本机节点",
+              );
+            }
+            chunks.push(buf);
+          }
+          body = new Uint8Array(Buffer.concat(chunks, total));
         }
         const res = await mesh.client.request(mesh.peer.peerId, apiPath, {
           method: init.method ?? "GET",
           headers,
           body,
           timeoutMs,
+          signal: init.signal ?? undefined,
         });
+        const isNullBodyStatus =
+          res.status === 204 || res.status === 205 || res.status === 304;
+        if (isNullBodyStatus) {
+          return new Response(null, { status: res.status, headers: res.headers });
+        }
         const copy = new Uint8Array(new ArrayBuffer(res.body.byteLength));
         copy.set(res.body);
         return new Response(copy, { status: res.status, headers: res.headers });
@@ -257,9 +276,12 @@ async function rawFetch(
     }
   }
   try {
+    const signal = init.signal
+      ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
+      : AbortSignal.timeout(timeoutMs);
     return await fetch(targetUrl, {
       ...init,
-      signal: AbortSignal.timeout(timeoutMs),
+      signal,
     });
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);

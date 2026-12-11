@@ -251,7 +251,6 @@ export async function verifyPasskeyAssertion(params: {
     ).getUint32(0);
     if (
       params.passkey.signCount > 0 &&
-      signCount > 0 &&
       signCount <= params.passkey.signCount
     ) {
       return { ok: false, error: "Passkey signCount regression detected" };

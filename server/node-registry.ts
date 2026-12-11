@@ -644,6 +644,72 @@ export function createNodeRegistry(options: {
     });
   }
 
+  async function proxyMicrophoneWebSocket(
+    nodeId: string,
+    search: string,
+    clientWs: WebSocket,
+  ) {
+    const node = await getRemoteNode(nodeId);
+    if (!node) {
+      clientWs.close(1008, "Node not found");
+      return;
+    }
+
+    const query = search.startsWith("?") ? search : search ? `?${search}` : "";
+    const upstreamUrl = toUpstreamWsUrl(node.url, `/ws/microphone${query}`);
+    const upstreamWs = new WebSocket(upstreamUrl, {
+      headers: buildUpstreamHeaders(node),
+      perMessageDeflate: false,
+      maxPayload: MAX_WS_BUFFERED_BYTES,
+      handshakeTimeout: 10_000,
+    });
+
+    let closed = false;
+    function closeBoth(code: number, reason: string) {
+      if (closed) return;
+      closed = true;
+      const safeCode =
+        code === 1000 || (code >= 3000 && code <= 4999) ? code : 1011;
+      const shortReason = Array.from(reason).slice(0, 30).join("");
+      if (clientWs.readyState === WebSocket.OPEN) {
+        clientWs.close(safeCode, shortReason);
+      } else {
+        clientWs.terminate();
+      }
+      if (upstreamWs.readyState === WebSocket.OPEN) {
+        upstreamWs.close(safeCode, shortReason);
+      } else {
+        upstreamWs.terminate();
+      }
+    }
+
+    upstreamWs.on("message", (data, isBinary) => {
+      if (clientWs.readyState !== WebSocket.OPEN) return;
+      clientWs.send(data, { binary: isBinary }, (error) => {
+        if (error) closeBoth(1011, error.message || "Client send error");
+      });
+    });
+    clientWs.on("message", (data, isBinary) => {
+      if (upstreamWs.readyState !== WebSocket.OPEN) return;
+      if (upstreamWs.bufferedAmount > MAX_WS_BUFFERED_BYTES) return;
+      upstreamWs.send(data, { binary: isBinary }, (error) => {
+        if (error) closeBoth(1011, error.message || "Upstream send error");
+      });
+    });
+    upstreamWs.on("close", (code, reason) => {
+      closeBoth(code, reason.toString() || "Upstream closed");
+    });
+    upstreamWs.on("error", (error) => {
+      closeBoth(1011, error.message || "Upstream bridge error");
+    });
+    clientWs.on("close", () => {
+      closeBoth(1000, "Client closed");
+    });
+    clientWs.on("error", () => {
+      closeBoth(1011, "Client error");
+    });
+  }
+
   return {
     listNodes,
     addNode,
@@ -652,5 +718,6 @@ export function createNodeRegistry(options: {
     getRemoteNode,
     proxyHttpRequest,
     proxyAdbWebSocket,
+    proxyMicrophoneWebSocket,
   };
 }

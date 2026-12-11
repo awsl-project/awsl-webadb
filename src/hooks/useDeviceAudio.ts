@@ -39,6 +39,7 @@ export function useDeviceAudio(
       },
     );
     if (!response.ok) throw new Error("音频服务不可用");
+    if (release || response.status === 204) return {};
     return response.json() as Promise<{ granted?: boolean }>;
   }, [nodeId]);
   const stop = useCallback(async () => {

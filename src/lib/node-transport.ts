@@ -242,6 +242,11 @@ export async function addBrowserMeshInvite(rawToken: string) {
   if (!invite) {
     throw new Error("无效的 webadb-invite 邀请码");
   }
+  // Clear previously hidden nodes in this network when the user explicitly re-adds it
+  const prefix = `${MESH_NODE_PREFIX}${invite.networkId}:`;
+  for (const hiddenId of [...hiddenMeshNodes]) {
+    if (hiddenId.startsWith(prefix)) hiddenMeshNodes.delete(hiddenId);
+  }
   const entry = await connectNetwork(trimmed, invite);
   persistSavedInvites();
   // Persist to account when Console Auth is active and surface binding status explicitly
@@ -468,6 +473,14 @@ export async function nodeFetch(
       timeoutMs: init?.timeoutMs,
       signal: init?.signal ?? undefined,
     });
+    const isNullBodyStatus =
+      res.status === 204 || res.status === 205 || res.status === 304;
+    if (isNullBodyStatus) {
+      return new Response(null, {
+        status: res.status,
+        headers: res.headers,
+      });
+    }
     const bodyCopy = new Uint8Array(new ArrayBuffer(res.body.byteLength));
     bodyCopy.set(res.body);
     return new Response(bodyCopy, {

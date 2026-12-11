@@ -1050,7 +1050,7 @@ server.on("upgrade", (request, socket, head) => {
     return;
   }
 
-  const remoteMatch = /^\/ws\/nodes\/([^/]+)\/adb$/.exec(url.pathname);
+  const remoteMatch = /^\/ws\/nodes\/([^/]+)\/(adb|microphone)$/.exec(url.pathname);
   if (remoteMatch) {
     let nodeId: string;
     try {
@@ -1061,6 +1061,16 @@ server.on("upgrade", (request, socket, head) => {
     }
     if (!isValidNodeId(nodeId)) {
       socket.destroy();
+      return;
+    }
+    if (remoteMatch[2] === "microphone") {
+      microphoneBridge.handleUpgrade(request, socket, head, (webSocket) => {
+        void nodeRegistry.proxyMicrophoneWebSocket(
+          nodeId,
+          url.search,
+          webSocket,
+        );
+      });
       return;
     }
     remoteBridge.handleUpgrade(request, socket, head, (webSocket) => {

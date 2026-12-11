@@ -1306,6 +1306,11 @@ export class MeshTunnelClient {
       });
 
       const payload = new TextEncoder().encode(JSON.stringify(req));
+      if (payload.byteLength > MAX_CTRL_REASSEMBLY_BYTES) {
+        cleanup();
+        reject(new Error("请求体超过加密隧道大小上限"));
+        return;
+      }
       const sendWholeMessage = async (via: "p2p" | "relayed") => {
         if (settled || signal?.aborted) return;
         if (payload.byteLength <= MAX_P2P_CHUNK_BYTES) {
@@ -1430,14 +1435,19 @@ export class MeshTunnelClient {
           },
         });
 
-        await this.sendMux(
-          session,
-          streamId,
-          MUX_FLAG_OPEN,
-          MUX_KIND_ADB,
-          new Uint8Array(0),
-          streamPath,
-        );
+        try {
+          await this.sendMux(
+            session,
+            streamId,
+            MUX_FLAG_OPEN,
+            MUX_KIND_ADB,
+            new Uint8Array(0),
+            streamPath,
+          );
+        } catch (err) {
+          session.adbStreams.delete(streamId);
+          throw err;
+        }
 
         const writable = new MaybeConsumable.WritableStream<Uint8Array>({
           write: async (chunk) => {
@@ -1572,6 +1582,11 @@ export class MeshTunnelClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    for (const pending of this.pendingKnocks.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error("Client closed"));
+    }
+    this.pendingKnocks.clear();
     this.failAllSessions(new Error("Client closed"));
     this.ws?.close(1000, "Client closed");
     this.ws = null;

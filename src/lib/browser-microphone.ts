@@ -1,4 +1,6 @@
 import { MICROPHONE_PACKET_BYTES, MICROPHONE_RATE } from "../../shared/microphone";
+import { LOCAL_NODE_ID, normalizeNodeId } from "../../shared/nodes";
+import { isMeshNodeId } from "./node-transport";
 
 export const MICROPHONE_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
   echoCancellation: true,
@@ -23,7 +25,12 @@ export async function streamBrowserMicrophone(
   sessionId: string,
   signal: AbortSignal,
   onReady: (shared: boolean) => void,
+  nodeId = LOCAL_NODE_ID,
 ) {
+  const targetNodeId = normalizeNodeId(nodeId);
+  if (isMeshNodeId(targetNodeId)) {
+    throw new Error("当前 Mesh 隧道暂不支持远端实时麦克风推流，请使用局域网直连或 HTTP 远端节点");
+  }
   if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode)
     throw new Error("麦克风需要支持音频采集的浏览器，请通过 HTTPS 或 localhost 打开");
   signal.throwIfAborted();
@@ -81,7 +88,11 @@ export async function streamBrowserMicrophone(
       },
     });
     worklet = processor;
-    const url = new URL("/ws/microphone", location.href);
+    const wsPath =
+      targetNodeId === LOCAL_NODE_ID
+        ? "/ws/microphone"
+        : `/ws/nodes/${encodeURIComponent(targetNodeId)}/microphone`;
+    const url = new URL(wsPath, location.href);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("sessionId", sessionId);
     url.searchParams.set("shared", "1");
