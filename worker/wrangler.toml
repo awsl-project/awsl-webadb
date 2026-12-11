@@ -2,9 +2,10 @@ name = "awsl-webadb-relay"
 main = "index.ts"
 compatibility_date = "2025-12-01"
 
-routes = [
-  { pattern = "webadb.solarhell.com", custom_domain = true }
-]
+# Optional: bind your own custom domain via wrangler.toml or worker/.env.local (WEBADB_CUSTOM_DOMAIN)
+# routes = [
+#   { pattern = "webadb.example.com", custom_domain = true }
+# ]
 
 [assets]
 directory = "../dist"

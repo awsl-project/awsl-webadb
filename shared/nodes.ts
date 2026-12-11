@@ -71,7 +71,7 @@ export function isValidNodeId(id: string) {
 export function normalizeNodeUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  const candidate = /^https?:\/\//i.test(trimmed)
+  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
     ? trimmed
     : `http://${trimmed}`;
   try {
