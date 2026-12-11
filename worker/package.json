@@ -1,0 +1,9 @@
+{
+  "name": "awsl-webadb-worker",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "cf": "^1.0.0",
+    "wrangler": "latest"
+  }
+}

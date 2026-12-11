@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { adbClient } from "../lib/adb-client";
+import { getAdbClient } from "../lib/adb-client";
+import { LOCAL_NODE_ID } from "../../shared/nodes";
+import { nodeFetch } from "../lib/node-transport";
 import {
   openDeviceAudioSession,
   playDeviceAudioWithFallback,
@@ -11,6 +13,7 @@ export function useDeviceAudio(
   transportId: string,
   deviceId: string,
   onError: (message: string) => void,
+  nodeId = LOCAL_NODE_ID,
 ) {
   const [playing, setPlaying] = useState(false);
   const session = useRef<{
@@ -24,8 +27,9 @@ export function useDeviceAudio(
   } | null>(null);
   const generation = useRef(0);
   const pending = useRef(false);
-  const lease = async (key: string, leaseId: string, release = false) => {
-    const response = await fetch(
+  const lease = useCallback(async (key: string, leaseId: string, release = false) => {
+    const response = await nodeFetch(
+      nodeId,
       `/api/audio-lease${release ? "/release" : ""}`,
       {
         method: "POST",
@@ -35,8 +39,9 @@ export function useDeviceAudio(
       },
     );
     if (!response.ok) throw new Error("音频服务不可用");
+    if (release || response.status === 204) return {};
     return response.json() as Promise<{ granted?: boolean }>;
-  };
+  }, [nodeId]);
   const stop = useCallback(async () => {
     generation.current++;
     const current = session.current;
@@ -51,7 +56,7 @@ export function useDeviceAudio(
       current.adb.close(),
       lease(current.deviceId, current.leaseId, true),
     ]);
-  }, []);
+  }, [lease]);
   useEffect(() => {
     const hide = () => {
       void stop();
@@ -61,7 +66,7 @@ export function useDeviceAudio(
       window.removeEventListener("pagehide", hide);
       void stop();
     };
-  }, [transportId, stop]);
+  }, [nodeId, transportId, stop]);
   const toggle = useCallback(async () => {
     if (session.current) {
       await stop();
@@ -85,7 +90,9 @@ export function useDeviceAudio(
       if (!(await lease(key, leaseId)).granted)
         throw new Error("另一个页面正在播放手机声音，请先在那里停止");
       assertCurrent();
-      adb = await adbClient.createAdb({ transportId: BigInt(transportId) });
+      adb = await getAdbClient(nodeId).createAdb({
+        transportId: BigInt(transportId),
+      });
       assertCurrent();
       const opened = await openDeviceAudioSession(adb, assertCurrent);
       client = opened.client;

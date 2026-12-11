@@ -18,7 +18,13 @@ import { AndroidKeyCode } from "@yume-chan/scrcpy";
 import { DEFAULT_FILES_PATH } from "./types";
 import type { InstalledApp, PanelView } from "./types";
 import { useToast } from "./hooks/useToast";
+import { useNodes } from "./hooks/useNodes";
 import { useDevices } from "./hooks/useDevices";
+import {
+  normalizeNodeId,
+  scopedDeviceKey,
+} from "../shared/nodes";
+import { isMeshNodeRelayed, nodeFetch } from "./lib/node-transport";
 import { useMirror } from "./hooks/useMirror";
 import { useFullscreen } from "./hooks/useFullscreen";
 import { useFiles } from "./hooks/useFiles";
@@ -47,6 +53,7 @@ import {
 } from "./components/DesktopWindow";
 import { MirrorDisplay, MirrorSidebar } from "./components/MirrorView";
 import { Toast } from "./components/Toast";
+import { PairingApprovalDialog } from "./components/PairingApprovalDialog";
 import { UploadDialog } from "./components/UploadDialog";
 
 import { WorkspaceHome } from "./components/WorkspaceHome";
@@ -323,13 +330,18 @@ export default function App() {
     [showToast],
   );
 
-  const devicesHook = useDevices(showMessage);
+  const nodesHook = useNodes(showMessage);
+  const devicesHook = useDevices(showMessage, nodesHook.nodes);
+  const selectedNodeId = devicesHook.selectedNodeId;
+  const selectedNodeRelayed = isMeshNodeRelayed(selectedNodeId);
   const connectionError = devicesHook.connectionError;
   const mirror = useMirror(
     devicesHook.selectedTransportId,
     isCompactViewport,
     showMessage,
     launcherOpen || systemPanel || mirrorWindow.minimized ? "" : panelView,
+    selectedNodeId,
+    selectedNodeRelayed,
   );
   const files = useFiles(
     devicesHook.selectedTransportId,
@@ -340,6 +352,7 @@ export default function App() {
     devicesHook.selectedTransportId,
     devicesHook.withDevice,
     showMessage,
+    selectedNodeId,
   );
   const controls = useDeviceControls(
     devicesHook.selectedTransportId,
@@ -353,8 +366,10 @@ export default function App() {
     nextZIndex,
     showMessage,
     apps.apps,
+    selectedNodeId,
   );
-  const desktopDeviceId = devicesHook.selectedDevice?.serial ?? "";
+  const selectedRawSerial = devicesHook.selectedDevice?.serial ?? "";
+  const desktopDeviceId = scopedDeviceKey(selectedNodeId, selectedRawSerial);
   const desktopPackages =
     desktopPreference.deviceId === desktopDeviceId
       ? desktopPreference.packages
@@ -387,12 +402,14 @@ export default function App() {
       deviceId: desktopDeviceId,
       packages: local,
     });
-    if (!desktopDeviceId) return;
-    const endpoint = `/api/favorites?device=${encodeURIComponent(desktopDeviceId)}`;
+    if (!desktopDeviceId || !selectedRawSerial) return;
+    const favPath = `/api/favorites?device=${encodeURIComponent(selectedRawSerial)}`;
     const sync = async () => {
       const version = favoritesVersion.current;
       try {
-        const response = await fetch(endpoint, { signal: controller.signal });
+        const response = await nodeFetch(selectedNodeId, favPath, {
+          signal: controller.signal,
+        });
         if (!response.ok) throw new Error("读取收藏失败");
         const data = await response.json();
         if (controller.signal.aborted || version !== favoritesVersion.current)
@@ -404,7 +421,7 @@ export default function App() {
             packages: data.packages,
           });
         } else if (local) {
-          const saved = await fetch(endpoint, {
+          const saved = await nodeFetch(selectedNodeId, favPath, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ packages: local }),
@@ -422,7 +439,7 @@ export default function App() {
       controller.abort();
       window.removeEventListener("focus", sync);
     };
-  }, [desktopDeviceId, showMessage]);
+  }, [desktopDeviceId, selectedNodeId, selectedRawSerial, showMessage]);
 
   useEffect(() => {
     try {
@@ -444,10 +461,11 @@ export default function App() {
       return;
     }
 
-    const changed = filesDeviceRef.current !== devicesHook.selectedTransportId;
-    filesDeviceRef.current = devicesHook.selectedTransportId;
+    const filesKey = `${selectedNodeId}:${devicesHook.selectedTransportId}`;
+    const changed = filesDeviceRef.current !== filesKey;
+    filesDeviceRef.current = filesKey;
     void files.refreshFiles(changed ? DEFAULT_FILES_PATH : undefined, true);
-  }, [panelView, devicesHook.selectedTransportId]);
+  }, [panelView, selectedNodeId, devicesHook.selectedTransportId]);
 
   const focusWindow = useCallback(
     (id: PanelView) => {
@@ -534,18 +552,28 @@ export default function App() {
   );
 
   const handleSelectDevice = useCallback(
-    (device: { transportId: bigint; serial: string }) => {
+    (device: { transportId: bigint; serial: string; nodeId?: string; nodeName?: string }) => {
       const nextId = device.transportId.toString();
-      if (nextId !== devicesHook.selectedTransportId) {
+      const nextNodeId = normalizeNodeId(device.nodeId);
+      if (
+        nextId !== devicesHook.selectedTransportId ||
+        nextNodeId !== devicesHook.selectedNodeId
+      ) {
         void mirror.stopMirrorSession();
       }
-      devicesHook.setSelectedTransportId(nextId);
+      devicesHook.setSelectedTransportId(nextId, nextNodeId);
       focusWindow("mirror");
-      showMessage(`已选择设备 ${device.serial}`);
+      const hostPrefix =
+        nodesHook.nodes.length > 1 && device.nodeName
+          ? `${device.nodeName} · `
+          : "";
+      showMessage(`已选择设备 ${hostPrefix}${device.serial}`);
     },
     [
       devicesHook.setSelectedTransportId,
       devicesHook.selectedTransportId,
+      devicesHook.selectedNodeId,
+      nodesHook.nodes.length,
       focusWindow,
       mirror.stopMirrorSession,
       showMessage,
@@ -553,8 +581,8 @@ export default function App() {
   );
 
   const handleConnect = useCallback(
-    async (address: string) => {
-      const matched = await devicesHook.connectNewDevice(address);
+    async (address: string, nodeId?: string) => {
+      const matched = await devicesHook.connectNewDevice(address, nodeId);
       if (matched) {
         focusWindow("mirror");
       }
@@ -675,8 +703,9 @@ export default function App() {
       favoritesSaving.current = true;
       setFavoritesBusy(true);
       try {
-        const response = await fetch(
-          `/api/favorites?device=${encodeURIComponent(desktopDeviceId)}`,
+        const response = await nodeFetch(
+          selectedNodeId,
+          `/api/favorites?device=${encodeURIComponent(selectedRawSerial)}`,
           {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
@@ -694,7 +723,7 @@ export default function App() {
         setFavoritesBusy(false);
       }
     },
-    [desktopDeviceId, showMessage],
+    [desktopDeviceId, selectedNodeId, selectedRawSerial, showMessage],
   );
 
   const handleToggleDesktop = useCallback(
@@ -780,11 +809,50 @@ export default function App() {
     ),
     connect: (
       <ConnectView
+        nodes={nodesHook.nodes}
+        hasLocalBackend={nodesHook.hasLocalBackend}
+        accountNetwork={nodesHook.accountNetwork}
+        meshStatus={nodesHook.meshStatus}
+        selectedNodeId={selectedNodeId}
+        nodesBusy={nodesHook.nodesBusy}
+        onSaveMeshRelays={nodesHook.saveMeshRelays}
+        onJoinMesh={nodesHook.joinMeshNetwork}
+        onAddBrowserInvite={async (invite) => {
+          const entry = await nodesHook.addBrowserInvite(invite);
+          if (entry) void devicesHook.refreshDevices(true);
+          return entry;
+        }}
+        onRestoreLocalNode={async () => {
+          const restored = await nodesHook.restoreLocalNode();
+          if (restored) void devicesHook.refreshDevices(true);
+          return restored;
+        }}
+        onRespondMeshKnock={nodesHook.respondMeshKnock}
+        onRevokeMeshMember={nodesHook.revokeMeshMember}
+        onRetryP2p={nodesHook.retryNodeP2p}
+        onUpdateNode={nodesHook.updateNodeSelf}
+        onManageNodeAdb={async (nodeId, action) => {
+          const result = await nodesHook.manageNodeAdb(nodeId, action);
+          if (result) void devicesHook.refreshDevices(true);
+          return result;
+        }}
+        onAddNode={async (input) => {
+          const added = await nodesHook.addNode(input);
+          if (added) void devicesHook.refreshDevices(true);
+          return added;
+        }}
+        onRemoveNode={async (nodeId) => {
+          const removed = await nodesHook.removeNode(nodeId);
+          if (removed) void devicesHook.refreshDevices(true);
+          return removed;
+        }}
         remembered={devicesHook.remembered}
         onManage={devicesHook.manageConnection}
         connectionError={connectionError}
         refreshing={devicesHook.refreshing}
-        onRefresh={() => void devicesHook.refreshDevices()}
+        onRefresh={() => {
+          void nodesHook.refreshNodes().then(() => devicesHook.refreshDevices());
+        }}
         devices={devicesHook.devices}
         selectedSerial={devicesHook.selectedSerial}
         selectedTransportId={devicesHook.selectedTransportId}
@@ -962,6 +1030,7 @@ export default function App() {
         >
           {activePanel === "camera" ? (
             <FileCameraPanel
+              nodeId={selectedNodeId}
               running={Boolean(devicesHook.selectedTransportId)}
               enabled={appWindows.cameraEnabled}
               pending={appWindows.cameraPending}
@@ -978,7 +1047,7 @@ export default function App() {
               {contentByView.apps}
             </div>
           ) : activePanel ? (
-            <div className="min-h-0 overflow-y-auto">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
               {contentByView[activePanel]}
             </div>
           ) : null}
@@ -1056,6 +1125,7 @@ export default function App() {
           <Suspense fallback={null}>
             <AppInspector
               id={appWindow.id}
+              nodeId={selectedNodeId}
               width={appWindow.viewport.width}
               height={appWindow.viewport.height}
               onClose={() =>
@@ -1354,6 +1424,9 @@ export default function App() {
           onMove={(x, y) =>
             setMirrorWindow((current) => ({ ...current, x, y }))
           }
+          onResize={(width, height) =>
+            setMirrorWindow((current) => ({ ...current, width, height }))
+          }
           onMinimize={() =>
             setMirrorWindow((current) => ({ ...current, minimized: true }))
           }
@@ -1393,6 +1466,9 @@ export default function App() {
             setFileWindow((current) => ({ ...current, zIndex: nextZIndex() }));
           }}
           onMove={(x, y) => setFileWindow((current) => ({ ...current, x, y }))}
+          onResize={(width, height) =>
+            setFileWindow((current) => ({ ...current, width, height }))
+          }
           onMinimize={() =>
             setFileWindow((current) => ({ ...current, minimized: true }))
           }
@@ -1414,6 +1490,16 @@ export default function App() {
         </DesktopWindow>
 
         {panelDialog}
+        <PairingApprovalDialog
+          knocks={nodesHook.meshStatus?.pendingKnocks ?? []}
+          busy={nodesHook.nodesBusy}
+          onApprove={(peerId, sasCode) =>
+            nodesHook.respondMeshKnock(peerId, "approve", sasCode)
+          }
+          onReject={(peerId) =>
+            nodesHook.respondMeshKnock(peerId, "reject")
+          }
+        />
         {appWindowNodes}
       </section>
 

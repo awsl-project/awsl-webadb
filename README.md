@@ -225,6 +225,32 @@ iOS 27 上，若旧主屏入口升级后仍有模糊盖住顶栏，请在服务�
 
 应用会话无读取或操作 15 分钟后释放，关闭窗口或 `close` 立即释放。推流独立于应用会话，需手动停止；设备断开或服务退出时自动释放。
 
+## 多机互联与 P2P 诊断
+
+一台 HTTPS Web 控制台可同时控制多台物理机及其连接的 Android 设备：浏览器与物理机先通过 Relay 完成端到端加密握手与 WebRTC 信令交换，随后自动升级为局域网 / NAT 穿透的 **WebRTC P2P 直连**。
+
+```bash
+# 物理机加入网络并常驻运行
+awsl-webadb join <webadb-invite:...>
+awsl-webadb serve --host 127.0.0.1 --port 3000
+
+# 查看在线节点及各通道延迟，或跨机器直接控制手机
+awsl-webadb nodes -f table
+awsl-webadb devices --host-node <节点名> -f table
+awsl-webadb info --host-node <节点名>
+
+# 诊断 P2P / STUN / Fake-IP / ICE 候选人
+awsl-webadb p2p-debug -f table
+awsl-webadb p2p-debug --host-node <节点名>
+```
+
+如果同局域网仍回退到 `Relay 通道`，可先运行 `awsl-webadb p2p-debug -f table` 排查。使用 Mihomo / Clash / Surge 等 Fake-IP TUN 代理时，**无需关闭全局 Fake-IP**，仅对 WebADB P2P 所需的极小范围放行即可：
+
+- `dns.fake-ip-filter` 放行 STUN 域名：`stun.cloudflare.com`、`stun.l.google.com`
+- `rules` 顶部对上述两个 STUN 域名配置 `DIRECT`
+- `tun.route-exclude-address` 放行局域网网段与 mDNS 组播地址 `224.0.0.251/32`
+- macOS「系统设置 → 隐私与安全性 → 本地网络」确认已允许当前浏览器访问本地网络
+
 ## 配置与文档
 
 服务端默认仅监听本机。`serve` 支持 `--host`、`--port`、`--adb-host`、`--adb-port`、`--ffmpeg`、`--static-dir` 和 `--data-dir`，也兼容对应环境变量。默认数据目录为 `~/.local/share/awsl-webadb`：`metadata/` 缓存可删除，`favorites/` 是永久收藏。

@@ -16,7 +16,7 @@ export function appDataDirectory() {
   );
 }
 
-type StateKind = "metadata" | "favorites" | "connections";
+type StateKind = "metadata" | "favorites" | "connections" | "nodes";
 
 function statePath(kind: StateKind, key: string) {
   return join(
@@ -26,7 +26,7 @@ function statePath(kind: StateKind, key: string) {
   );
 }
 
-async function readState(kind: "metadata" | "favorites", key: string) {
+async function readState(kind: StateKind, key: string) {
   try {
     return JSON.parse(await readFile(statePath(kind, key), "utf8"));
   } catch (error) {
@@ -98,6 +98,30 @@ export async function readFavorites(device: string): Promise<string[] | null> {
 
 export function writeFavorites(device: string, packages: string[]) {
   return writeState("favorites", device, packages);
+}
+
+export async function readNodesState<T>(key = "registry"): Promise<T | null> {
+  return (await readState("nodes", key)) as T | null;
+}
+
+/**
+ * Strict reader for security-critical state (auth, identity, node registry):
+ * only returns null when the file does not exist (ENOENT); corrupted JSON or
+ * I/O errors propagate so callers never silently overwrite existing state.
+ */
+export async function readNodesStateStrict<T>(key = "registry"): Promise<T | null> {
+  try {
+    return JSON.parse(await readFile(statePath("nodes", key), "utf8")) as T;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export function writeNodesState(value: unknown, key = "registry") {
+  return writeState("nodes", key, value);
 }
 
 export function removeState(kind: StateKind, key: string) {

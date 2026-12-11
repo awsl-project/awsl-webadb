@@ -2,7 +2,9 @@ import {
   browserCameraSize,
   type CameraAspect,
 } from "../../shared/camera-formats";
+import { LOCAL_NODE_ID } from "../../shared/nodes";
 import { sessionRequest } from "./app-sessions";
+import { nodeFetch } from "./node-transport";
 
 export const cameraStopRequested = Symbol("camera stop requested");
 
@@ -13,6 +15,7 @@ export async function startBrowserCamera(
   facingMode: string,
   controller: AbortController,
   report: (error: unknown) => void,
+  nodeId = LOCAL_NODE_ID,
 ) {
   if (!navigator.mediaDevices?.getUserMedia)
     throw new Error("请通过 HTTPS 或本机 localhost 打开支持摄像头的浏览器");
@@ -28,7 +31,7 @@ export async function startBrowserCamera(
   const release = () => {
     if (!registered) return;
     registered = false;
-    void fetch(path + query, {
+    void nodeFetch(nodeId, path + query, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ producerId }),
@@ -88,14 +91,19 @@ export async function startBrowserCamera(
     if (!ctx) throw new Error("浏览器无法生成摄像头画面");
 
     try {
-      await sessionRequest(path + query, "POST", {
-        producerId,
-        sourceKind: "webcam",
-        sourceName: "本机摄像头",
-        aspect,
-        sourceWidth,
-        sourceHeight,
-      });
+      await sessionRequest(
+        path + query,
+        "POST",
+        {
+          producerId,
+          sourceKind: "webcam",
+          sourceName: "本机摄像头",
+          aspect,
+          sourceWidth,
+          sourceHeight,
+        },
+        nodeId,
+      );
     } finally {
       // A missing response can still mean the server accepted this producer.
       registered = true;
@@ -127,7 +135,7 @@ export async function startBrowserCamera(
         );
       });
       signal.throwIfAborted();
-      const response = await fetch(path + "/frame" + query, {
+      const response = await nodeFetch(nodeId, path + "/frame" + query, {
         method: "POST",
         headers: { "Content-Type": "image/jpeg", "X-Source-Id": producerId },
         body: frame,

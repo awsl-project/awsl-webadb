@@ -74,6 +74,13 @@ export function DesktopWindow({
   const windowRef = useRef<HTMLElement | null>(null);
   const resizeRef = useRef(onResize);
   resizeRef.current = onResize;
+  const resizeDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origW: number;
+    origH: number;
+  } | null>(null);
   const dragRef = useRef<{
     pointerId: number;
     offsetX: number;
@@ -101,7 +108,10 @@ export function DesktopWindow({
   }
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || state.maximized || !canMaximize) {
+    if (event.button !== 0 || state.maximized) {
+      return;
+    }
+    if ((event.target as HTMLElement).closest("button")) {
       return;
     }
 
@@ -119,14 +129,44 @@ export function DesktopWindow({
       return;
     }
 
-    const width = windowRef.current?.offsetWidth ?? 240;
-    const height = windowRef.current?.offsetHeight ?? 120;
-    const maxX = Math.max(window.innerWidth - width, 0);
-    const maxY = Math.max(window.innerHeight - height - 52, 0);
+    const width = windowRef.current?.offsetWidth ?? state.width ?? 240;
+    const minX = -Math.max(0, width - 120);
+    const maxX = Math.max(window.innerWidth - 120, 0);
+    const maxY = Math.max(window.innerHeight - 56, 8);
     onMove(
-      Math.min(Math.max(event.clientX - drag.offsetX, 0), maxX),
-      Math.min(Math.max(event.clientY - drag.offsetY, 52), Math.max(52, maxY)),
+      Math.min(Math.max(event.clientX - drag.offsetX, minX), maxX),
+      Math.min(Math.max(event.clientY - drag.offsetY, 8), maxY),
     );
+  };
+
+  const handleResizeDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || state.maximized || !onResize) return;
+    event.stopPropagation();
+    onFocus();
+    resizeDragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      origW: windowRef.current?.offsetWidth ?? state.width,
+      origH: windowRef.current?.offsetHeight ?? state.height,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handleResizeMove = (event: PointerEvent<HTMLDivElement>) => {
+    const r = resizeDragRef.current;
+    if (!r || r.pointerId !== event.pointerId || !onResize) return;
+    const nextW = Math.max(260, Math.round(r.origW + event.clientX - r.startX));
+    const nextH = Math.max(260, Math.round(r.origH + event.clientY - r.startY));
+    onResize(nextW, nextH);
+  };
+
+  const handleResizeUp = (event: PointerEvent<HTMLDivElement>) => {
+    if (resizeDragRef.current?.pointerId !== event.pointerId) return;
+    resizeDragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
   };
 
   const stopDragging = (event: PointerEvent<HTMLDivElement>) => {
@@ -202,13 +242,10 @@ export function DesktopWindow({
         {
           display: state.minimized ? "none" : undefined,
           left: Math.max(
-            0,
-            Math.min(
-              state.x,
-              window.innerWidth - Math.min(state.width, window.innerWidth),
-            ),
+            -Math.max(0, state.width - 120),
+            Math.min(state.x, window.innerWidth - 120),
           ),
-          top: Math.max(64, Math.min(state.y, window.innerHeight - 160)),
+          top: Math.max(8, Math.min(state.y, window.innerHeight - 56)),
           width: state.width,
           height: state.height,
           zIndex: state.zIndex,
@@ -264,6 +301,18 @@ export function DesktopWindow({
         </div>
       </div>
       <div className="window-body">{children}</div>
+      {!state.maximized && onResize ? (
+        <div
+          aria-hidden="true"
+          className="absolute right-0 bottom-0 z-20 size-5 cursor-nwse-resize"
+          onPointerDown={handleResizeDown}
+          onPointerMove={handleResizeMove}
+          onPointerUp={handleResizeUp}
+          onPointerCancel={handleResizeUp}
+        >
+          <span className="pointer-events-none absolute right-1 bottom-1 block size-2.5 rounded-br border-r-2 border-b-2 border-muted-foreground/60" />
+        </div>
+      ) : null}
     </section>
   );
 }
