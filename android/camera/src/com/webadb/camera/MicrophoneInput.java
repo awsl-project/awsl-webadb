@@ -194,14 +194,11 @@ final class MicrophoneInput implements AutoCloseable {
         if (policy != null) {
             registeredMixes.addAll(candidate);
         } else if (sessionMix != null && uidMix != null) {
+            // Single-slot r_submix fallback: only accept UID mix because it still covers all target
+            // apps; falling back to session-only would silently drop legacy/default-context apps.
             policy = tryRegister(List.of(uidMix));
             if (policy != null) {
                 registeredMixes.add(uidMix);
-            } else {
-                policy = tryRegister(List.of(sessionMix));
-                if (policy != null) {
-                    registeredMixes.add(sessionMix);
-                }
             }
         }
         if (policy == null) {
@@ -251,12 +248,13 @@ final class MicrophoneInput implements AutoCloseable {
         }
         synchronized (audioLock) {
             if (closed || tracks.isEmpty()) return 0;
-            int best = Integer.MIN_VALUE;
+            int best = 0;
             for (AudioTrack track : tracks) {
                 int written = track.write(pcm, 0, pcm.length, AudioTrack.WRITE_NON_BLOCKING);
+                if (written < 0) return written;
                 if (written > best) best = written;
             }
-            return best == Integer.MIN_VALUE ? 0 : best;
+            return best;
         }
     }
 

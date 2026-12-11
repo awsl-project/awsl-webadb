@@ -310,10 +310,14 @@ export function installAppSessions(
           return;
         }
         const now = Date.now();
-        for (const item of sessions.values()) {
-          if (item.transportId === transportId && !item.minimized) {
-            item.lastUsed = now;
+        if (entry.shared) {
+          for (const item of sessions.values()) {
+            if (item.transportId === transportId && !item.minimized) {
+              item.lastUsed = now;
+            }
           }
+        } else {
+          session.lastUsed = now;
         }
         if (writing) return;
         writing = true;
