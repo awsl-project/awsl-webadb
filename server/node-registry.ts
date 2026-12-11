@@ -71,11 +71,20 @@ function buildNodeId(name: string, existingIds: Set<string>) {
   return `node-${randomBytes(6).toString("hex")}`;
 }
 
-function toUpstreamWsUrl(baseUrl: string, wsPath: string) {
+export function toUpstreamWsUrl(
+  baseUrl: string,
+  wsPath: string,
+  search?: string,
+) {
   const url = new URL(baseUrl);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const basePath = url.pathname.replace(/\/+$/, "");
   url.pathname = `${basePath}${wsPath}`;
+  if (search) {
+    url.search = search.startsWith("?") ? search : `?${search}`;
+  } else {
+    url.search = "";
+  }
   return url.toString();
 }
 
@@ -655,8 +664,7 @@ export function createNodeRegistry(options: {
       return;
     }
 
-    const query = search.startsWith("?") ? search : search ? `?${search}` : "";
-    const upstreamUrl = toUpstreamWsUrl(node.url, `/ws/microphone${query}`);
+    const upstreamUrl = toUpstreamWsUrl(node.url, "/ws/microphone", search);
     const upstreamWs = new WebSocket(upstreamUrl, {
       headers: buildUpstreamHeaders(node),
       perMessageDeflate: false,

@@ -39,11 +39,16 @@ interface ReachEntry {
 
 const REACH_TTL_MS = 10 * 60 * 1000;
 const MAX_REACH_ENTRIES = 256;
+const MAX_NEARBY_ENTRIES = 1024;
+const NEARBY_STORAGE_PREFIX = "nearby:";
 
 interface DurableObjectStateLike {
+  blockConcurrencyWhile?<T>(callback: () => Promise<T>): Promise<T>;
   storage: {
     get<T = unknown>(key: string): Promise<T | undefined>;
     put(key: string, value: unknown): Promise<void>;
+    delete?(key: string): Promise<boolean | void>;
+    list?<T = unknown>(options?: { prefix?: string }): Promise<Map<string, T>>;
   };
 }
 
@@ -51,6 +56,7 @@ export class MeshRoom {
   private readonly hub: RelayHub;
   private readonly reachCodes = new Map<string, ReachEntry>();
   private readonly nearbyIndex = new Map<string, NearbyNodeRecord>();
+  private readonly nearbyReady: Promise<void>;
   private readonly auth: ReturnType<typeof createAuthController>;
   private readonly env?: WorkerEnv;
 
@@ -112,6 +118,36 @@ export class MeshRoom {
         requireSetupToken: true,
       },
     );
+    this.nearbyReady = this.restoreNearbyIndex();
+  }
+
+  private restoreNearbyIndex(): Promise<void> {
+    if (!this.state?.storage.list) {
+      return Promise.resolve();
+    }
+    const load = async () => {
+      const stored = await this.state!.storage.list<NearbyNodeRecord>({
+        prefix: NEARBY_STORAGE_PREFIX,
+      });
+      for (const [storageKey, record] of stored) {
+        const key = storageKey.slice(NEARBY_STORAGE_PREFIX.length);
+        if (
+          record &&
+          typeof record.networkId === "string" &&
+          typeof record.nodeId === "string" &&
+          typeof record.name === "string" &&
+          typeof record.clientIp === "string" &&
+          record.pubKey &&
+          typeof record.pubKey === "object"
+        ) {
+          this.nearbyIndex.set(key, record);
+        }
+      }
+    };
+    if (this.state.blockConcurrencyWhile) {
+      return this.state.blockConcurrencyWhile(load);
+    }
+    return load();
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -123,6 +159,7 @@ export class MeshRoom {
     }
 
     if (url.pathname === "/_nearby/register" && request.method === "POST") {
+      await this.nearbyReady;
       const body = (await request.json().catch(() => null)) as Partial<NearbyNodeRecord> | null;
       if (
         !body ||
@@ -135,28 +172,48 @@ export class MeshRoom {
       ) {
         return Response.json({ message: "Invalid nearby record" }, { status: 400 });
       }
-      this.nearbyIndex.set(`${body.networkId}:${body.nodeId}`, {
+      const key = `${body.networkId}:${body.nodeId}`;
+      if (!this.nearbyIndex.has(key) && this.nearbyIndex.size >= MAX_NEARBY_ENTRIES) {
+        const oldestKey = this.nearbyIndex.keys().next().value;
+        if (oldestKey !== undefined) {
+          this.nearbyIndex.delete(oldestKey);
+          if (this.state?.storage.delete) {
+            await this.state.storage.delete(`${NEARBY_STORAGE_PREFIX}${oldestKey}`);
+          }
+        }
+      }
+      const record: NearbyNodeRecord = {
         networkId: body.networkId,
         nodeId: body.nodeId,
         name: body.name,
         pubKey: body.pubKey,
         clientIp: body.clientIp,
-      });
+      };
+      this.nearbyIndex.set(key, record);
+      if (this.state?.storage) {
+        await this.state.storage.put(`${NEARBY_STORAGE_PREFIX}${key}`, record);
+      }
       return Response.json({ ok: true });
     }
 
     if (url.pathname === "/_nearby/unregister" && request.method === "POST") {
+      await this.nearbyReady;
       const body = (await request.json().catch(() => null)) as {
         networkId?: unknown;
         nodeId?: unknown;
       } | null;
       if (typeof body?.networkId === "string" && typeof body?.nodeId === "string") {
-        this.nearbyIndex.delete(`${body.networkId}:${body.nodeId}`);
+        const key = `${body.networkId}:${body.nodeId}`;
+        this.nearbyIndex.delete(key);
+        if (this.state?.storage.delete) {
+          await this.state.storage.delete(`${NEARBY_STORAGE_PREFIX}${key}`);
+        }
       }
       return Response.json({ ok: true });
     }
 
     if (url.pathname === "/nearby" && request.method === "GET") {
+      await this.nearbyReady;
       const ip =
         request.headers.get("CF-Connecting-IP") ||
         request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||

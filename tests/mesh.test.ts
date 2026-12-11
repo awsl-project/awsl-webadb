@@ -23,6 +23,7 @@ import {
 } from "../shared/mesh/roster";
 import { RelayHub, type RelaySocket } from "../shared/mesh/relay-room";
 import workerEntry, { MeshRoom } from "../worker/index";
+import { toUpstreamWsUrl } from "../server/node-registry";
 import { parseCliArgs } from "../cli/helpers";
 import {
   MUX_FLAG_DATA,
@@ -356,8 +357,36 @@ test("Worker /nearby discovers nodes registered in name-isolated Durable Object 
   };
 
   try {
-    // Simulate Cloudflare Durable Objects isolated strictly by name
+    // Simulate Cloudflare Durable Objects isolated strictly by name, with persistent DO storage
     const rooms = new Map<string, MeshRoom>();
+    const storageByRoom = new Map<string, Map<string, unknown>>();
+    const makeState = (roomName: string) => {
+      let store = storageByRoom.get(roomName);
+      if (!store) {
+        store = new Map<string, unknown>();
+        storageByRoom.set(roomName, store);
+      }
+      return {
+        blockConcurrencyWhile: <T>(callback: () => Promise<T>) => callback(),
+        storage: {
+          get: async <T = unknown>(key: string) => store.get(key) as T | undefined,
+          put: async (key: string, value: unknown) => {
+            store.set(key, value);
+          },
+          delete: async (key: string) => store.delete(key),
+          list: async <T = unknown>(options?: { prefix?: string }) => {
+            const out = new Map<string, T>();
+            const prefix = options?.prefix ?? "";
+            for (const [k, v] of store.entries()) {
+              if (!prefix || k.startsWith(prefix)) {
+                out.set(k, v as T);
+              }
+            }
+            return out;
+          },
+        },
+      };
+    };
     const env = {
       MESH_ROOM: {
         idFromName(name: string) {
@@ -367,7 +396,7 @@ test("Worker /nearby discovers nodes registered in name-isolated Durable Object 
           const key = String(id);
           let room = rooms.get(key);
           if (!room) {
-            room = new MeshRoom(undefined, env);
+            room = new MeshRoom(makeState(key), env);
             rooms.set(key, room);
           }
           return room;
@@ -389,13 +418,14 @@ test("Worker /nearby discovers nodes registered in name-isolated Durable Object 
     expect(wsRes.status).toBe(101);
     expect(rooms.has("net:fixture")).toBe(true);
     expect(lastClientSocket).not.toBeNull();
+    const firstNodeSocket = lastClientSocket!;
 
     // 2. Register node over the WS
     const received: string[] = [];
-    lastClientSocket!.addEventListener("message", (ev: { data: string }) => {
+    firstNodeSocket.addEventListener("message", (ev: { data: string }) => {
       received.push(ev.data);
     });
-    lastClientSocket!.send(
+    firstNodeSocket.send(
       JSON.stringify({
         type: "register",
         networkId: "fixture",
@@ -428,7 +458,25 @@ test("Worker /nearby discovers nodes registered in name-isolated Durable Object 
       name: "Lab Node",
     });
 
-    // 4. Query /nearby from a DIFFERENT IP -> must NOT see the node
+    // 4. Simulate idle eviction of "global:reach" DO while "net:fixture" WS stays alive
+    rooms.delete("global:reach");
+    const afterEvictRes = await workerEntry.fetch(
+      new Request("https://relay.example.com/nearby", {
+        headers: { "CF-Connecting-IP": nodeIp },
+      }),
+      env,
+    );
+    const afterEvictBody = (await afterEvictRes.json()) as {
+      nodes: Array<{ networkId: string; nodeId: string; name: string }>;
+    };
+    expect(afterEvictBody.nodes).toHaveLength(1);
+    expect(afterEvictBody.nodes[0]).toMatchObject({
+      networkId: "fixture",
+      nodeId: "node-fixture-1",
+      name: "Lab Node",
+    });
+
+    // 5. Query /nearby from a DIFFERENT IP -> must NOT see the node
     const otherIpRes = await workerEntry.fetch(
       new Request("https://relay.example.com/nearby", {
         headers: { "CF-Connecting-IP": "198.51.100.99" },
@@ -438,9 +486,49 @@ test("Worker /nearby discovers nodes registered in name-isolated Durable Object 
     const otherIpBody = (await otherIpRes.json()) as { nodes: unknown[] };
     expect(otherIpBody.nodes).toEqual([]);
 
-    // 5. Close node WS -> /nearby from the same IP must be cleaned up
-    lastClientSocket!.close();
+    // 6. Replacing the node peerId with a client session unregisters the old node
+    const wsRes2 = await workerEntry.fetch(wsReq, env);
+    expect(wsRes2.status).toBe(101);
+    const replacingClientSocket = lastClientSocket!;
+    replacingClientSocket.send(
+      JSON.stringify({
+        type: "register",
+        networkId: "fixture",
+        peerId: "node-fixture-1",
+        role: "client",
+        name: "Console Client",
+        pubKey: keypair.publicKeyJwk,
+      }),
+    );
     await new Promise((r) => setTimeout(r, 20));
+    rooms.delete("global:reach");
+    const afterReplaceRes = await workerEntry.fetch(
+      new Request("https://relay.example.com/nearby", {
+        headers: { "CF-Connecting-IP": nodeIp },
+      }),
+      env,
+    );
+    const afterReplaceBody = (await afterReplaceRes.json()) as { nodes: unknown[] };
+    expect(afterReplaceBody.nodes).toEqual([]);
+
+    // 7. Re-register as node, then close WS -> /nearby must be cleaned up from memory & storage
+    const wsRes3 = await workerEntry.fetch(wsReq, env);
+    expect(wsRes3.status).toBe(101);
+    const secondNodeSocket = lastClientSocket!;
+    secondNodeSocket.send(
+      JSON.stringify({
+        type: "register",
+        networkId: "fixture",
+        peerId: "node-fixture-1",
+        role: "node",
+        name: "Lab Node",
+        pubKey: keypair.publicKeyJwk,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    secondNodeSocket.close();
+    await new Promise((r) => setTimeout(r, 20));
+    rooms.delete("global:reach");
     const afterCloseRes = await workerEntry.fetch(
       new Request("https://relay.example.com/nearby", {
         headers: { "CF-Connecting-IP": nodeIp },
@@ -456,4 +544,22 @@ test("Worker /nearby discovers nodes registered in name-isolated Durable Object 
       (globalThis as Record<string, unknown>).WebSocketPair = origWebSocketPair;
     }
   }
+});
+
+test("toUpstreamWsUrl keeps query parameters separate from pathname", () => {
+  const wsUrl = new URL(
+    toUpstreamWsUrl("https://node.example.com/sub/", "/ws/microphone", "?sessionId=abc&shared=1"),
+  );
+  expect(wsUrl.protocol).toBe("wss:");
+  expect(wsUrl.pathname).toBe("/sub/ws/microphone");
+  expect(wsUrl.searchParams.get("sessionId")).toBe("abc");
+  expect(wsUrl.searchParams.get("shared")).toBe("1");
+
+  const withoutLeadingQ = new URL(
+    toUpstreamWsUrl("http://127.0.0.1:3000/?stale=1", "/ws/microphone", "sessionId=xyz"),
+  );
+  expect(withoutLeadingQ.protocol).toBe("ws:");
+  expect(withoutLeadingQ.pathname).toBe("/ws/microphone");
+  expect(withoutLeadingQ.searchParams.get("sessionId")).toBe("xyz");
+  expect(withoutLeadingQ.searchParams.get("stale")).toBeNull();
 });

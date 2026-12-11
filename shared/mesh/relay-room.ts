@@ -166,6 +166,11 @@ export class RelayHub {
           pubKey: peer.info.pubKey,
           clientIp: peer.clientIp,
         });
+      } else if (existing?.info.role === "node") {
+        this.hooks?.onNodeUnregistered?.(
+          existing.networkId,
+          existing.info.peerId,
+        );
       }
 
       const otherPeers = [...room.values()]
