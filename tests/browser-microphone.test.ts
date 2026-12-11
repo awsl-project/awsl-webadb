@@ -279,4 +279,53 @@ describe("streamBrowserMicrophone lifecycle", () => {
     ).rejects.toThrow("请允许此网页使用麦克风");
     expect(contextClosed).toBe(true);
   });
+
+  test("stops late-arriving MediaStream tracks when aborted while getUserMedia is pending", async () => {
+    let contextClosed = false;
+    class MockAudioContext {
+      sampleRate = 48_000;
+      state: AudioContextState = "running";
+      resume = mock(async () => undefined);
+      close = mock(async () => {
+        contextClosed = true;
+        this.state = "closed";
+      });
+    }
+    const track = Object.assign(new EventTarget(), {
+      readyState: "live",
+      stop: mock(() => {}),
+    });
+    const lateStream = {
+      getTracks: () => [track],
+      getAudioTracks: () => [track],
+    };
+    let resolveMedia!: (value: typeof lateStream) => void;
+    const pendingMedia = new Promise<typeof lateStream>((resolve) => {
+      resolveMedia = resolve;
+    });
+
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: () => pendingMedia,
+      },
+    });
+    globalThis.AudioContext = MockAudioContext as unknown as typeof AudioContext;
+    globalThis.window = { AudioWorkletNode: class {} } as unknown as Window &
+      typeof globalThis;
+
+    const controller = new AbortController();
+    const running = streamBrowserMicrophone("s1", controller.signal, () => {});
+    await Promise.resolve();
+    controller.abort();
+    await expect(running).rejects.toThrow();
+    expect(contextClosed).toBe(true);
+    expect(track.stop).toHaveBeenCalledTimes(0);
+
+    // Late permission grant resolves after cancellation — tracks must be stopped immediately
+    resolveMedia(lateStream);
+    await pendingMedia;
+    await Promise.resolve();
+    expect(track.stop).toHaveBeenCalledTimes(1);
+  });
 });

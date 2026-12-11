@@ -31,22 +31,39 @@ export async function streamBrowserMicrophone(
   let stream: MediaStream | undefined;
   let socket: WebSocket | undefined;
   let worklet: AudioWorkletNode | undefined;
-  let stopped = false;
   const stop = () => {
-    if (stopped) return;
-    stopped = true;
-    stream?.getTracks().forEach((track) => track.stop());
-    worklet?.port.close();
-    if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
+    const activeStream = stream;
+    stream = undefined;
+    activeStream?.getTracks().forEach((track) => track.stop());
+    const activeWorklet = worklet;
+    worklet = undefined;
+    activeWorklet?.port.close();
+    const activeSocket = socket;
+    socket = undefined;
+    if (activeSocket && activeSocket.readyState < WebSocket.CLOSING)
+      activeSocket.close();
     if (context.state !== "closed") void context.close().catch(() => undefined);
   };
   signal.addEventListener("abort", stop, { once: true });
   try {
     const resumed = context.resume();
     void resumed.catch(() => undefined);
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: MICROPHONE_AUDIO_CONSTRAINTS,
-    });
+    const acquire = navigator.mediaDevices
+      .getUserMedia({ audio: MICROPHONE_AUDIO_CONSTRAINTS })
+      .then((media) => {
+        if (signal.aborted) {
+          media.getTracks().forEach((track) => track.stop());
+        }
+        return media;
+      });
+    stream = await Promise.race([
+      acquire,
+      new Promise<never>((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        }),
+      ),
+    ]);
     signal.throwIfAborted();
     await resumed;
     await context.audioWorklet.addModule(new URL("./microphone-worklet.js", import.meta.url));
