@@ -5,7 +5,6 @@
 @import "./mirror.css" layer(legacy);
 @import "./connect.css" layer(legacy);
 @import "./files.css" layer(legacy);
-@import "./apps.css" layer(legacy);
 @import "./controls.css" layer(legacy);
 @import "./toast.css" layer(legacy);
 @import "./responsive.css" layer(legacy);
@@ -15,6 +14,7 @@
 @import "./workspace.css" layer(legacy);
 @import "./phone-home.css";
 @import "./phone-sheets.css";
+@import "./controls-ui.css";
 
 .ios-pwa-status-strip {
   display: none;

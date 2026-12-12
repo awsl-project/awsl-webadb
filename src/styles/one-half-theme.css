@@ -1,16 +1,16 @@
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --oh-bg: #282c34;
-  --oh-bg-deep: #21252b;
-  --oh-panel: #2c313c;
-  --oh-panel-high: #353b47;
+  --oh-bg: #141f26;
+  --oh-bg-deep: #0d181e;
+  --oh-panel: #1b2931;
+  --oh-panel-high: #253941;
   --oh-overlay: rgba(33, 37, 43, 0.86);
-  --oh-text: #dcdfe4;
-  --oh-muted: #9da5b4;
+  --oh-text: #e5eff0;
+  --oh-muted: #a0b4bd;
   --oh-faint: #5c6370;
-  --oh-blue: #61afef;
-  --oh-accent-text: #61afef;
+  --oh-blue: #69dbca;
+  --oh-accent-text: #69dbca;
   --oh-cyan: #56b6c2;
   --oh-green: #98c379;
   --oh-amber: #e5c07b;
@@ -18,7 +18,7 @@
   --oh-purple: #c678dd;
   --oh-line: rgba(171, 178, 191, 0.15);
   --oh-line-strong: rgba(171, 178, 191, 0.28);
-  --oh-hover: rgba(97, 175, 239, 0.11);
+  --oh-hover: rgba(93, 220, 200, 0.11);
   --oh-shadow: rgba(12, 15, 19, 0.44);
   --oh-window-shadow:
     0 24px 70px rgba(8, 10, 13, 0.5), 0 0 0 1px rgba(0, 0, 0, 0.28);
@@ -37,7 +37,7 @@
   --line-strong: var(--oh-line-strong);
   --primary: var(--oh-accent-text);
   --primary-strong: #74b9f0;
-  --primary-soft: rgba(97, 175, 239, 0.13);
+  --primary-soft: rgba(93, 220, 200, 0.13);
   --on-primary-container: #a9d5f7;
   --secondary: var(--oh-green);
   --secondary-soft: rgba(152, 195, 121, 0.13);
@@ -63,27 +63,27 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --oh-bg: #fafafa;
-  --oh-bg-deep: #f0f0f0;
+  --oh-bg: #f4f7f8;
+  --oh-bg-deep: #eaf0f2;
   --oh-panel: #ffffff;
-  --oh-panel-high: #eaeaeb;
+  --oh-panel-high: #e2ebee;
   --oh-overlay: rgba(255, 255, 255, 0.88);
-  --oh-text: #383a42;
-  --oh-muted: #696c77;
+  --oh-text: #172d36;
+  --oh-muted: #59717b;
   --oh-faint: #a0a1a7;
-  --oh-blue: #4078f2;
-  --oh-accent-text: #2f65d9;
+  --oh-blue: #087a72;
+  --oh-accent-text: #08695f;
   --oh-cyan: #0184bc;
-  --oh-green: #50a14f;
+  --oh-green: #148454;
   --oh-amber: #c18401;
-  --oh-red: #e45649;
+  --oh-red: #c7463d;
   --oh-purple: #a626a4;
   --oh-line: rgba(56, 58, 66, 0.12);
   --oh-line-strong: rgba(56, 58, 66, 0.22);
-  --oh-hover: rgba(64, 120, 242, 0.09);
+  --oh-hover: rgba(9, 126, 116, 0.09);
   --oh-shadow: rgba(56, 58, 66, 0.14);
   --oh-window-shadow:
-    0 24px 70px rgba(68, 72, 83, 0.22), 0 0 0 1px rgba(56, 58, 66, 0.08);
+    0 28px 88px rgba(4, 32, 44, 0.28), 0 0 0 1px rgba(56, 58, 66, 0.08);
 
   --bg: var(--oh-bg);
   --bg-tonal: var(--oh-bg-deep);
@@ -98,8 +98,8 @@
   --line: var(--oh-line);
   --line-strong: var(--oh-line-strong);
   --primary: var(--oh-accent-text);
-  --primary-strong: #2f65d9;
-  --primary-soft: rgba(64, 120, 242, 0.11);
+  --primary-strong: #08695f;
+  --primary-soft: rgba(9, 126, 116, 0.11);
   --on-primary-container: #2457bd;
   --secondary: var(--oh-green);
   --secondary-soft: rgba(80, 161, 79, 0.11);
@@ -239,10 +239,6 @@ textarea:focus-visible {
   background: var(--oh-bg);
 }
 
-.apps-eyebrow {
-  color: var(--oh-accent-text);
-}
-
 .controls-page {
   background: var(--oh-bg);
 }
@@ -355,7 +351,7 @@ textarea:focus-visible {
 .screen-sidebar,
 .app-stream-navigation {
   border-color: rgba(171, 178, 191, 0.14);
-  background: #21252b;
+  background: #0d181e;
 }
 
 .screen-icon-button,
@@ -369,20 +365,20 @@ textarea:focus-visible {
 
 .screen-icon-button:hover:not(:disabled),
 .app-stream-navigation button:hover {
-  color: #dcdfe4;
-  background: rgba(97, 175, 239, 0.11);
+  color: #e5eff0;
+  background: rgba(93, 220, 200, 0.11);
 }
 
 .screen-shell .screen-icon-button.active,
 .app-stream-navigation button.active {
-  color: #61afef;
-  background: rgba(97, 175, 239, 0.13);
+  color: #69dbca;
+  background: rgba(93, 220, 200, 0.13);
 }
 
 .mirror-empty button {
-  color: #61afef !important;
-  border-color: rgba(97, 175, 239, 0.28) !important;
-  background: rgba(97, 175, 239, 0.12) !important;
+  color: #69dbca !important;
+  border-color: rgba(93, 220, 200, 0.28) !important;
+  background: rgba(93, 220, 200, 0.12) !important;
 }
 
 .toast-card {

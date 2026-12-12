@@ -4,7 +4,6 @@ import {
   Image,
   Info,
   Link,
-  LoaderCircle,
   Pause,
   Play,
   Upload,
@@ -22,8 +21,7 @@ import {
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
 import { Input } from "./ui/input";
-import { NativeSelect, NativeSelectOption } from "./ui/native-select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
+import { ChoiceMenu, Segments } from "./ui/choice";
 
 interface Props {
   nodeId?: string;
@@ -81,7 +79,7 @@ export function FileCameraPanel({
     width?: number;
     height?: number;
   } | null>(null);
-  const [facingMode, setFacingMode] = useState("");
+  const [facingMode, setFacingMode] = useState("default");
   const webcamAvailable = Boolean(navigator.mediaDevices?.getUserMedia);
   const [urlKind, setUrlKind] = useState<"" | MediaKind>("");
   const [url, setUrl] = useState("");
@@ -183,7 +181,7 @@ export function FileCameraPanel({
     if (!canStart) return;
     void run(() =>
       kind === "webcam"
-        ? onStartWebcam(aspect, facingMode)
+        ? onStartWebcam(aspect, facingMode === "default" ? "" : facingMode)
         : kind === "url"
           ? onStartUrl(url.trim(), urlKind as MediaKind, aspect)
           : onStartFile(selectedFile!.file, kind, aspect),
@@ -200,46 +198,33 @@ export function FileCameraPanel({
             <strong className="font-medium">推流来源</strong>
             <span className="text-muted-foreground">选择后手动开始</span>
           </div>
-          <Tabs
-            value={kind}
-            onValueChange={(value) => {
-              setKind(value as SourceKind);
-              setError("");
-            }}
-          >
-            <TabsList className="grid h-auto! w-full grid-cols-2 gap-1 rounded-2xl p-1 min-[380px]:grid-cols-4" aria-label="推流来源">
-              {sources.map(({ value, label, icon: SourceIcon }) => (
-                <TabsTrigger
-                  className="h-10 rounded-xl px-1 text-xs min-[760px]:text-sm"
-                  key={value}
-                  value={value}
-                  disabled={pending}
-                >
-                  <SourceIcon className="hidden size-4 min-[840px]:block" />
-                  {label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-            <TabsContent value={kind} className="mt-3">
+          <div>
+            <Segments
+              label="推流来源"
+              options={sources}
+              disabled={pending}
+              value={kind}
+              onChange={value => {
+                setKind(value);
+                setError("");
+              }}
+            />
+            <div className="mt-4">
               {kind === "webcam" ? (
                 <div className="grid gap-2 text-xs">
                   <label htmlFor="webcam-facing">摄像头</label>
-                  <NativeSelect
+                  <ChoiceMenu
                     id="webcam-facing"
+                    label="摄像头"
                     value={facingMode}
                     disabled={pending || !webcamAvailable}
-                    onChange={(event) =>
-                      setFacingMode(event.currentTarget.value)
-                    }
-                  >
-                    <NativeSelectOption value="">设备默认</NativeSelectOption>
-                    <NativeSelectOption value="environment">
-                      优先后置
-                    </NativeSelectOption>
-                    <NativeSelectOption value="user">
-                      优先前置
-                    </NativeSelectOption>
-                  </NativeSelect>
+                    onChange={setFacingMode}
+                    options={[
+                      { value: "default", label: "设备默认" },
+                      { value: "environment", label: "优先后置" },
+                      { value: "user", label: "优先前置" },
+                    ]}
+                  />
                   <p className="m-0 leading-relaxed text-muted-foreground">
                     {webcamAvailable
                       ? "开始后请求摄像头权限。推流期间请保持此网页打开。"
@@ -253,29 +238,18 @@ export function FileCameraPanel({
                       链接类型{" "}
                       <span className="text-muted-foreground">必选</span>
                     </span>
-                    <NativeSelect
-                      aria-label="链接类型"
-                      className="h-11 text-base sm:text-sm"
-                      required
+                    <ChoiceMenu<MediaKind | "">
+                      label="链接类型"
+                      placeholder="请选择链接类型"
                       value={urlKind}
                       disabled={pending}
-                      onChange={(event) =>
-                        setUrlKind(event.currentTarget.value as typeof urlKind)
-                      }
-                    >
-                      <NativeSelectOption value="" disabled>
-                        请选择链接类型
-                      </NativeSelectOption>
-                      <NativeSelectOption value="image">
-                        图片直链 · 持续静止画面
-                      </NativeSelectOption>
-                      <NativeSelectOption value="video">
-                        视频直链 · 循环播放
-                      </NativeSelectOption>
-                      <NativeSelectOption value="stream">
-                        实时视频流 · HLS / RTSP / RTMP
-                      </NativeSelectOption>
-                    </NativeSelect>
+                      onChange={setUrlKind}
+                      options={[
+                        { value: "image", label: "图片直链", detail: "持续静止画面", icon: Image },
+                        { value: "video", label: "视频直链", detail: "循环播放", icon: Video },
+                        { value: "stream", label: "实时视频流", detail: "HLS / RTSP / RTMP", icon: Link },
+                      ]}
+                    />
                   </label>
                   <label className="grid gap-2 text-xs">
                     <span>媒体地址</span>
@@ -351,28 +325,23 @@ export function FileCameraPanel({
                   </Button>
                 </>
               )}
-            </TabsContent>
-          </Tabs>
+            </div>
+          </div>
           <label className="grid gap-2 border-t border-border pt-4 text-xs">
             <span className="flex items-center gap-2 font-medium">
               <Camera className="size-4 text-muted-foreground" />
               输出比例
             </span>
-            <NativeSelect
-              aria-label="输出比例"
-              className="h-11 text-base sm:text-sm"
+            <ChoiceMenu
+              label="输出比例"
               value={aspect}
               disabled={pending}
-              onChange={(event) =>
-                setAspect(event.currentTarget.value as CameraAspect)
-              }
-            >
-              {CAMERA_FORMATS.map((item) => (
-                <NativeSelectOption key={item.value} value={item.value}>
-                  {item.label}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+              onChange={setAspect}
+              options={CAMERA_FORMATS.map(item => ({
+                ...item,
+                detail: item.width ? `${item.width} × ${item.height}` : "跟随来源",
+              }))}
+            />
             <span className="leading-relaxed text-muted-foreground">
               {format.value === "original"
                 ? "跟随来源比例，最长边 1280，不额外补边。"
@@ -512,15 +481,12 @@ export function FileCameraPanel({
         </span>
         <Button
           disabled={!canStart}
+          loading={pending}
           onClick={start}
           className="flex-1 rounded-xl px-2 sm:min-w-32 sm:flex-none"
         >
-          {pending ? (
-            <LoaderCircle className="size-4 animate-spin" />
-          ) : (
-            <Play className="size-4" />
-          )}
-          {pending ? "准备中" : enabled ? "切换并推流" : "开始推流"}
+          <Play className="size-4" />
+          {enabled ? "切换并推流" : "开始推流"}
         </Button>
         {enabled && camera?.managedBy === "server" && (
           <Button

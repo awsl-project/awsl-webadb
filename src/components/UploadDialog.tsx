@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from "react";
-import { LoaderCircle, Upload, X } from "lucide-react";
+import { Spinner } from "./ui/loading";
+import { Upload, X } from "lucide-react";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -11,6 +12,7 @@ import { cn } from "../lib/utils";
 
 interface UploadDialogProps {
   pending: string;
+  progress: number | null;
   filesPath: string;
   uploadInputRef: RefObject<HTMLInputElement | null>;
   onUpload: (files: Iterable<File> | ArrayLike<File> | null) => Promise<void>;
@@ -19,6 +21,7 @@ interface UploadDialogProps {
 
 export function UploadDialog({
   pending,
+  progress,
   filesPath,
   uploadInputRef,
   onUpload,
@@ -63,6 +66,7 @@ export function UploadDialog({
         <Button
           variant="outline"
           disabled={Boolean(pending)}
+          aria-busy={Boolean(pending)}
           className={cn(
             "h-auto min-h-48 flex-col gap-3 border-dashed p-5 whitespace-normal",
             dropActive && "border-primary bg-accent",
@@ -80,14 +84,21 @@ export function UploadDialog({
           }}
         >
           {pending ? (
-            <LoaderCircle className="size-7 animate-spin text-primary" />
+            <span className="text-primary"><Spinner /></span>
           ) : (
             <Upload className="size-7 text-primary" />
           )}
-          <strong className="text-sm">{pending || "点击选择文件"}</strong>
-          <span className="text-center text-xs leading-relaxed font-normal text-muted-foreground">
-            也支持粘贴图片或文件，或拖拽到这里上传
-          </span>
+          <strong className="max-w-full break-all text-sm">{pending || "点击选择文件"}</strong>
+          {progress !== null ? (
+            <span className="transfer-meter text-xs">
+              <progress value={progress} max={100} aria-label="上传进度" />
+              {Math.round(progress)}%
+            </span>
+          ) : (
+            <span className="text-center text-xs font-normal text-muted-foreground">
+              也支持粘贴图片或文件，或拖拽到这里上传
+            </span>
+          )}
         </Button>
       </DialogContent>
     </Dialog>

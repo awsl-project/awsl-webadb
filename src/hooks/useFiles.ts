@@ -14,6 +14,7 @@ export function useFiles(
   deviceKey: string,
   withDevice: <T>(action: (adb: AdbConnection) => Promise<T>) => Promise<T>,
   onMessage: (msg: string) => void,
+  confirmOverwrite: (action: string, message: string) => Promise<boolean>,
 ) {
   const [filesPath, setFilesPath] = useState(DEFAULT_FILES_PATH);
   const [filesEntries, setFilesEntries] = useState<AdbSync.OpenDir.Entry[]>([]);
@@ -223,9 +224,10 @@ export function useFiles(
           );
           if (
             conflicts.length &&
-            !window.confirm(
-              `目标目录已有 ${conflicts.length} 个同名文件。覆盖这些文件？`,
-            )
+            !(await confirmOverwrite(
+              "覆盖文件",
+              `目标目录已有 ${conflicts.length} 个同名文件，继续上传将替换这些文件。此操作无法撤销。`,
+            ))
           )
             return false;
           for (const file of files) {
@@ -272,7 +274,7 @@ export function useFiles(
         }
       }
     },
-    [filesPath, deviceKey, withDevice, onMessage, refreshFiles],
+    [filesPath, deviceKey, withDevice, onMessage, refreshFiles, confirmOverwrite],
   );
 
   useEffect(() => {

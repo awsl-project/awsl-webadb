@@ -1,3 +1,4 @@
+import { Spinner } from "./loading";
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
@@ -44,28 +45,41 @@ function Button({
   variant = "default",
   size = "default",
   asChild = false,
+  loading = false,
+  children,
+  disabled,
   type = "button",
   ...props
 }: React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean;
+    loading?: boolean;
   }) {
   const Comp = asChild ? Slot.Root : "button";
 
   return (
     <Comp
       type={type}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
       data-slot="button"
       data-variant={variant}
       data-size={size}
       className={cn(
         buttonVariants({ variant, size }),
         variant !== "unstyled" &&
-          "inline-flex items-center justify-center gap-2 rounded-md border-solid bg-none text-sm leading-5 font-medium whitespace-nowrap shadow-none hover:translate-y-0",
+          "inline-flex items-center justify-center gap-2 rounded-xl border-solid bg-none text-sm leading-5 font-medium whitespace-nowrap shadow-none hover:translate-y-0",
         className,
       )}
       {...props}
-    />
+    >
+      {loading && !asChild ? (
+        <>
+          <span className="inline-flex items-center gap-[inherit] opacity-0">{children}</span>
+          <Spinner />
+        </>
+      ) : children}
+    </Comp>
   );
 }
 

@@ -1,5 +1,6 @@
 import { DevicePrompt } from "./DevicePrompt";
 import { useEffect, useState } from "react";
+import { Spinner } from "./ui/loading";
 import { RefreshCw } from "lucide-react";
 import { Icon } from "@/components/Icon";
 import { Button } from "@/components/ui/button";
@@ -83,7 +84,7 @@ export function ControlsView({
     <section className="space-y-4 p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6">
       <section className="phone-section-card space-y-3.5 p-4">
         <div className="flex items-center gap-3">
-          <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-600 text-white shadow-md">
+          <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-primary/10 text-primary">
             <Icon aria-hidden="true" className="ui-icon text-xl" name="android" />
           </span>
           <div className="min-w-0 flex-1">
@@ -101,11 +102,12 @@ export function ControlsView({
             className="size-9 shrink-0 rounded-full"
             onClick={onRefresh}
             disabled={Boolean(pending)}
+            loading={pending === "同步设备信息"}
             aria-label="刷新设备状态"
             title={pending || "刷新状态"}
             type="button"
           >
-            <RefreshCw className={`size-4 ${pending ? "animate-spin" : ""}`} />
+            <RefreshCw className="size-4" />
           </Button>
         </div>
 
@@ -162,15 +164,14 @@ export function ControlsView({
                 <button
                   className={`phone-cc-tile ${recentAction === action.label ? "is-triggered" : ""}`}
                   key={action.label}
+                  aria-busy={pending === action.label}
                   onClick={() => triggerCommand(action.label, action.command)}
                   disabled={Boolean(pending)}
                   type="button"
                 >
-                  <Icon
-                    aria-hidden="true"
-                    className="ui-icon text-primary"
-                    name={action.icon}
-                  />
+                  {pending === action.label ? <Spinner /> : (
+                    <Icon aria-hidden="true" className="ui-icon text-primary" name={action.icon} />
+                  )}
                   <span>{action.label}</span>
                 </button>
               ))}
@@ -192,8 +193,8 @@ export function ControlsView({
           disabled={Boolean(pending)}
           type="button"
         >
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 text-white shadow-sm">
-            <Icon aria-hidden="true" className="ui-icon" name="notifications" />
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+            {pending === "展开通知栏" ? <Spinner /> : <Icon aria-hidden="true" className="ui-icon" name="notifications" />}
           </span>
           <span className="min-w-0">
             <strong className="block text-xs font-semibold">通知栏</strong>
@@ -211,8 +212,8 @@ export function ControlsView({
           disabled={Boolean(pending)}
           type="button"
         >
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-indigo-400 to-purple-600 text-white shadow-sm">
-            <Icon aria-hidden="true" className="ui-icon" name="instant_mix" />
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+            {pending === "展开快捷设置" ? <Spinner /> : <Icon aria-hidden="true" className="ui-icon" name="instant_mix" />}
           </span>
           <span className="min-w-0">
             <strong className="block text-xs font-semibold">快捷设置</strong>
@@ -231,12 +232,8 @@ export function ControlsView({
           disabled={Boolean(pending)}
           type="button"
         >
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-600 text-white shadow-sm">
-            <Icon
-              aria-hidden="true"
-              className="ui-icon"
-              name="screenshot_monitor"
-            />
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+            {pending === "正在读取屏幕" ? <Spinner /> : <Icon aria-hidden="true" className="ui-icon" name="screenshot_monitor" />}
           </span>
           <span className="min-w-0">
             <strong className="block text-xs font-semibold">设备截图</strong>

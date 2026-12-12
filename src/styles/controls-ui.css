@@ -1,0 +1,228 @@
+:root {
+  --control-height: 44px;
+  --control-radius: 12px;
+}
+
+.choice-trigger, .choice-option, .segments button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+  color: var(--oh-text);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.choice-trigger {
+  justify-content: space-between;
+  width: 100%;
+  height: var(--control-height);
+  border: 1px solid var(--oh-line-strong);
+  padding: 0 12px;
+  border-radius: var(--control-radius);
+  background: var(--oh-panel);
+  transition: border-color 150ms, box-shadow 150ms;
+}
+
+.choice-trigger > span:first-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.choice-trigger[data-placeholder], .choice-trigger svg, .choice-option small {
+  color: var(--oh-muted);
+}
+
+.choice-trigger svg { flex: none; transition: transform 150ms; }
+.choice-trigger[data-state="open"] svg { transform: rotate(180deg); }
+.choice-trigger:is(:focus-visible, [data-state="open"]) {
+  outline: none;
+  border-color: var(--oh-blue);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.choice-menu {
+  z-index: 13000;
+  padding: 5px;
+  border: 1px solid var(--oh-line);
+  border-radius: 15px;
+  box-shadow: 0 12px 36px var(--oh-shadow), 0 2px 6px var(--oh-line);
+  background: var(--oh-panel);
+  color: var(--oh-text);
+  max-height: min(400px, var(--radix-popper-available-height, 60dvh));
+  max-width: calc(100vw - 24px);
+  min-width: max(168px, var(--radix-select-trigger-width, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: none;
+  animation: reveal-menu 140ms ease-out;
+}
+
+@keyframes reveal-menu {
+  from { opacity: 0; transform: translateY(-3px); }
+}
+
+.choice-option {
+  min-height: 44px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  outline: none;
+  user-select: none;
+}
+
+.choice-text {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 12px;
+}
+.choice-option small { font-size: 12px; font-weight: 400; }
+.choice-option > span:last-child:not(.choice-text) { display: grid; }
+.choice-option[data-state="checked"] {
+  background: var(--primary-soft);
+  color: var(--oh-accent-text);
+  font-weight: 600;
+}
+
+.choice-option[data-highlighted] {
+  background: var(--oh-hover);
+  box-shadow: inset 0 0 0 1px var(--oh-line);
+}
+
+.segments {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  background: var(--oh-bg-deep);
+  border-radius: 13px;
+  padding: 4px;
+  gap: 4px;
+  container-type: inline-size;
+}
+
+.segments button {
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 500;
+  min-height: 38px;
+  text-align: center;
+  background: transparent;
+  border-radius: 10px;
+  color: var(--oh-muted);
+  transition: color 140ms, background-color 140ms, box-shadow 140ms;
+}
+
+.segments button:hover { color: var(--oh-text); }
+.segments button[data-state="checked"] {
+  background: var(--oh-panel);
+  color: var(--oh-accent-text);
+  box-shadow: 0 2px 5px var(--oh-line), 0 0 0 1px var(--oh-line);
+  font-weight: 600;
+}
+
+@container (max-width: 440px) {
+  .segments:has(:nth-child(4)) button svg { display: none; }
+  .segments button { font-size: 12px; gap: 4px; }
+}
+
+@container (max-width: 274px) {
+  .segments:has(:nth-child(4)) button { font-size: 11px; }
+}
+
+.setting-switch {
+  flex: none;
+  width: 40px;
+  padding: 3px;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--oh-muted) 48%, transparent);
+  transition: background 160ms ease;
+}
+
+.setting-switch > span {
+  display: block;
+  width: 18px;
+  height: 18px;
+  background: white;
+  box-shadow: 0 1px 4px #001d2640;
+  border-radius: 50%;
+  transition: transform 160ms ease;
+}
+
+.setting-switch[data-state="checked"] { background: var(--oh-blue); }
+.setting-switch[data-state="checked"] > span { transform: translateX(16px); }
+@container files (max-width: 500px) {
+  .file-upload { width: 40px; padding: 0; }
+  .file-upload > span:last-child { display: none; }
+}
+.files-page .choice-trigger { height: 40px; font-size: 13px; }
+.files-status, .file-entry .file-main > span { font-size: 12px; }
+.transfer-meter { flex: none; display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.transfer-meter progress { width: clamp(48px, 15vw, 112px); }
+
+.ui-spinner { flex: none; animation: ui-spin 850ms linear infinite; }
+@keyframes ui-spin { to { transform: rotate(1turn); } }
+[data-slot="button"][aria-busy="true"] { position: relative; opacity: .85; }
+[data-slot="button"][aria-busy="true"] > .ui-spinner { position: absolute; }
+.mirror-status .ui-spinner { margin-right: 8px; }
+
+.loading-state {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 18px;
+  padding: 24px;
+  min-height: 160px;
+  color: var(--oh-muted);
+}
+
+.loading-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.loading-label .ui-spinner { color: var(--oh-blue); }
+.loading-state[data-layout="startup"] { height: 100%; background: var(--oh-bg); }
+.loading-state[data-layout="startup"] img { border-radius: 15px; }
+.loading-preview {
+  display: grid;
+  width: 100%;
+  gap: 16px;
+  animation: skeleton 1.4s ease-in-out infinite alternate;
+}
+
+.loading-preview i {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.loading-preview i::before, .loading-preview i::after {
+  content: "";
+  border-radius: 9px;
+  background: var(--oh-panel-high);
+  width: 32px;
+  height: 32px;
+}
+
+.loading-preview i::after { width: 42%; height: 9px; }
+.loading-preview i:nth-child(odd)::after { width: 60%; }
+[data-layout="apps"] .loading-preview { grid-template-columns: repeat(6, 1fr); }
+[data-layout="apps"] i { flex-direction: column; }
+[data-layout="apps"] i::before { width: 48px; height: 48px; border-radius: 14px; }
+@keyframes skeleton { from { opacity: .45; } to { opacity: 1; } }
+@media (max-width: 600px) {
+  [data-layout="apps"] .loading-preview { grid-template-columns: repeat(3, 1fr); }
+  .segments button { min-height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-spinner, .loading-preview, .choice-menu { animation: none; }
+  .setting-switch > span { transition: none; }
+}

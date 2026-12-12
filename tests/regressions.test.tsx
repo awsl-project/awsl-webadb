@@ -84,48 +84,41 @@ test("running app screenshot failure displays an alert and retry", () => {
 });
 
 test("upload checks current remote entries before confirming overwrite, and cancels without writing", async () => {
-  const originalWindow = globalThis.window;
-  let confirms = 0,
-    reads = 0,
-    writes = 0;
+  let confirms = 0, reads = 0, writes = 0;
   const messages: string[] = [];
-  globalThis.window = {
-    confirm: () => {
-      confirms++;
-      return false;
-    },
-  } as unknown as Window & typeof globalThis;
-  try {
-    const adb = {
-      sync: {
-        readdir: async () => {
-          reads++;
-          return [{ name: "report.txt" }];
-        },
-        write: async () => {
-          writes++;
-        },
+  const adb = {
+    sync: {
+      readdir: async () => {
+        reads++;
+        return [{ name: "report.txt" }];
       },
-    } as unknown as AdbConnection;
-    let files!: ReturnType<typeof useFiles>;
-    function Harness() {
-      files = useFiles(
-        "1",
-        (fn) => fn(adb),
-        (msg) => messages.push(msg),
-      );
-      return null;
-    }
-    renderToStaticMarkup(<Harness />);
-    // The hook's cached file list is empty; the remote file appeared after it was loaded.
-    await files.uploadFiles([new File(["new content"], "report.txt")]);
-    expect(reads).toBe(1);
-    expect(confirms).toBe(1);
-    expect(writes).toBe(0);
-    expect(messages).toEqual([]);
-  } finally {
-    globalThis.window = originalWindow;
+      write: async () => {
+        writes++;
+      },
+    },
+  } as unknown as AdbConnection;
+  let files!: ReturnType<typeof useFiles>;
+  function Harness() {
+    files = useFiles(
+      "1",
+      (fn) => fn(adb),
+      (msg) => messages.push(msg),
+      async (action, message) => {
+        confirms++;
+        expect(action).toBe("覆盖文件");
+        expect(message).toContain("1 个同名文件");
+        return false;
+      },
+    );
+    return null;
   }
+  renderToStaticMarkup(<Harness />);
+  // The hook's cached file list is empty; the remote file appeared after it was loaded.
+  await files.uploadFiles([new File(["new content"], "report.txt")]);
+  expect(reads).toBe(1);
+  expect(confirms).toBe(1);
+  expect(writes).toBe(0);
+  expect(messages).toEqual([]);
 });
 
 test("upload never writes when remote conflict checking fails", async () => {
@@ -147,6 +140,7 @@ test("upload never writes when remote conflict checking fails", async () => {
       "1",
       (fn) => fn(adb),
       (msg) => messages.push(msg),
+      async () => false,
     );
     return null;
   }

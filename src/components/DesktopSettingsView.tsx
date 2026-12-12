@@ -1,8 +1,7 @@
-import { Check, RotateCcw } from "lucide-react";
-import { Icon } from "./Icon";
+import { Check, Monitor, Moon, RotateCcw, Sun } from "lucide-react";
+import { RadioGroup } from "radix-ui";
 import { Button } from "./ui/button";
-import { Checkbox } from "./ui/checkbox";
-import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
+import { Segments, SettingSwitch } from "./ui/choice";
 
 export type WallpaperId = "ocean" | "mist" | "night" | "sunset" | "forest";
 
@@ -56,68 +55,41 @@ const WALLPAPERS: ReadonlyArray<{
   },
 ];
 
-const THEMES = [
-  { id: "system", label: "自动", icon: "contrast" },
-  { id: "dark", label: "深色", icon: "dark_mode" },
-  { id: "light", label: "浅色", icon: "light_mode" },
-] as const;
-
 export function DesktopSettingsView({
   preferences,
   onChange,
   onReset,
 }: DesktopSettingsViewProps) {
   return (
-    <section className="space-y-4 p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6">
-      <section className="phone-section-card space-y-3 p-4" aria-label="外观主题">
-        <h2 className="m-0 text-sm font-semibold">外观主题</h2>
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          spacing={2}
+    <section className="desk-settings">
+      <section>
+        <h2>外观主题</h2>
+        <Segments<DesktopPreferences["theme"]>
+          label="外观主题"
           value={preferences.theme}
-          onValueChange={(value) => {
-            if (value)
-              onChange({
-                ...preferences,
-                theme: value as DesktopPreferences["theme"],
-              });
-          }}
-          className="grid w-full grid-cols-3"
-          aria-label="外观主题"
-        >
-          {THEMES.map((theme) => (
-            <ToggleGroupItem
-              key={theme.id}
-              value={theme.id}
-              className="h-11 gap-1.5 rounded-xl px-1 text-xs"
-            >
-              <Icon name={theme.icon} className="text-base" />
-              {theme.label}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+          onChange={theme => onChange({ ...preferences, theme })}
+          options={[
+            { value: "system", label: "自动", icon: Monitor },
+            { value: "light", label: "浅色", icon: Sun },
+            { value: "dark", label: "深色", icon: Moon },
+          ]}
+        />
       </section>
-
-      <section className="phone-section-card space-y-3 p-4" aria-label="桌面壁纸">
-        <h2 className="m-0 text-sm font-semibold">桌面壁纸</h2>
-        <ToggleGroup
-          type="single"
+      <section>
+        <h2>桌面壁纸</h2>
+        <RadioGroup.Root
           value={preferences.wallpaper}
-          onValueChange={(value) => {
-            if (value)
-              onChange({ ...preferences, wallpaper: value as WallpaperId });
-          }}
+          onValueChange={value => onChange({ ...preferences, wallpaper: value as WallpaperId })}
           aria-label="桌面壁纸"
-          className="grid w-full grid-cols-2 gap-2.5 sm:grid-cols-5"
+          className="wallpaper-choices"
         >
           {WALLPAPERS.map((wallpaper) => {
             const active = preferences.wallpaper === wallpaper.id;
             return (
-              <ToggleGroupItem
+              <RadioGroup.Item
                 key={wallpaper.id}
                 value={wallpaper.id}
-                className="phone-wallpaper-card h-auto first:col-span-2 sm:first:col-span-1 flex-col p-2 hover:bg-transparent data-[state=on]:bg-transparent"
+                className="phone-wallpaper-card"
               >
                 <span
                   className="phone-wallpaper-thumb"
@@ -134,56 +106,33 @@ export function DesktopSettingsView({
                   ) : null}
                 </span>
                 <span className="text-xs font-medium">{wallpaper.label}</span>
-              </ToggleGroupItem>
+              </RadioGroup.Item>
             );
           })}
-        </ToggleGroup>
+        </RadioGroup.Root>
       </section>
-
-      <section className="phone-section-card space-y-3 p-4" aria-label="桌面图标">
-        <h2 className="m-0 text-sm font-semibold">桌面图标尺寸</h2>
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          spacing={2}
+      <section>
+        <h2>桌面图标尺寸</h2>
+        <Segments<DesktopPreferences["iconSize"]>
+          label="桌面图标尺寸"
           value={preferences.iconSize}
-          onValueChange={(value) => {
-            if (value)
-              onChange({
-                ...preferences,
-                iconSize: value as DesktopPreferences["iconSize"],
-              });
-          }}
-          className="grid w-full grid-cols-3"
-          aria-label="桌面图标"
-        >
-          {(["compact", "standard", "large"] as const).map((size) => (
-            <ToggleGroupItem
-              key={size}
-              value={size}
-              className="h-11 rounded-xl text-xs"
-            >
-              {{ compact: "紧凑", standard: "标准", large: "大图标" }[size]}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-      </section>
-
-      <label className="phone-section-card flex min-h-14 cursor-pointer items-center justify-between gap-4 p-4">
-        <span className="grid gap-0.5">
-          <strong className="text-sm font-semibold">减少动画</strong>
-          <span className="text-xs text-muted-foreground">
-            关闭窗口、浮层与图标过渡动效。
-          </span>
-        </span>
-        <Checkbox
-          checked={preferences.reduceMotion}
-          onCheckedChange={(checked) =>
-            onChange({ ...preferences, reduceMotion: checked === true })
-          }
+          onChange={iconSize => onChange({ ...preferences, iconSize })}
+          options={[
+            { value: "compact", label: "紧凑" },
+            { value: "standard", label: "标准" },
+            { value: "large", label: "大图标" },
+          ]}
         />
+      </section>
+      <label className="flex cursor-pointer items-center justify-between gap-4">
+        <span className="grid gap-1">
+          <strong className="text-sm font-semibold">减少动画</strong>
+          <span className="text-xs text-muted-foreground">简化窗口、菜单和图标的过渡效果</span>
+        </span>
+        <SettingSwitch label="减少动画" checked={preferences.reduceMotion}
+          onChange={reduceMotion => onChange({ ...preferences, reduceMotion })} />
       </label>
-      <Button variant="outline" className="w-full rounded-xl" onClick={onReset}>
+      <Button variant="outline" className="justify-self-end" onClick={onReset}>
         <RotateCcw className="size-4" />
         恢复默认设置
       </Button>

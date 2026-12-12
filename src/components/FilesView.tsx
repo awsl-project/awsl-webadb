@@ -1,6 +1,7 @@
 import { DevicePrompt } from "./DevicePrompt";
-import { Checkbox } from "./ui/checkbox";
-import { NativeSelect } from "./ui/native-select";
+import { ChoiceMenu, SettingSwitch } from "./ui/choice";
+import { Loading } from "./ui/loading";
+import { ArrowDownAZ, Clock3, HardDrive } from "lucide-react";
 import { Icon } from "@/components/Icon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -127,20 +128,21 @@ export function FilesView({
           className="size-10 shrink-0 rounded-xl"
           onClick={() => void onRefresh()}
           disabled={busy}
+          loading={busy && transferProgress === null && filesEntries.length > 0}
           aria-label="刷新文件"
           title="刷新文件"
           type="button"
         >
           <Icon
             aria-hidden="true"
-            className={`ui-icon ${busy ? "spinning" : ""}`}
+            className="ui-icon"
             name="refresh"
           />
         </Button>
         <Button
           variant="default"
           size="sm"
-          className="h-10 w-10 rounded-xl px-0 sm:w-auto sm:px-3.5"
+          className="file-upload h-10 rounded-xl"
           aria-label="上传文件"
           onClick={() => setFileUploadDialogOpen(true)}
           disabled={busy}
@@ -148,7 +150,7 @@ export function FilesView({
           type="button"
         >
           <Icon aria-hidden="true" className="ui-icon" name="upload" />
-          <span className="hidden sm:inline">上传</span>
+          <span>上传</span>
         </Button>
         <input
           ref={uploadInputRef}
@@ -182,14 +184,14 @@ export function FilesView({
           </Button>
         ))}
       </nav>
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b border-border pb-3 sm:grid-cols-[minmax(0,1fr)_112px_auto]">
-        <label className="relative col-span-2 block min-w-0 sm:col-span-1">
+      <div className="file-filters">
+        <label className="relative block min-w-0">
           <Icon
             className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted-foreground"
             name="search"
           />
           <Input
-            className="h-10 rounded-full bg-muted/50 pl-10 text-base sm:text-sm"
+            className="h-10 rounded-xl bg-muted/50 pl-10 text-base sm:text-sm"
             placeholder="搜索当前目录"
             aria-label="搜索当前目录"
             value={query}
@@ -197,22 +199,19 @@ export function FilesView({
           />
         </label>
         <div className="w-28 shrink-0">
-          <NativeSelect
-            className="h-10 rounded-full text-base sm:text-sm"
-            aria-label="文件排序"
+          <ChoiceMenu
+            label="文件排序"
             value={sort}
-            onChange={(event) => setSort(event.target.value)}
-          >
-            <option value="name">名称</option>
-            <option value="time">最近修改</option>
-            <option value="size">文件大小</option>
-          </NativeSelect>
+            onChange={setSort}
+            options={[
+              { value: "name", label: "名称", icon: ArrowDownAZ },
+              { value: "time", label: "最近修改", icon: Clock3 },
+              { value: "size", label: "文件大小", icon: HardDrive },
+            ]}
+          />
         </div>
         <label className="inline-flex h-10 items-center justify-self-end gap-2 text-xs">
-          <Checkbox
-            checked={showHidden}
-            onCheckedChange={(checked) => setShowHidden(checked === true)}
-          />
+          <SettingSwitch label="显示隐藏文件" checked={showHidden} onChange={setShowHidden} />
           隐藏文件
         </label>
       </div>
@@ -286,14 +285,7 @@ export function FilesView({
           </div>
         ) : null}
         {busy && !filesEntries.length ? (
-          <div className="feature-empty" role="status">
-            <Icon
-              aria-hidden="true"
-              className="ui-icon spinning"
-              name="progress_activity"
-            />
-            <strong>{filesPending}</strong>
-          </div>
+          <Loading label={filesPending} layout="files" />
         ) : null}
         {entries.map((entry) => {
           const directory = entry.type === LinuxFileType.Directory;
@@ -327,7 +319,7 @@ export function FilesView({
                           ? "image"
                           : /\.(mp4|mkv|webm)$/i.test(entry.name)
                             ? "movie"
-                            : "draft"
+                            : "description"
                   }
                 />
                 <span className="file-main">
@@ -375,11 +367,10 @@ export function FilesView({
             `${entries.length} 项${entries.length !== filesEntries.length ? ` / 共 ${filesEntries.length} 项` : ""}`}
         </span>
         {transferProgress !== null ? (
-          <progress
-            max={100}
-            value={transferProgress}
-            aria-label="文件传输进度"
-          />
+          <span className="transfer-meter">
+            <progress max={100} value={transferProgress} aria-label="文件传输进度" />
+            {Math.round(transferProgress)}%
+          </span>
         ) : (
           <span>ADB 已连接</span>
         )}

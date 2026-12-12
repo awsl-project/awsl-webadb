@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { LakeWallpaper } from "./LakeWallpaper";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
+import { Loading } from "./ui/loading";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { fromBase64Url, toBase64Url } from "../../shared/mesh/crypto";
@@ -28,7 +31,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [setupToken, setSetupToken] = useState("");
   const [totpCode, setTotpCode] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [action, setAction] = useState("");
+  const busy = Boolean(action);
   const [error, setError] = useState("");
 
   // Post-login security drawer (2FA + Passkey)
@@ -86,7 +90,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       setError("两次输入的密码不一致");
       return;
     }
-    setBusy(true);
+    setAction("setup");
     setError("");
     try {
       const res = await fetch("/auth/setup", {
@@ -108,13 +112,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      setAction("");
     }
   };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setBusy(true);
+    setAction("login");
     setError("");
     try {
       const res = await fetch("/auth/login", {
@@ -134,7 +138,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      setAction("");
     }
   };
 
@@ -143,7 +147,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       setError("当前浏览器不支持 Passkey (WebAuthn)");
       return;
     }
-    setBusy(true);
+    setAction("passkey");
     setError("");
     try {
       const optRes = await fetch("/auth/passkey/login/options", {
@@ -197,12 +201,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      setAction("");
     }
   };
 
   const handleBeginTotp = async () => {
-    setBusy(true);
+    setAction("begin");
     setError("");
     setNotice("");
     try {
@@ -229,13 +233,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      setAction("");
     }
   };
 
   const handleConfirmTotp = async (e: React.FormEvent) => {
     e.preventDefault();
-    setBusy(true);
+    setAction("confirm");
     setError("");
     setNotice("");
     try {
@@ -254,7 +258,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      setAction("");
     }
   };
 
@@ -263,7 +267,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       setError("当前浏览器不支持 Passkey (WebAuthn)");
       return;
     }
-    setBusy(true);
+    setAction("register");
     setError("");
     setNotice("");
     try {
@@ -332,12 +336,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      setAction("");
     }
   };
 
   if (authSupported === null) {
-    return null;
+    return <Loading layout="startup" label="正在连接控制台" />;
   }
 
   if (!authSupported) {
@@ -346,8 +350,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   if (statusError && !status?.authenticated) {
     return (
-      <div className="grid min-h-screen place-items-center bg-background p-4">
-        <div className="grid w-full max-w-sm gap-4 rounded-2xl border border-border bg-card p-6 shadow-lg">
+      <div className="console-entry">
+        <LakeWallpaper />
+        <div className="console-form">
+          <img src="/brand-mark.svg" alt="" width="40" height="40" />
           <div className="grid gap-1">
             <span className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
               WebADB Console
@@ -365,8 +371,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   if (!status?.authenticated) {
     return (
-      <div className="grid min-h-screen place-items-center bg-background p-4">
-        <div className="grid w-full max-w-sm gap-4 rounded-2xl border border-border bg-card p-6 shadow-lg">
+      <div className="console-entry">
+        <LakeWallpaper />
+        <div className="console-form">
+          <img src="/brand-mark.svg" alt="" width="40" height="40" />
           <div className="grid gap-1">
             <span className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
               WebADB Console
@@ -438,8 +446,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
                   required
                 />
               ) : null}
-              <Button disabled={busy} type="submit">
-                {busy ? "初始化中…" : "完成初始化并进入"}
+              <Button loading={busy} type="submit">
+                完成初始化并进入
               </Button>
             </form>
             )
@@ -449,6 +457,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 <Button
                   variant="default"
                   disabled={busy}
+                  loading={action === "passkey"}
                   onClick={() => void handlePasskeyLogin()}
                   type="button"
                 >
@@ -483,10 +492,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
                       ? "outline"
                       : "default"
                   }
+                  loading={action === "login"}
                   disabled={busy}
                   type="submit"
                 >
-                  {busy ? "登录中…" : "登录"}
+                  登录
                 </Button>
               </form>
             </div>
@@ -499,7 +509,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   return (
     <>
       {children}
-      <div className="fixed right-3 bottom-3 z-[11000]">
+      <div className="fixed right-3 bottom-[calc(100px+env(safe-area-inset-bottom))] z-[11000] min-[960px]:bottom-4">
         <Button
           size="xs"
           variant="outline"
@@ -510,18 +520,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
         </Button>
       </div>
       {securityOpen ? (
-        <div className="fixed right-3 bottom-12 z-[11000] grid w-80 gap-3 rounded-2xl border border-border bg-card p-4 shadow-xl">
-          <div className="flex items-center justify-between">
-            <strong className="text-sm">控制台认证安全</strong>
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => setSecurityOpen(false)}
-              type="button"
-            >
-              关闭
-            </Button>
-          </div>
+        <Dialog open onOpenChange={setSecurityOpen}>
+          <DialogContent className="max-h-[85dvh] overflow-y-auto bg-card sm:max-w-md">
+            <DialogTitle>账号安全</DialogTitle>
+            <DialogDescription>管理控制台的双重验证和通行密钥</DialogDescription>
           {error ? <p className="text-xs text-destructive">{error}</p> : null}
           {notice ? <p className="text-xs text-emerald-600">{notice}</p> : null}
 
@@ -537,6 +539,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 size="sm"
                 variant="outline"
                 disabled={busy}
+                loading={action === "begin"}
                 onClick={() => void handleBeginTotp()}
                 type="button"
               >
@@ -571,7 +574,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                   maxLength={6}
                   required
                 />
-                <Button size="sm" disabled={busy} type="submit">
+                <Button size="sm" loading={action === "confirm"} disabled={busy} type="submit">
                   确认启用 2FA
                 </Button>
               </form>
@@ -602,6 +605,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                     size="sm"
                     variant="outline"
                     disabled={busy}
+                    loading={action === "register"}
                     onClick={() => void handleRegisterPasskey()}
                     type="button"
                   >
@@ -668,7 +672,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
               退出登录
             </Button>
           </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       ) : null}
     </>
   );

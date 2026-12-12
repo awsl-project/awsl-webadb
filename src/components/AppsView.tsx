@@ -3,7 +3,6 @@ import { appKey, appLabel } from "../../shared/apps";
 import { useMemo, useState } from "react";
 import {
   Check,
-  LoaderCircle,
   Pin,
   RefreshCw,
   Search,
@@ -13,7 +12,8 @@ import type { InstalledApp } from "../types";
 import { AppIcon } from "./AppIconImage";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
+import { Segments } from "./ui/choice";
+import { Loading } from "./ui/loading";
 
 interface AppsViewProps {
   apps: InstalledApp[];
@@ -93,7 +93,7 @@ export function AppsView({
               }}
               placeholder="搜索应用名称或包名，回车启动首个…"
               aria-label="搜索应用或包名"
-              className="h-11 rounded-full border-border/80 bg-muted/60 pr-11 pl-10 text-base shadow-none sm:text-sm"
+              className="h-11 rounded-xl border-border/80 bg-muted/60 pr-11 pl-10 text-base shadow-none sm:text-sm"
             />
             {query && (
               <Button
@@ -110,41 +110,28 @@ export function AppsView({
           <Button
             variant="outline"
             size="icon"
-            className="size-11 shrink-0 rounded-full"
+            className="size-11 shrink-0 rounded-xl"
             disabled={Boolean(pending)}
             onClick={onRefresh}
+            loading={Boolean(pending) && visibleApps.length > 0}
             aria-label="刷新应用列表"
             title={pending || "刷新应用列表"}
           >
-            <RefreshCw className={`size-4 ${pending ? "animate-spin" : ""}`} />
+            <RefreshCw className="size-4" />
           </Button>
         </div>
 
-        <ToggleGroup
-          type="single"
+        <Segments
+          label="应用分类"
           value={filter}
-          onValueChange={(value) => {
-            if (value) setFilter(value);
-          }}
-          className="grid w-full grid-cols-4 gap-1 sm:flex sm:justify-start"
-          spacing={1}
-          aria-label="应用分类"
-        >
-          {[
-            ["all", "全部应用"],
-            ["user", "用户应用"],
-            ["system", "系统应用"],
-            ["pinned", "桌面收藏"],
-          ].map(([id, label]) => (
-            <ToggleGroupItem
-              key={id}
-              value={id}
-              className="h-10 rounded-xl px-1 text-xs sm:px-4"
-            >
-              {label}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+          onChange={setFilter}
+          options={[
+            { value: "all", label: "全部应用" },
+            { value: "user", label: "用户应用" },
+            { value: "system", label: "系统应用" },
+            { value: "pinned", label: "桌面收藏" },
+          ]}
+        />
 
         {error && (
           <div
@@ -167,10 +154,7 @@ export function AppsView({
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6">
         {pending && !visibleApps.length ? (
-          <div className="flex min-h-52 items-center justify-center gap-3 text-sm text-muted-foreground">
-            <LoaderCircle className="size-5 animate-spin" />
-            {pending}
-          </div>
+          <Loading label={pending} layout="apps" />
         ) : !visibleApps.length && !error ? (
           <p className="py-16 text-center text-sm text-muted-foreground">
             没有匹配的应用

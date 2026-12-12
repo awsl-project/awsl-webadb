@@ -1,4 +1,5 @@
 import { Icon } from "@/components/Icon";
+import { Spinner } from "./ui/loading";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -86,6 +87,7 @@ export function MirrorSidebar({
             variant="unstyled"
             size="unstyled"
             className="screen-icon-button"
+            loading={Boolean(mirrorPending)}
             onClick={onRequestStart}
             disabled={
               Boolean(mirrorPending) ||
@@ -98,7 +100,7 @@ export function MirrorSidebar({
             <Icon
               aria-hidden="true"
               className="ui-icon"
-              name={mirrorPending ? "progress_activity" : "play_arrow"}
+              name="play_arrow"
             />
           </Button>
           <Button
@@ -329,7 +331,7 @@ export function MirrorDisplay({
   onPaste,
   onRetry,
   onExitFullscreen,
-  pendingLabel = "正在启动 Screen Mirror…",
+  pendingLabel = "正在启动手机镜像",
   emptyLabel = "Screen Mirror 未启动",
   connectedMessage = "Screen Mirror 已连接。",
 }: MirrorDisplayProps) {
@@ -489,7 +491,9 @@ export function MirrorDisplay({
       ) : null}
       {mirrorNotice && (mirrorPending || mirrorRunning) ? (
         <div className={`mirror-status ${mirrorRunning ? "inline" : "empty"}`}>
-          <span role={onRetry ? "alert" : "status"}>{mirrorNotice}</span>
+          <span role={onRetry && !mirrorPending ? "alert" : "status"}>
+            {mirrorPending && <Spinner />}{mirrorNotice}
+          </span>
           {onRetry && !mirrorPending ? (
             <Button variant="outline" size="sm" onClick={onRetry} type="button">
               重试

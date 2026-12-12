@@ -34,13 +34,9 @@ import { useApps } from "./hooks/useApps";
 import { useDeviceControls } from "./hooks/useDeviceControls";
 import { useAppWindows } from "./hooks/useAppWindows";
 
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "./components/ui/dialog";
-import { cn } from "./lib/utils";
+import { WorkspacePanel, type Panel, type WorkspaceTool } from "./components/WorkspacePanel";
+import { useConfirmation } from "./components/ui/confirmation";
+import { Loading, Spinner } from "./components/ui/loading";
 import { reloginHref } from "./lib/device-health";
 import { formatError } from "./utils";
 
@@ -103,18 +99,6 @@ const FileCameraPanel = lazy(() =>
     default: module.FileCameraPanel,
   })),
 );
-
-const APP_META: Record<
-  PanelView,
-  { title: string; shortTitle: string; icon: string; tone: string }
-> = {
-  apps: { title: "全部应用", shortTitle: "应用", icon: "apps", tone: "dock-tone-indigo" },
-  mirror: { title: "手机镜像", shortTitle: "屏幕", icon: "phone_android", tone: "dock-tone-sky" },
-  controls: { title: "控制中心", shortTitle: "控制", icon: "tune", tone: "dock-tone-emerald" },
-  settings: { title: "桌面设置", shortTitle: "设置", icon: "settings", tone: "dock-tone-indigo" },
-  files: { title: "文件管理", shortTitle: "文件", icon: "folder", tone: "dock-tone-amber" },
-  connect: { title: "设备连接", shortTitle: "连接", icon: "hub", tone: "dock-tone-sky" },
-};
 
 const DESKTOP_APPS_STORAGE = "webadb.desktop-apps.v2";
 const LEGACY_DESKTOP_APPS_STORAGE = "webadb.desktop-apps";
@@ -239,12 +223,8 @@ export default function App() {
     () => window.matchMedia("(max-width: 900px)").matches,
   );
   const [message, setMessage] = useState("正在连接后端 bridge。");
-  const [launcherOpen, setLauncherOpen] = useState(false);
-  const [systemCameraOpen, setSystemCameraOpen] = useState(false);
-  const [systemPanel, setSystemPanel] = useState<Exclude<
-    PanelView,
-    "apps"
-  > | null>(null);
+  const [activePanel, setActivePanel] = useState<Panel | null>(null);
+  const launcherOpen = activePanel === "apps";
   const [desktopPreference, setDesktopPreference] = useState<{
     deviceId: string;
     packages: string[] | null;
@@ -341,15 +321,13 @@ export default function App() {
     devicesHook.selectedTransportId,
     isCompactViewport,
     showMessage,
-    launcherOpen || systemPanel || mirrorWindow.minimized ? "" : panelView,
+    activePanel || mirrorWindow.minimized ? "" : panelView,
     selectedNodeId,
     selectedNodeRelayed,
   );
-  const files = useFiles(
-    devicesHook.selectedTransportId ? `${selectedNodeId}:${devicesHook.selectedTransportId}` : "",
-    devicesHook.withDevice,
-    showMessage,
-  );
+  const deviceKey = devicesHook.selectedTransportId ? `${selectedNodeId}:${devicesHook.selectedTransportId}` : "";
+  const overwrite = useConfirmation(deviceKey);
+  const files = useFiles(deviceKey, devicesHook.withDevice, showMessage, overwrite.ask);
   const apps = useApps(
     devicesHook.selectedTransportId,
     devicesHook.withDevice,
@@ -357,7 +335,7 @@ export default function App() {
     selectedNodeId,
   );
   const controls = useDeviceControls(
-    devicesHook.selectedTransportId,
+    deviceKey,
     devicesHook.withDevice,
     showMessage,
   );
@@ -469,89 +447,29 @@ export default function App() {
     void files.refreshFiles(changed ? DEFAULT_FILES_PATH : undefined, true);
   }, [panelView, selectedNodeId, devicesHook.selectedTransportId]);
 
-  const focusWindow = useCallback(
-    (id: PanelView) => {
-      setSystemCameraOpen(false);
-      setPanelView(id);
+  const openTool = useCallback(
+    (id: WorkspaceTool, toggle = false) => {
+      if (id !== "camera") setPanelView(id);
       appWindows.blur();
-      if (id === "apps") {
-        setLauncherOpen(true);
-        setSystemPanel(null);
+      if (id !== "files" && id !== "mirror") {
+        setActivePanel(current => toggle && current === id ? null : id);
         return;
       }
-      if (id === "files") {
-        setLauncherOpen(false);
-        setSystemPanel(null);
-        setFileWindow((current) => ({
-          ...current,
-          open: true,
-          minimized: false,
-          zIndex: nextZIndex(),
-        }));
-        return;
-      }
-      if (id === "mirror") {
-        setLauncherOpen(false);
-        setSystemPanel(null);
-        setMirrorWindow((current) => ({
-          ...current,
-          open: true,
-          minimized: false,
-          zIndex: nextZIndex(),
-        }));
-        return;
-      }
-      setLauncherOpen(false);
-      setSystemPanel(id);
+      setActivePanel(null);
+      const setWindow = id === "files" ? setFileWindow : setMirrorWindow;
+      const zIndex = nextZIndex();
+      setWindow(current =>
+        toggle && current.open && !current.minimized
+          ? { ...current, minimized: true }
+          : { ...current, open: true, minimized: false, zIndex },
+      );
     },
     [appWindows.blur, nextZIndex],
   );
 
-  const toggleWindow = useCallback(
-    (id: PanelView) => {
-      setSystemCameraOpen(false);
-      setPanelView(id);
-      appWindows.blur();
-      if (id === "apps") {
-        setSystemPanel(null);
-        setLauncherOpen((open) => !open);
-        return;
-      }
-      if (id === "files") {
-        setLauncherOpen(false);
-        setSystemPanel(null);
-        setFileWindow((current) =>
-          current.open && !current.minimized
-            ? { ...current, minimized: true }
-            : {
-                ...current,
-                open: true,
-                minimized: false,
-                zIndex: nextZIndex(),
-              },
-        );
-        return;
-      }
-      if (id === "mirror") {
-        setLauncherOpen(false);
-        setSystemPanel(null);
-        setMirrorWindow((current) =>
-          current.open && !current.minimized
-            ? { ...current, minimized: true }
-            : {
-                ...current,
-                open: true,
-                minimized: false,
-                zIndex: nextZIndex(),
-              },
-        );
-        return;
-      }
-      setLauncherOpen(false);
-      setSystemPanel((current) => (current === id ? null : id));
-    },
-    [appWindows.blur, nextZIndex],
-  );
+  const focusWindow = useCallback((id: PanelView) => openTool(id), [openTool]);
+  const toggleWindow = useCallback((id: PanelView) => openTool(id, true), [openTool]);
+  const openSystemCamera = useCallback(() => openTool("camera", true), [openTool]);
 
   const handleSelectDevice = useCallback(
     (device: { transportId: bigint; serial: string; nodeId?: string; nodeName?: string }) => {
@@ -599,9 +517,7 @@ export default function App() {
 
   const handleLaunchApp = useCallback(
     (app: InstalledApp) => {
-      setSystemCameraOpen(false);
-      setLauncherOpen(false);
-      setSystemPanel(null);
+      setActivePanel(null);
       setPanelView("apps");
       appWindows.openApp(app);
     },
@@ -645,7 +561,7 @@ export default function App() {
   ) : (
     <div className="mirror-window-layout">
       <aside className="screen-sidebar">
-        <Suspense fallback={null}>
+        <Suspense fallback={<Spinner />}>
           <MirrorSidebar
           onEnterFullscreen={() => {
             mirror.setMirrorQualityMenuOpen(false);
@@ -787,13 +703,7 @@ export default function App() {
     ),
     mirror: mirrorContent,
     files: (
-      <Suspense
-        fallback={
-          <div className="grid min-h-40 place-items-center text-sm text-muted-foreground">
-            正在加载文件管理…
-          </div>
-        }
-      >
+      <Suspense fallback={<Loading label="正在打开文件管理" layout="files" />}>
         <FilesView
           selectedDevice={devicesHook.selectedDevice}
           filesPath={files.filesPath}
@@ -891,177 +801,39 @@ export default function App() {
     ),
   };
 
-  const openSystemCamera = () => {
-    setLauncherOpen(false);
-    setSystemPanel(null);
-    setSystemCameraOpen((open) => !open);
-  };
-  const [sheetDragY, setSheetDragY] = useState(0);
-  const sheetSwipeRef = useRef<{ pointerId: number; startY: number } | null>(
-    null,
-  );
-  const activePanel = systemCameraOpen
-    ? "camera"
-    : launcherOpen
-      ? "apps"
-      : systemPanel;
-  const closePanel = () => {
-    setSheetDragY(0);
-    setSystemCameraOpen(false);
-    setLauncherOpen(false);
-    setSystemPanel(null);
-  };
-  const panelTitle =
-    activePanel === "camera"
-      ? "系统摄像头"
-      : activePanel
-        ? APP_META[activePanel].title
-        : "";
-  const panelDialog = (
-    <Dialog
-      open={Boolean(activePanel)}
-      onOpenChange={(open) => {
-        if (!open) closePanel();
-      }}
+  const panelDialog = activePanel && (
+    <WorkspacePanel
+      active={activePanel}
+      mobile={isMobileLayout}
+      deviceName={selectedDeviceName}
+      onOpen={openTool}
+      onClose={() => setActivePanel(null)}
     >
-      <DialogContent
-        showCloseButton={false}
-        style={
-          isMobileLayout && sheetDragY > 0
-            ? {
-                transform: `translateY(${sheetDragY}px)`,
-                transition: "none",
-              }
-            : undefined
-        }
-        className={cn(
-          "phone-sheet-dialog flex min-h-0 flex-col gap-0 overflow-hidden p-0",
-          isMobileLayout
-            ? "phone-sheet-mobile inset-x-0 top-[max(14px,env(safe-area-inset-top))] bottom-0 h-auto max-h-none w-full max-w-none translate-x-0 translate-y-0 rounded-t-[28px] rounded-b-none border-x-0 border-b-0 sm:max-w-none"
-            : activePanel === "apps" && devicesHook.selectedDevice
-              ? "h-[min(800px,calc(var(--app-viewport-height,100dvh)-4rem))] w-[calc(100%-3rem)] max-w-5xl rounded-3xl sm:max-w-5xl"
-              : activePanel === "camera"
-                ? "max-h-[min(780px,calc(var(--app-viewport-height,100dvh)-3rem))] w-[calc(100%-3rem)] max-w-[820px] rounded-3xl sm:max-w-[820px]"
-                : "max-h-[min(780px,calc(var(--app-viewport-height,100dvh)-3rem))] w-[calc(100%-3rem)] max-w-[660px] rounded-3xl sm:max-w-[660px]",
-        )}
-      >
-        {isMobileLayout ? (
-          <div
-            className="phone-sheet-grabber-zone"
-            onPointerDown={(event) => {
-              sheetSwipeRef.current = {
-                pointerId: event.pointerId,
-                startY: event.clientY,
-              };
-              event.currentTarget.setPointerCapture(event.pointerId);
-            }}
-            onPointerMove={(event) => {
-              const swipe = sheetSwipeRef.current;
-              if (!swipe || swipe.pointerId !== event.pointerId) return;
-              const delta = Math.max(0, event.clientY - swipe.startY);
-              setSheetDragY(delta);
-            }}
-            onPointerUp={(event) => {
-              const swipe = sheetSwipeRef.current;
-              if (!swipe || swipe.pointerId !== event.pointerId) return;
-              sheetSwipeRef.current = null;
-              if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-                event.currentTarget.releasePointerCapture(event.pointerId);
-              }
-              if (sheetDragY > 85) {
-                closePanel();
-              } else {
-                setSheetDragY(0);
-              }
-            }}
-            onPointerCancel={() => {
-              sheetSwipeRef.current = null;
-              setSheetDragY(0);
-            }}
-          >
-            <span className="phone-sheet-grabber" aria-hidden="true" />
-          </div>
-        ) : null}
-        <header className="phone-sheet-header">
-          <span
-            className={`phone-sheet-badge ${
-              activePanel === "camera"
-                ? "dock-tone-rose"
-                : activePanel
-                  ? APP_META[activePanel].tone
-                  : "dock-tone-indigo"
-            }`}
-          >
-            <Icon
-              name={
-                activePanel === "camera"
-                  ? "camera_alt"
-                  : activePanel
-                    ? APP_META[activePanel].icon
-                    : "apps"
-              }
-              className="text-white"
-            />
-          </span>
-          <div className="min-w-0 flex-1">
-            <DialogTitle className="text-[15px] font-semibold leading-5">
-              {panelTitle}
-            </DialogTitle>
-            <DialogDescription
-              className={
-                activePanel === "camera"
-                  ? "mt-0.5 mb-0 text-xs text-muted-foreground"
-                  : "sr-only"
-              }
-            >
-              {activePanel === "camera"
-                ? selectedDeviceName || "尚未连接设备"
-                : `管理${panelTitle}`}
-            </DialogDescription>
-          </div>
-          <button
-            type="button"
-            className="phone-sheet-close"
-            aria-label={`关闭${panelTitle}`}
-            onClick={closePanel}
-          >
-            <Icon name="close" />
-          </button>
-        </header>
-        <Suspense
-          fallback={
-            <div className="grid min-h-40 place-items-center text-sm text-muted-foreground">
-              正在加载…
-            </div>
-          }
-        >
-          {activePanel === "camera" ? (
-            <FileCameraPanel
-              onConnect={() => focusWindow("connect")}
-              nodeId={selectedNodeId}
-              running={Boolean(devicesHook.selectedTransportId)}
-              enabled={appWindows.cameraEnabled}
-              pending={appWindows.cameraPending}
-              camera={appWindows.camera}
-              onCancelWebcam={appWindows.cancelWebcam}
-              onStartWebcam={appWindows.startWebcam}
-              onStartFile={appWindows.startCameraFile}
-              onStartUrl={appWindows.startCameraUrl}
-              onStop={appWindows.stopSystemCamera}
-              onPause={appWindows.pauseCamera}
-            />
-          ) : activePanel === "apps" ? (
-            <div className="min-h-0 flex-1 overflow-hidden">
-              {contentByView.apps}
-            </div>
-          ) : activePanel ? (
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              {contentByView[activePanel]}
-            </div>
-          ) : null}
-        </Suspense>
-      </DialogContent>
-    </Dialog>
+      {activePanel === "camera" ? (
+        <FileCameraPanel
+          onConnect={() => focusWindow("connect")}
+          nodeId={selectedNodeId}
+          running={Boolean(devicesHook.selectedTransportId)}
+          enabled={appWindows.cameraEnabled}
+          pending={appWindows.cameraPending}
+          camera={appWindows.camera}
+          onCancelWebcam={appWindows.cancelWebcam}
+          onStartWebcam={appWindows.startWebcam}
+          onStartFile={appWindows.startCameraFile}
+          onStartUrl={appWindows.startCameraUrl}
+          onStop={appWindows.stopSystemCamera}
+          onPause={appWindows.pauseCamera}
+        />
+      ) : activePanel === "apps" ? (
+        <div className="min-h-0 flex-1 overflow-hidden">
+          {contentByView.apps}
+        </div>
+      ) : activePanel ? (
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          {contentByView[activePanel]}
+        </div>
+      ) : null}
+    </WorkspacePanel>
   );
 
   const appWindowNodes = appWindows.windows.map((appWindow) => (
@@ -1130,7 +902,7 @@ export default function App() {
           }
         />
         {appWindow.inspectorOpen ? (
-          <Suspense fallback={null}>
+          <Suspense fallback={<Loading label="正在打开界面检查器" />}>
             <AppInspector
               id={appWindow.id}
               nodeId={selectedNodeId}
@@ -1166,9 +938,9 @@ export default function App() {
                 : appWindow.microphone === "pending" ? "取消连接麦克风" : "开启本机麦克风"}
               type="button"
             >
-              <Icon name={appWindow.microphone === "active"
-                ? "mic"
-                : appWindow.microphone === "pending" ? "progress_activity" : "mic_off"} />
+              {appWindow.microphone === "pending" ? <Spinner /> : (
+                <Icon name={appWindow.microphone === "active" ? "mic" : "mic_off"} />
+              )}
             </Button>
           )}
           {appWindow.keyboardOpen ? (
@@ -1290,9 +1062,7 @@ export default function App() {
     appWindows.minimizeAll();
     setFileWindow((current) => ({ ...current, minimized: true }));
     setMirrorWindow((current) => ({ ...current, minimized: true }));
-    setLauncherOpen(false);
-    setSystemPanel(null);
-    setSystemCameraOpen(false);
+    setActivePanel(null);
   }, [appWindows.minimizeAll]);
 
   const handleQuickControl = useCallback(
@@ -1306,14 +1076,11 @@ export default function App() {
     void controls.captureScreenshot();
   }, [controls.captureScreenshot]);
 
-  const activeDockView: PanelView | undefined = launcherOpen
-    ? "apps"
-    : (systemPanel ??
-      (!appWindows.activeId && !mirrorWindow.minimized && mirrorWindow.open
-        ? "mirror"
-        : !appWindows.activeId && !fileWindow.minimized && fileWindow.open
-          ? "files"
-          : undefined));
+  const activeDockView = activePanel === "camera" ? undefined :
+    activePanel ?? (!appWindows.activeId && (
+      panelView === "files" && fileWindow.open && !fileWindow.minimized ||
+      panelView === "mirror" && mirrorWindow.open && !mirrorWindow.minimized
+    ) ? panelView : undefined);
 
   return (
     <main
@@ -1393,15 +1160,13 @@ export default function App() {
         <PhoneDock
           activeView={activeDockView}
           camera={appWindows.camera}
-          cameraOpen={systemCameraOpen}
+          cameraOpen={activePanel === "camera"}
           openApps={appWindows.windows}
           activeAppId={appWindows.activeId}
           onOpen={toggleWindow}
           onOpenCamera={openSystemCamera}
           onFocusApp={(id) => {
-            setSystemCameraOpen(false);
-            setLauncherOpen(false);
-            setSystemPanel(null);
+            setActivePanel(null);
             const target = appWindows.windows.find((w) => w.id === id);
             if (target && appWindows.activeId === id && !target.minimized) {
               appWindows.minimizeWindow(id);
@@ -1515,6 +1280,7 @@ export default function App() {
 
       {files.fileUploadDialogOpen ? (
         <UploadDialog
+          progress={files.transferProgress}
           filesPath={files.filesPath}
           pending={files.filesPending}
           uploadInputRef={files.uploadInputRef}
@@ -1525,6 +1291,7 @@ export default function App() {
         />
       ) : null}
 
+      {overwrite.dialog}
       <Toast toasts={toasts} onDismiss={dismissToast} />
     </main>
   );

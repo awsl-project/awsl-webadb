@@ -11,6 +11,7 @@ import { ArrowRight, Check, Grid2X2, Smartphone, Minus, Plus, Search, X } from "
 import { appKey, appLabel } from "../../shared/apps";
 import type { InstalledApp, PanelView } from "../types";
 import { AppIcon } from "./AppIconImage";
+import { Loading } from "./ui/loading";
 import { Button } from "./ui/button";
 
 interface Props {
@@ -114,6 +115,12 @@ export const WorkspaceHome = memo(function WorkspaceHome({
     setActiveIndex(0);
   }, [searchQuery]);
 
+  useEffect(() => {
+    if (searchFocused) {
+      document.getElementById(`home-result-${activeIndex}`)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeIndex, searchFocused]);
+
   // Global "/" or Cmd/Ctrl+K focuses inline home search directly
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -126,7 +133,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
         setEditMode(false);
         return;
       }
-      if (inEditable || !searchInputRef.current) return;
+      if (inEditable || !searchInputRef.current || document.querySelector('[aria-modal="true"], [data-slot="dialog-content"]')) return;
       if (
         (event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey) ||
         (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey))
@@ -225,6 +232,11 @@ export const WorkspaceHome = memo(function WorkspaceHome({
             <input
               ref={searchInputRef}
               type="search"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={showResults}
+              aria-controls={showResults ? "home-results" : undefined}
+              aria-activedescendant={showResults && searchResults[activeIndex] ? `home-result-${activeIndex}` : undefined}
               value={searchQuery}
               onFocus={() => setSearchFocused(true)}
               onChange={(event) => {
@@ -292,6 +304,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
 
           {showResults ? (
             <div
+              id="home-results"
               className="phone-search-results"
               role="listbox"
               aria-label="搜索结果"
@@ -305,6 +318,8 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                       key={key}
                       type="button"
                       role="option"
+                      id={`home-result-${index}`}
+                      tabIndex={-1}
                       aria-selected={isActive}
                       className={`phone-search-result-row ${isActive ? "is-active" : ""}`}
                       onMouseEnter={() => setActiveIndex(index)}
@@ -476,12 +491,13 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                 <span className="phone-app-label opacity-75">添加应用</span>
               </button>
             </div>
+          ) : pending ? (
+            <Loading label={pending} />
           ) : (
             <div className="phone-apps-empty">
               <div className="phone-apps-empty-copy">
                 <strong className="text-sm font-medium">
-                  {pending ||
-                    "将常用应用放到主屏"}
+                  将常用应用放到主屏
                 </strong>
                 <p className="mt-1 mb-0 text-xs opacity-70">
                   在「全部应用」中选择要固定的应用。

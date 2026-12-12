@@ -1,11 +1,6 @@
 import { memo } from "react";
-import {
-  Camera,
-  Folder,
-  Grid2X2,
-  SlidersHorizontal,
-  Smartphone,
-} from "lucide-react";
+import { Camera } from "lucide-react";
+import { tools } from "./WorkspacePanel";
 import type { PanelView } from "../types";
 import type { CameraState } from "../../shared/sessions";
 import type { AppWindow } from "../hooks/useAppWindows";
@@ -23,32 +18,7 @@ interface PhoneDockProps {
   onFocusApp: (id: string) => void;
 }
 
-const DOCK_SYSTEM_APPS = [
-  {
-    view: "apps" as const,
-    label: "全部应用",
-    icon: Grid2X2,
-    tone: "dock-tone-indigo",
-  },
-  {
-    view: "mirror" as const,
-    label: "手机镜像",
-    icon: Smartphone,
-    tone: "dock-tone-sky",
-  },
-  {
-    view: "files" as const,
-    label: "文件管理",
-    icon: Folder,
-    tone: "dock-tone-amber",
-  },
-  {
-    view: "controls" as const,
-    label: "设备控制",
-    icon: SlidersHorizontal,
-    tone: "dock-tone-emerald",
-  },
-] as const;
+const DOCK_SYSTEM_APPS = ["apps", "mirror", "files", "controls"] as const;
 
 export const PhoneDock = memo(function PhoneDock({
   activeView,
@@ -63,7 +33,8 @@ export const PhoneDock = memo(function PhoneDock({
   return (
     <div className="phone-dock-anchor">
       <nav className="phone-dock" aria-label="底部停靠栏">
-        {DOCK_SYSTEM_APPS.map(({ view, label, icon: DockIcon, tone }) => {
+        {DOCK_SYSTEM_APPS.map(view => {
+          const { title: label, icon: DockIcon } = tools[view];
           const isActive = activeView === view && !cameraOpen;
           return (
             <button
@@ -75,8 +46,8 @@ export const PhoneDock = memo(function PhoneDock({
               aria-pressed={isActive}
               title={label}
             >
-              <span className={`phone-dock-squircle ${tone}`}>
-                <DockIcon className="size-5 text-white" aria-hidden="true" />
+              <span className="phone-dock-squircle">
+                <DockIcon className="size-6" aria-hidden="true" />
               </span>
               <span className="phone-dock-label">{label}</span>
               <span className="phone-dock-dot" aria-hidden="true" />
@@ -98,8 +69,8 @@ export const PhoneDock = memo(function PhoneDock({
               : "系统摄像头"
           }
         >
-          <span className="phone-dock-squircle dock-tone-rose relative">
-            <Camera className="size-5 text-white" aria-hidden="true" />
+          <span className="phone-dock-squircle relative">
+            <Camera className="size-6" aria-hidden="true" />
             {camera?.enabled ? (
               <span
                 className={`absolute -top-0.5 -right-0.5 size-2.5 rounded-full ring-2 ring-black/40 ${

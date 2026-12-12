@@ -129,13 +129,13 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
           title="回到手机桌面"
         >
           <img
-            className="size-6 rounded-md"
+            className="size-7 rounded-lg"
             src="/brand-mark.svg"
             alt=""
             width="24"
             height="24"
           />
-          <span className="hidden text-xs font-semibold tracking-tight sm:inline">
+          <span className="hidden text-[15px] font-semibold tracking-tight sm:inline">
             WebADB Desk
           </span>
         </Button>
