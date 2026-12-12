@@ -72,7 +72,7 @@ export function AppsView({
   if (!hasDevice) return <DevicePrompt description="连接后可浏览、启动应用，或将它们固定到桌面。" onConnect={onConnect} />;
 
   return (
-    <section className="flex h-full min-h-0 flex-col" aria-label="应用列表">
+    <section className="flex min-h-0 flex-auto flex-col" aria-label="应用列表">
       <div className="app-filters shrink-0 space-y-3 px-[var(--gutter)] pt-4 pb-3">
         <div className="flex items-center gap-2">
           <label className="relative block min-w-0 flex-1">
@@ -154,7 +154,7 @@ export function AppsView({
         )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-[var(--gutter)] pb-4">
+      <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-[var(--gutter)] pb-4">
         {pending && !visibleApps.length ? (
           <Loading label={pending} layout="apps" />
         ) : !visibleApps.length && !error ? (
@@ -166,12 +166,12 @@ export function AppsView({
         {groups
             .filter((group) => group.apps.length)
             .map((group) => (
-              <section key={group.title} className="mt-2 mb-6">
+              <section key={group.title} className="mt-2 mb-6 last:mb-0">
                 <div className="mb-1 flex items-center justify-between px-1">
-                  <h2 className="m-0 text-xs font-semibold tracking-wide text-muted-foreground">
+                  <h2 className="m-0 text-sm font-semibold tracking-wide text-muted-foreground">
                     {group.title}
                   </h2>
-                  <span className="font-mono text-[11px] text-muted-foreground/75">
+                  <span className="font-mono text-sm text-muted-foreground">
                     {group.apps.length}
                   </span>
                 </div>
@@ -185,10 +185,10 @@ export function AppsView({
                         ? app.packageName.split(".").at(-1)
                         : app.name;
                     return (
-                      <article key={key} className="phone-drawer-tile">
+                      <article key={key} className="phone-drawer-tile only:col-span-full">
                         <button
                           type="button"
-                          className="flex min-w-0 flex-1 items-center gap-3 bg-transparent py-2.5 pl-1 text-left"
+                          className="flex min-w-0 flex-1 items-center gap-3 bg-transparent py-3 pl-1 text-left"
                           onClick={() => onLaunch(app)}
                           aria-label={`打开${appLabel(app)}`}
                           title={`${app.packageName} · 用户 ${app.userId}`}
@@ -196,14 +196,14 @@ export function AppsView({
                           <AppIcon
                             name={app.name}
                             src={app.iconUrl}
-                            className="size-10"
+                            className="size-11"
                             loading="lazy"
                             userId={app.userId}
                             running={running}
                           />
                           <span className="grid min-w-0 gap-1">
-                            <span className="truncate text-sm font-medium">{displayName}</span>
-                            <span className="truncate text-xs text-muted-foreground">{app.packageName}</span>
+                            <span className="truncate text-[15px] font-medium">{displayName}</span>
+                            <span className="truncate text-[13px] text-muted-foreground">{app.packageName}</span>
                           </span>
                         </button>
                         <button
@@ -215,9 +215,9 @@ export function AppsView({
                           title={pinned ? "已固定到桌面（点击移除）" : "固定到桌面"}
                         >
                           {pinned ? (
-                            <Check className="size-3.5" aria-hidden="true" />
+                            <Check className="size-4" aria-hidden="true" />
                           ) : (
-                            <Pin className="size-3.5" aria-hidden="true" />
+                            <Pin className="size-4" aria-hidden="true" />
                           )}
                         </button>
                       </article>

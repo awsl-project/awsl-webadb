@@ -795,9 +795,7 @@ export default function App() {
           onPause={appWindows.pauseCamera}
         />
       ) : activePanel === "apps" ? (
-        <div className="min-h-0 flex-1 overflow-hidden">
-          {contentByView.apps}
-        </div>
+        contentByView.apps
       ) : activePanel ? (
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {contentByView[activePanel]}

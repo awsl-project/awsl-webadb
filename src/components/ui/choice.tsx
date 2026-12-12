@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Check, ChevronDown, type LucideIcon } from "lucide-react";
 import { RadioGroup, Select, Switch } from "radix-ui";
 
@@ -12,14 +13,21 @@ interface Choices<T extends string> {
 export function ChoiceMenu<T extends string>({
   label, value, onChange, options, disabled, placeholder, id,
 }: Choices<T> & { placeholder?: string; id?: string }) {
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   return (
     <Select.Root value={value} onValueChange={next => onChange(next as T)} disabled={disabled}>
-      <Select.Trigger id={id} aria-label={label} className="choice-trigger">
+      <Select.Trigger ref={setTrigger} id={id} aria-label={label} className="choice-trigger">
         <Select.Value placeholder={placeholder} />
         <Select.Icon asChild><ChevronDown size={16} /></Select.Icon>
       </Select.Trigger>
       <Select.Portal>
-        <Select.Content className="choice-menu" position="popper" sideOffset={5} collisionPadding={12}>
+        <Select.Content
+          className="choice-menu"
+          position="popper"
+          sideOffset={5}
+          collisionBoundary={trigger?.closest(".desk-panel-main") ?? undefined}
+          collisionPadding={8}
+        >
           <Select.Viewport>
             {options.map(({ value, label, detail, icon: Icon }) => (
               <Select.Item key={value} value={value} textValue={label} className="choice-option">

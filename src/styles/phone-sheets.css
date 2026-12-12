@@ -7,13 +7,21 @@
   padding: 0;
   width: min(820px, 94vw);
   max-width: none;
-  height: min(658px, calc(var(--app-viewport-height, 100dvh) - 48px));
+  --panel-height: min(658px, var(--app-viewport-height, 100dvh) - 48px);
+  height: var(--panel-height);
   color: var(--oh-text);
   background: var(--oh-panel);
   box-shadow: var(--oh-window-shadow);
   border: 1px solid var(--oh-line);
   border-radius: 20px;
   overflow: hidden;
+}
+
+.desk-panel:not(.phone-sheet-mobile):has(.app-filters) {
+  height: auto;
+  max-height: var(--panel-height);
+  top: calc((100% - var(--panel-height)) / 2);
+  translate: -50% 0;
 }
 
 .desk-panel-main {
@@ -45,9 +53,9 @@
   justify-content: center;
   background: transparent;
   border-radius: 10px;
-  font-size: 13px;
-  min-height: 40px;
-  min-width: 40px;
+  font-size: 14px;
+  min-height: 44px;
+  min-width: 44px;
 }
 .panel-actions button:has(span) { padding-inline: 10px; }
 .panel-actions button span {
@@ -113,7 +121,7 @@
     min-width: 0;
     min-height: 48px;
     gap: 4px;
-    font-size: 11px;
+    font-size: 12px;
     flex-direction: column;
     white-space: nowrap;
   }
@@ -194,7 +202,7 @@
   border: 1px solid var(--oh-line);
   background: var(--oh-bg);
   color: var(--oh-text);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 500;
   cursor: pointer;
   transition:
@@ -259,7 +267,7 @@
   min-width: 0;
   border-bottom: 1px solid var(--oh-line);
   content-visibility: auto;
-  contain-intrinsic-size: auto 62px;
+  contain-intrinsic-size: auto 71px;
 }
 
 .phone-drawer-tile:hover { background: var(--oh-bg); }
@@ -267,8 +275,8 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: 10px;
   background: transparent;
   color: var(--oh-muted);

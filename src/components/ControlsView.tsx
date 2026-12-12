@@ -101,7 +101,7 @@ export function ControlsView({
           <Button
             variant="outline"
             size="icon"
-            className="size-10 shrink-0 rounded-xl"
+            className="size-11 shrink-0 rounded-xl"
             onClick={onRefresh}
             disabled={Boolean(pending)}
             loading={pending === "同步设备信息"}
@@ -184,8 +184,8 @@ export function ControlsView({
             {pending === "展开通知栏" ? <Spinner /> : <Icon aria-hidden="true" className="ui-icon" name="notifications" />}
           </span>
           <span className="min-w-0">
-            <strong className="block text-xs font-semibold">通知栏</strong>
-            <small className="block text-[11px] text-muted-foreground">
+            <strong className="block text-sm font-semibold">通知栏</strong>
+            <small className="block text-xs text-muted-foreground">
               展开设备通知
             </small>
           </span>
@@ -203,8 +203,8 @@ export function ControlsView({
             {pending === "展开快捷设置" ? <Spinner /> : <Icon aria-hidden="true" className="ui-icon" name="instant_mix" />}
           </span>
           <span className="min-w-0">
-            <strong className="block text-xs font-semibold">快捷设置</strong>
-            <small className="block text-[11px] text-muted-foreground">
+            <strong className="block text-sm font-semibold">快捷设置</strong>
+            <small className="block text-xs text-muted-foreground">
               系统控制面板
             </small>
           </span>
@@ -223,8 +223,8 @@ export function ControlsView({
             {pending === "正在读取屏幕" ? <Spinner /> : <Icon aria-hidden="true" className="ui-icon" name="screenshot_monitor" />}
           </span>
           <span className="min-w-0">
-            <strong className="block text-xs font-semibold">设备截图</strong>
-            <small className="block text-[11px] text-muted-foreground">
+            <strong className="block text-sm font-semibold">设备截图</strong>
+            <small className="block text-xs text-muted-foreground">
               保存 PNG 到电脑
             </small>
           </span>

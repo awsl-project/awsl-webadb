@@ -160,14 +160,14 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
           ) : (
             <WifiOff className="size-3.5 opacity-65" aria-hidden="true" />
           )}
-          <span className="max-w-24 truncate text-xs font-medium sm:max-w-40">
+          <span className="max-w-24 truncate text-[13px] font-medium sm:max-w-40">
             {connectionError
               ? connectionLabels[connectionError]
               : deviceName || "未连接设备"}
           </span>
           {online && snapshot.batteryLevel !== "—" ? (
             <span
-              className={`inline-flex items-center gap-1 border-l border-current/15 pl-1.5 font-mono text-[11px] tabular-nums ${
+              className={`inline-flex items-center gap-1 border-l border-current/15 pl-1.5 font-mono text-xs tabular-nums ${
                 lowBattery ? "text-amber-400" : "opacity-85"
               }`}
             >

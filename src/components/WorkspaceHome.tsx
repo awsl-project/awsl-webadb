@@ -87,8 +87,8 @@ export const WorkspaceHome = memo(function WorkspaceHome({
 
   const size = {
     compact: "size-12",
-    standard: "size-14 sm:size-[60px]",
-    large: "size-16 sm:size-[68px]",
+    standard: "size-14 sm:size-16",
+    large: "size-16 sm:size-[72px]",
   }[iconSize];
 
   const searchResults = useMemo(() => {
@@ -275,7 +275,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
               }}
               placeholder="搜索应用或分身"
               aria-label="搜索或打开全部应用"
-              className="min-w-0 flex-1 border-0 bg-transparent text-base text-inherit outline-none placeholder:text-current/60 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
+              className="min-w-0 flex-1 border-0 bg-transparent text-base text-inherit outline-none placeholder:text-current/60 [&::-webkit-search-cancel-button]:hidden"
             />
             {searchQuery ? (
               <button
