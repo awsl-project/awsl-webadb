@@ -54,6 +54,21 @@ node scripts/smoke-binary.mjs bin/awsl-webadb
 
 名称和图标按设备、Android 用户、包名、语言缓存 7 天，命中时直接使用；首页按需读取图标，全部应用按需加载其他名称和图标。收藏按设备永久保存，首次使用会迁移浏览器旧收藏；其他浏览器在打开或重新聚焦时读取服务端收藏。`metadata/` 可删除，`favorites/` 不设有效期。可通过 `serve --data-dir PATH` 覆盖目录。
 
+## 多机与更新
+
+| 能力 | 本机 | HTTP(S) 节点 | Mesh |
+| --- | --- | --- | --- |
+| 注册 | `awsl-webadb serve` | 在「添加物理机」中填写地址与令牌 | 用邀请码加入，在「网络与安全」中管理成员 |
+| 文件 | CLI 流式读写 | CLI 经节点代理转发 | HTTP 请求与响应各限 11 MiB，浏览器 ADB 文件流单独传输 |
+| 相机与麦克风 | 支持 | 支持，代理保留摄像头帧来源标识 | 支持相机，暂不支持实时麦克风 |
+| 故障定位 | `awsl-webadb doctor` | 检查地址、令牌及 ADB 通道 | `awsl-webadb p2p-debug -f table` 检查 Relay、STUN 与 ICE |
+
+本机服务的 `/auth/*` 返回 404。自托管控制台可用 `awsl-webadb relay --host 127.0.0.1 --static-dir dist` 启动。Worker 入口随根项目执行 `bun run check`，在 `worker/` 中执行 `npm ci` 后可用 `npx wrangler deploy --dry-run` 验证打包。
+
+CLI 在 `WEBADB_DATA_DIR` 下为每个网络保存独立密钥。并发会话共享成员记录，吊销该成员会关闭所有关联会话。已有的历史授权记录不会自动清理。切换到 Relay 或直连时，自动画质建议在下次启动镜像时生效。
+
+Git 节点要求工作区无已修改的跟踪文件，并且上游可快进。非 Git 源码节点使用 `awsl-webadb update-node --tarball-url URL`，只使用可信的完整源码包，归档根目录需包含 `package.json` 和 `bun.lock`。更新会在 `.release/` 内执行冻结锁文件安装和前端构建，需要容纳新旧两份依赖的空间。成功后 `.release/webadb-previous/` 保留原构建、依赖，以及 Git 提交号或更新包替换的源码。未受进程管理器托管时需手动重启。独立程序通过原安装渠道升级。
+
 ## 验证与限制
 
 内部联调页面 `camera-test.html` 用于在 Android Chrome 中检查相机画面，产品界面不提供该测试入口。开始推流后，在该页面打开摄像头并允许网站访问，使用真实 `getUserMedia()` 和 `BarcodeDetector` 核对画面与二维码。不会自动访问扫码链接。验收网页通过随机 ADB reverse 端口访问运行后端的电脑，要求 ADB server 与 WebADB 服务运行在同一台机器；远程容器需要自行保证该路径可达。
