@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import net from "node:net";
 import { hostname } from "node:os";
 import WebSocket from "ws";
@@ -29,11 +30,13 @@ import {
 import {
   DEFAULT_ICE_SERVERS,
   MAX_CTRL_REASSEMBLY_BYTES,
-  MAX_P2P_CHUNK_BYTES,
+  ControlBuffer,
+  sendControl,
+  waitForCapacity,
+  MAX_MESH_TIMEOUT_MS,
   MAX_RELAYS,
+  MAX_MESH_BODY_BYTES,
   MUX_FLAG_CLOSE,
-  MUX_FLAG_CTRL_CHUNK,
-  MUX_FLAG_CTRL_END,
   MUX_FLAG_DATA,
   MUX_FLAG_OPEN,
   MUX_KIND_ADB,
@@ -96,6 +99,7 @@ interface PendingKnock extends PendingKnockSummary {
 }
 
 interface ClientSession {
+  memberId: string;
   peerId: string;
   relayUrl: string;
   channel: EncryptedChannel;
@@ -107,10 +111,12 @@ interface ClientSession {
   adbStreamVia: Map<number, "p2p" | "relayed">;
   sendChain: Promise<unknown>;
   ctrlSendChain: Promise<unknown>;
+  requests: number;
+  writes: Promise<void>;
+  abort: AbortController;
   recvChain: Promise<unknown>;
   p2pRecvChain: Promise<unknown>;
-  ctrlChunks: { relayed: Uint8Array[]; p2p: Uint8Array[] };
-  ctrlBytes: { relayed: number; p2p: number };
+  control: Record<"p2p" | "relayed", ControlBuffer>;
 }
 
 function isUsableIceCandidate(line: string): boolean {
@@ -135,10 +141,8 @@ function filterAnswerSdp(sdp: string): string {
 
 const MAX_ADB_STREAMS_PER_CLIENT = 32;
 const MAX_TCP_QUEUE_BYTES = 16 * 1024 * 1024;
-const MAX_RAW_HTTP_BODY_BYTES = 11 * 1024 * 1024;
 const DEFAULT_HTTP_TIMEOUT_MS = 25_000;
 const MIN_HTTP_TIMEOUT_MS = 1_000;
-const MAX_HTTP_TIMEOUT_MS = 300_000;
 const MAX_MISSED_PONGS = 3;
 
 export function createMeshAgent(options: {
@@ -187,7 +191,7 @@ export function createMeshAgent(options: {
     }
   >();
   const sessions = new Map<string, ClientSession>();
-  const peerHandshakeSeq = new Map<string, number>();
+  const peerHandshakeSeq = new Map<string, symbol>();
 
   async function ensureIdentity(): Promise<MeshNodeIdentity> {
     if (identity) return identity;
@@ -273,6 +277,9 @@ export function createMeshAgent(options: {
     const session = sessions.get(peerId);
     if (!session) return;
     sessions.delete(peerId);
+    session.abort.abort();
+    session.control.p2p.reset();
+    session.control.relayed.reset();
     try {
       session.rtcDc?.close();
     } catch {}
@@ -296,15 +303,12 @@ export function createMeshAgent(options: {
   ): Promise<void> {
     const mux = encodeMuxFrame({ streamId, flags, kind, payload });
     const task = session.sendChain.then(async () => {
-      const useP2p =
-        forceVia !== "relayed" &&
-        session.rtcDc &&
-        session.rtcDc.readyState === "open" &&
-        mux.byteLength <= 16_000;
-      if (useP2p) {
+      const dc = session.rtcDc;
+      if (forceVia !== "relayed" && dc?.readyState === "open" && mux.byteLength <= 16_000) {
+        await waitForCapacity(dc);
         const encrypted = await session.p2pChannel.encrypt(mux);
-        if (session.rtcDc && session.rtcDc.readyState === "open") {
-          session.rtcDc.send(Buffer.from(encrypted));
+        if (dc === session.rtcDc && dc.readyState === "open") {
+          dc.send(Buffer.from(encrypted));
           return;
         }
         if (forceVia === "p2p") {
@@ -318,6 +322,7 @@ export function createMeshAgent(options: {
       if (!conn?.ws || conn.ws.readyState !== WebSocket.OPEN) {
         throw new Error("Relay WebSocket is not open");
       }
+      await waitForCapacity(conn.ws);
       const encrypted = await session.channel.encrypt(mux);
       const packet = encodeRelayPacket(session.peerId, encrypted);
       if (conn.ws.readyState !== WebSocket.OPEN) {
@@ -346,34 +351,9 @@ export function createMeshAgent(options: {
       );
     }
     if (frame.kind === MUX_KIND_CTRL && frame.streamId === 0) {
-      if (frame.flags === MUX_FLAG_CTRL_CHUNK) {
-        if (session.ctrlBytes[via] + frame.payload.byteLength <= MAX_CTRL_REASSEMBLY_BYTES) {
-          session.ctrlChunks[via].push(frame.payload);
-          session.ctrlBytes[via] += frame.payload.byteLength;
-        } else {
-          session.ctrlChunks[via] = [];
-          session.ctrlBytes[via] = 0;
-        }
-        return;
-      }
-      if (frame.flags === MUX_FLAG_CTRL_END) {
-        let merged: Uint8Array | null = null;
-        if (session.ctrlBytes[via] + frame.payload.byteLength <= MAX_CTRL_REASSEMBLY_BYTES) {
-          session.ctrlChunks[via].push(frame.payload);
-          const total = session.ctrlBytes[via] + frame.payload.byteLength;
-          merged = new Uint8Array(total);
-          let off = 0;
-          for (const part of session.ctrlChunks[via]) {
-            merged.set(part, off);
-            off += part.byteLength;
-          }
-        }
-        session.ctrlChunks[via] = [];
-        session.ctrlBytes[via] = 0;
-        if (merged) return handleCtrlRequest(session, merged);
-        return;
-      }
-      return handleCtrlRequest(session, frame.payload);
+      const payload = session.control[via].accept(frame);
+      if (payload) dispatchRequest(session, payload);
+      return;
     }
     if (frame.kind === MUX_KIND_ADB && frame.streamId >= 1) {
       handleAdbFrame(session, frame.streamId, frame.flags, frame.payload, via);
@@ -439,8 +419,7 @@ export function createMeshAgent(options: {
             if (session.rtcDc === dc) {
               session.rtcDc = undefined;
               session.activePath = "relayed";
-              session.ctrlChunks.p2p = [];
-              session.ctrlBytes.p2p = 0;
+              session.control.p2p.reset();
               // Terminate ADB streams pinned to the closed P2P DataChannel
               for (const [sid, viaPath] of [...session.adbStreamVia.entries()]) {
                 if (viaPath !== "p2p") continue;
@@ -507,6 +486,10 @@ export function createMeshAgent(options: {
     if (!res.body) {
       return Buffer.alloc(0);
     }
+    if (Number(res.headers.get("content-length")) > maxBytes) {
+      await res.body.cancel().catch(() => undefined);
+      throw new Error("Response too large for tunnel");
+    }
     const reader = res.body.getReader();
     const chunks: Buffer[] = [];
     let total = 0;
@@ -533,31 +516,10 @@ export function createMeshAgent(options: {
     obj: TunnelHttpResponse,
   ): Promise<void> {
     const payload = new TextEncoder().encode(JSON.stringify(obj));
-    const sendOnPath = async (path: "p2p" | "relayed") => {
-      if (payload.byteLength <= MAX_P2P_CHUNK_BYTES) {
-        await sendEncryptedFrame(
-          session,
-          0,
-          MUX_FLAG_DATA,
-          MUX_KIND_CTRL,
-          payload,
-          path,
-        );
-        return;
-      }
-      for (let off = 0; off < payload.byteLength; off += MAX_P2P_CHUNK_BYTES) {
-        const end = Math.min(off + MAX_P2P_CHUNK_BYTES, payload.byteLength);
-        const isLast = end >= payload.byteLength;
-        await sendEncryptedFrame(
-          session,
-          0,
-          isLast ? MUX_FLAG_CTRL_END : MUX_FLAG_CTRL_CHUNK,
-          MUX_KIND_CTRL,
-          payload.subarray(off, end),
-          path,
-        );
-      }
-    };
+    const sendOnPath = (path: "p2p" | "relayed") =>
+      sendControl(payload, (flag, part) =>
+        sendEncryptedFrame(session, 0, flag, MUX_KIND_CTRL, part, path),
+      );
 
     const task = session.ctrlSendChain.then(async () => {
       const preferP2p =
@@ -576,7 +538,7 @@ export function createMeshAgent(options: {
     return task;
   }
 
-  async function handleCtrlRequest(
+  function dispatchRequest(
     session: ClientSession,
     payload: Uint8Array,
   ) {
@@ -586,17 +548,41 @@ export function createMeshAgent(options: {
     } catch {
       return;
     }
-    if (req.type !== "http-req" || !req.reqId || !req.path?.startsWith("/api/")) {
+    if (req?.type !== "http-req" || !req.reqId || !req.path?.startsWith("/api/")) {
       const bad: TunnelHttpResponse = {
         type: "http-res",
         reqId: req?.reqId ?? "",
         status: 400,
         error: "Invalid tunnel HTTP request",
       };
-      await sendCtrlJson(session, bad).catch(() => undefined);
+      void sendCtrlJson(session, bad).catch(() => undefined);
       return;
     }
 
+    if (session.requests >= 16) {
+      void sendCtrlJson(session, {
+        type: "http-res", reqId: req.reqId, status: 429, error: "节点请求过多",
+      }).catch(() => undefined);
+      return;
+    }
+    const timeoutMs =
+      typeof req.timeoutMs === "number" && Number.isFinite(req.timeoutMs)
+        ? Math.min(MAX_MESH_TIMEOUT_MS, Math.max(MIN_HTTP_TIMEOUT_MS, Math.round(req.timeoutMs)))
+        : DEFAULT_HTTP_TIMEOUT_MS;
+    const deadline = AbortSignal.timeout(timeoutMs);
+    session.requests++;
+    const run = async () => {
+      try {
+        if (!session.abort.signal.aborted) await handleCtrlRequest(session, req, deadline);
+      } finally {
+        session.requests--;
+      }
+    };
+    if (req.method === "GET" || req.method === "HEAD") void run();
+    else session.writes = session.writes.then(run, run);
+  }
+
+  async function handleCtrlRequest(session: ClientSession, req: TunnelHttpRequest, deadline: AbortSignal) {
     try {
       const headers: Record<string, string> = {
         Origin: options.localWebOrigin,
@@ -605,20 +591,19 @@ export function createMeshAgent(options: {
       if (options.localNodeToken) {
         headers.Authorization = `Bearer ${options.localNodeToken}`;
       }
-      const timeoutMs =
-        typeof req.timeoutMs === "number" && Number.isFinite(req.timeoutMs)
-          ? Math.min(MAX_HTTP_TIMEOUT_MS, Math.max(MIN_HTTP_TIMEOUT_MS, Math.round(req.timeoutMs)))
-          : DEFAULT_HTTP_TIMEOUT_MS;
+      deadline.throwIfAborted();
       const init: RequestInit = {
         method: req.method || "GET",
         headers,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.any([session.abort.signal, deadline]),
       };
       if (req.bodyBase64 && init.method !== "GET" && init.method !== "HEAD") {
-        init.body = Buffer.from(req.bodyBase64, "base64");
+        const body = Buffer.from(req.bodyBase64, "base64");
+        if (body.byteLength > MAX_MESH_BODY_BYTES) throw new Error("Request too large for tunnel");
+        init.body = body;
       }
       const res = await fetch(`${options.localWebOrigin}${req.path}`, init);
-      const buf = await readBoundedBody(res, MAX_RAW_HTTP_BODY_BYTES);
+      const buf = await readBoundedBody(res, MAX_MESH_BODY_BYTES);
       const outHeaders: Record<string, string> = {};
       const ct = res.headers.get("content-type");
       if (ct) outHeaders["content-type"] = ct;
@@ -845,6 +830,7 @@ export function createMeshAgent(options: {
           return;
         }
         if (msg.type === "peer-left") {
+          peerHandshakeSeq.delete(msg.peerId);
           const existing = sessions.get(msg.peerId);
           if (existing && existing.relayUrl === relayUrl) {
             destroySession(msg.peerId);
@@ -922,10 +908,14 @@ export function createMeshAgent(options: {
         }
         if (msg.type === "handshake" && msg.fromPeerId) {
           const fromPeerId = msg.fromPeerId;
+          const memberId = fromPeerId.startsWith("cli-session-")
+            ? "cli-key-" + createHash("sha256")
+                .update(JSON.stringify([msg.pubKey?.x, msg.pubKey?.y])).digest("hex")
+            : fromPeerId;
           const clientNonce =
             typeof msg.clientNonce === "string" ? msg.clientNonce : "";
           const startEpoch = networkEpoch;
-          const myHandshakeSeq = (peerHandshakeSeq.get(fromPeerId) ?? 0) + 1;
+          const myHandshakeSeq = Symbol();
           peerHandshakeSeq.set(fromPeerId, myHandshakeSeq);
           void (async () => {
             if (!clientNonce) {
@@ -941,7 +931,7 @@ export function createMeshAgent(options: {
               }
               return;
             }
-            if (roster?.isRevoked(fromPeerId)) {
+            if (roster?.isRevoked(memberId)) {
               const rejectAck: RelayControlMessage = {
                 type: "handshake-ack",
                 toPeerId: fromPeerId,
@@ -956,7 +946,7 @@ export function createMeshAgent(options: {
               return;
             }
             const grantedByRoster =
-              roster?.isGranted(fromPeerId, msg.pubKey) ?? false;
+              roster?.isGranted(memberId, msg.pubKey) ?? false;
             const validProof =
               !grantedByRoster &&
               typeof msg.proof === "string" &&
@@ -989,17 +979,18 @@ export function createMeshAgent(options: {
                   !currentId ||
                   networkEpoch !== startEpoch ||
                   roster !== activeRoster ||
-                  activeRoster.isRevoked(fromPeerId)
+                  activeRoster.isRevoked(memberId)
                 ) {
                   return false;
                 }
+                if (activeRoster.isGranted(memberId, msg.pubKey)) return true;
                 const record = await signRosterRecord(
                   {
                     v: 1,
                     kind: "grant",
                     networkId: currentId.networkId,
                     seq: activeRoster.nextSeq(),
-                    peerId: fromPeerId,
+                    peerId: memberId,
                     role: "client",
                     name: (
                       typeof msg.name === "string" && msg.name.trim()
@@ -1021,7 +1012,7 @@ export function createMeshAgent(options: {
                 };
                 await writeNodesState(candidate, stateKey);
                 const applied = await activeRoster.apply(record);
-                if (!applied || activeRoster.isRevoked(fromPeerId)) {
+                if (!applied || activeRoster.isRevoked(memberId)) {
                   return false;
                 }
                 identity = candidate;
@@ -1070,9 +1061,9 @@ export function createMeshAgent(options: {
               peerHandshakeSeq.get(fromPeerId) !== myHandshakeSeq ||
               relaySockets.get(relayUrl) !== entry ||
               entry.ws !== ws ||
-              roster?.isRevoked(fromPeerId)
+              roster?.isRevoked(memberId)
             ) {
-              if (ws.readyState === WebSocket.OPEN && roster?.isRevoked(fromPeerId)) {
+              if (ws.readyState === WebSocket.OPEN && roster?.isRevoked(memberId)) {
                 ws.send(
                   JSON.stringify({
                     type: "handshake-ack",
@@ -1089,6 +1080,7 @@ export function createMeshAgent(options: {
             destroySession(fromPeerId);
             sessions.set(fromPeerId, {
               peerId: fromPeerId,
+              memberId,
               relayUrl,
               channel: new EncryptedChannel(key, "node"),
               p2pChannel: new EncryptedChannel(p2pKey, "node"),
@@ -1099,8 +1091,10 @@ export function createMeshAgent(options: {
               ctrlSendChain: Promise.resolve(),
               recvChain: Promise.resolve(),
               p2pRecvChain: Promise.resolve(),
-              ctrlChunks: { relayed: [], p2p: [] },
-              ctrlBytes: { relayed: 0, p2p: 0 },
+              control: { relayed: new ControlBuffer(), p2p: new ControlBuffer() },
+              requests: 0,
+              writes: Promise.resolve(),
+              abort: new AbortController(),
             });
             const ack: RelayControlMessage = {
               type: "handshake-ack",
@@ -1391,7 +1385,9 @@ export function createMeshAgent(options: {
       }
       identity = candidate;
     });
-    destroySession(peerId);
+    for (const session of sessions.values()) {
+      if (session.memberId === peerId) destroySession(session.peerId);
+    }
     pendingKnocks.delete(peerId);
     return getStatus();
   }

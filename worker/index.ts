@@ -254,12 +254,10 @@ export class MeshRoom {
   }
 
   private restoreNearbyIndex(): Promise<void> {
-    if (!this.state?.storage.list) {
-      return Promise.resolve();
-    }
     const load = async () => {
+      if (!this.state?.storage.list) return;
       const now = Date.now();
-      const stored = await this.state!.storage.list<StoredNearbyNodeRecord>({
+      const stored = await this.state.storage.list<StoredNearbyNodeRecord>({
         prefix: NEARBY_STORAGE_PREFIX,
       });
       for (const [storageKey, record] of stored) {
@@ -281,7 +279,7 @@ export class MeshRoom {
         }
       }
     };
-    if (this.state.blockConcurrencyWhile) {
+    if (this.state?.blockConcurrencyWhile) {
       return this.state.blockConcurrencyWhile(load);
     }
     return load();

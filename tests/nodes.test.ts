@@ -59,7 +59,9 @@ test("reconcileSelection isolates identical serials and transportIds across diff
   expect(picked?.serial).toBe("emulator-5554");
   expect(picked?.transportId).toBe(1n);
 
-  const afterRemoteDisconnect = reconcileSelection([localPhone], picked);
+  const empty = reconcileSelection([], picked);
+  expect(empty?.nodeId).toBe("rig-2");
+  const afterRemoteDisconnect = reconcileSelection([localPhone], empty);
   expect(afterRemoteDisconnect?.nodeId).toBe("rig-2");
   expect(afterRemoteDisconnect?.transportId).toBeUndefined();
 
@@ -110,6 +112,9 @@ test("nodeRegistry persists nodes and proxies HTTP and binary ADB WebSocket traf
     res.json({ ok: true, q: req.query.v });
   });
 
+  remoteApp.post("/api/system-camera/frame", (req, res) => {
+    res.sendStatus(req.headers["x-source-id"] === "active" ? 200 : 409);
+  });
   const remoteServer = http.createServer(remoteApp);
   const remoteWss = new WebSocketServer({ noServer: true });
   remoteServer.on("upgrade", (req, socket, head) => {
@@ -178,6 +183,14 @@ test("nodeRegistry persists nodes and proxies HTTP and binary ADB WebSocket traf
     );
     expect(proxiedRes.status).toBe(200);
     expect(await proxiedRes.json()).toEqual({ ok: true, q: "42" });
+
+    for (const source of ["active", "stale"]) {
+      const frame = await fetch(
+        `http://127.0.0.1:${hubPort}/api/nodes/${added.id}/api/system-camera/frame?transportId=1`,
+        { method: "POST", headers: { "X-Source-Id": source } },
+      );
+      expect(frame.status).toBe(source === "active" ? 200 : 409);
+    }
 
     const wsReply = await new Promise<Buffer>((resolve, reject) => {
       const ws = new WebSocket(

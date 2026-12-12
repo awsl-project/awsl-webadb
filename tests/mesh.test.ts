@@ -26,6 +26,8 @@ import workerEntry, { MeshRoom } from "../worker/index";
 import { toUpstreamWsUrl } from "../server/node-registry";
 import { parseCliArgs } from "../cli/helpers";
 import {
+  ControlBuffer,
+  sendControl,
   MUX_FLAG_DATA,
   MUX_KIND_ADB,
   decodeMuxFrame,
@@ -38,6 +40,7 @@ import {
   createRelayServer,
   normalizeClientIp,
 } from "../server/relay";
+import { cliMeshIdentity } from "../cli/mesh-identity";
 import { createMeshAgent } from "../server/mesh/agent";
 import {
   MeshTunnelClient,
@@ -105,6 +108,21 @@ test("Invite encoding, proof verification, and mux/relay framing round-trip", as
   const parsedPkt = decodeRelayPacket(pkt);
   expect(parsedPkt.peerId).toBe("node-1");
   expect(Array.from(parsedPkt.encryptedPayload)).toEqual([9, 8, 7]);
+});
+
+test("cancelled control fragments are discarded before the next message", async () => {
+  const buffer = new ControlBuffer();
+  let count = 0;
+  const received: Uint8Array[] = [];
+  const send = async (flags: number, payload: Uint8Array) => {
+    count++;
+    const full = buffer.accept({ flags, payload, streamId: 0, kind: 0 });
+    if (full) received.push(full);
+  };
+  await sendControl(new Uint8Array(100_000), send, () => count >= 3);
+  const next = new Uint8Array(50_000).fill(7);
+  await sendControl(next, send);
+  expect(received).toEqual([next]);
 });
 
 test("End-to-end Relay + MeshAgent + MeshTunnelClient proxies E2EE HTTP and ADB TCP", async () => {
@@ -176,6 +194,11 @@ test("End-to-end Relay + MeshAgent + MeshTunnelClient proxies E2EE HTTP and ADB 
     expect(healthRes.status).toBe(200);
     expect(healthRes.json()).toEqual({ status: "ok", deviceCount: 3 });
 
+    await expect(client.request(status.nodeId, "/api/echo", {
+      method: "POST",
+      body: new Uint8Array(11 * 1024 * 1024 + 1),
+    })).rejects.toThrow(/11 MiB/);
+
     // E2EE binary ADB TCP stream through Relay
     const connector = client.createAdbConnector(status.nodeId);
     const conn = await connector.connect();
@@ -209,6 +232,39 @@ test("End-to-end Relay + MeshAgent + MeshTunnelClient proxies E2EE HTTP and ADB 
     expect(new TextDecoder().decode(resA.body)).toBe(payloadA);
     expect(new TextDecoder().decode(resB.body)).toBe(payloadB);
 
+    const slowStarted = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    localApp.get("/api/slow", async (_req, res) => {
+      slowStarted.resolve();
+      await release.promise;
+      res.end();
+    });
+    const slow = client.request(status.nodeId, "/api/slow");
+    await slowStarted.promise;
+    try {
+      expect((await client.request(status.nodeId, "/api/health", { timeoutMs: 1000 })).status).toBe(200);
+    } finally {
+      release.resolve();
+      await slow;
+    }
+
+    const clients = await Promise.all([1, 2].map(async () =>
+      new MeshTunnelClient({ invite, ...await cliMeshIdentity(invite.networkId) }),
+    ));
+    try {
+      await Promise.all(clients.map(async (cli) => {
+        await cli.connect();
+        await cli.request(status.nodeId, "/api/health");
+      }));
+      const members = (await agent.getStatus()).members.filter(m => m.peerId.startsWith("cli-key-"));
+      expect(members).toHaveLength(1);
+      expect((await agent.getStatus()).connectedClients).toBe(3);
+      await agent.revokeMember(members[0]!.peerId);
+      expect((await agent.getStatus()).connectedClients).toBe(1);
+    } finally {
+      for (const cli of clients) cli.close();
+    }
+
     // Reconnecting with the same long-term clientId/keypair succeeds with fresh session keys
     client.close();
     await client.connect(5_000);
@@ -239,6 +295,40 @@ test("End-to-end Relay + MeshAgent + MeshTunnelClient proxies E2EE HTTP and ADB 
     if (prevDir === undefined) delete process.env.WEBADB_DATA_DIR;
     else process.env.WEBADB_DATA_DIR = prevDir;
     await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("console unbinds only the authenticated account's current network", async () => {
+  const previous = process.env.WEBADB_DATA_DIR;
+  const dir = await mkdtemp(join(tmpdir(), "webadb-console-"));
+  process.env.WEBADB_DATA_DIR = dir;
+  const relay = createRelayServer({ host: "127.0.0.1", port: 0 });
+  try {
+    const { port } = await relay.listen();
+    const url = `http://127.0.0.1:${port}/auth`;
+    const setup = await fetch(url + "/setup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: crypto.randomUUID(), setupToken: process.env.WEBADB_SETUP_TOKEN }),
+    });
+    expect(setup.status).toBe(200);
+    const cookie = setup.headers.get("set-cookie")!.split(";")[0];
+    const network = async () => (await fetch(url + "/network", { headers: { cookie } })).json();
+    const unbind = (networkId: string, session = cookie) => fetch(url + "/network", {
+      method: "DELETE",
+      headers: { cookie: session, "Content-Type": "application/json" },
+      body: JSON.stringify({ networkId }),
+    });
+    const { networkId } = await network();
+    expect((await unbind(networkId, "")).status).toBe(401);
+    expect((await unbind("stale")).status).toBe(409);
+    expect((await unbind(networkId)).status).toBe(200);
+    expect((await network()).networkId).not.toBe(networkId);
+  } finally {
+    await relay.close();
+    if (previous === undefined) delete process.env.WEBADB_DATA_DIR;
+    else process.env.WEBADB_DATA_DIR = previous;
+    await rm(dir, { recursive: true, force: true });
   }
 });
 

@@ -3,7 +3,8 @@ import { createOriginGuard } from "./request-origin";
 import { createNodeRegistry, matchesNodeToken } from "./node-registry";
 import { createMeshAgent } from "./mesh/agent";
 import { createAdbManager } from "./adb-manager";
-import { getNodeVersionInfo, runNodeSelfUpdate } from "./node-updater";
+import { createTaskQueue } from "./task-queue";
+import { getNodeVersionInfo, nodeUpdateMethod, runNodeSelfUpdate } from "./node-updater";
 import { isValidNodeId } from "../shared/nodes";
 import { normalizeLocale } from "../shared/locale";
 import { existsSync } from "node:fs";
@@ -82,9 +83,18 @@ const deviceMetadataCache = new Map<
 >();
 const deviceMetadataRequests = new Map<string, Promise<AppMetadata>>();
 const audioLeases = new Map<string, { leaseId: string; expiresAt: number }>();
-let deviceMetadataQueue = Promise.resolve();
+const metadataByDevice = createTaskQueue();
+const metadataSlots = [createTaskQueue(), createTaskQueue()];
+let nextSlot = 0;
+const listConnected = () => adbClient.getDevices(["device"]);
+let connected: ReturnType<typeof listConnected> | undefined;
+let connectedUntil = 0;
 async function deviceSerial(transportId: string) {
-  const devices = await adbClient.getDevices(["device"]);
+  if (!connected || Date.now() >= connectedUntil) {
+    connectedUntil = Date.now() + 500;
+    connected = listConnected();
+  }
+  const devices = await connected;
   const serial = devices.find(
     (device) => String(device.transportId) === transportId,
   )?.serial;
@@ -188,7 +198,7 @@ function refreshAdbEnvInBackground() {
 }
 refreshAdbEnvInBackground();
 
-async function getLocalHealth() {
+async function getLocalHealth(includeDevices = false) {
   if (!cachedAdbEnv || Date.now() - adbEnvUpdatedAt > ADB_ENV_CACHE_TTL_MS) {
     refreshAdbEnvInBackground();
   }
@@ -198,17 +208,23 @@ async function getLocalHealth() {
       adbClient.getVersion(),
       adbClient.getDevices(trackedStates),
     ]);
+    connected = undefined;
     return {
       status: "ok" as const,
       adbServer: adbTarget,
+      updateMethod: nodeUpdateMethod,
       versionHex: version.toString(16).padStart(8, "0"),
       deviceCount: devices.length,
+      devices: includeDevices
+        ? devices.map(d => ({ ...d, transportId: String(d.transportId) }))
+        : undefined,
       adb,
     };
   } catch (error) {
     return {
       status: "error" as const,
       adbServer: adbTarget,
+      updateMethod: nodeUpdateMethod,
       adb,
       message: error instanceof Error ? error.message : String(error),
     };
@@ -442,8 +458,8 @@ const { streamMicrophone } = installAppSessions(
 );
 installDeviceApi(app, adbClient);
 
-app.get("/api/health", async (_request, response) => {
-  const health = await getLocalHealth();
+app.get("/api/health", async (request, response) => {
+  const health = await getLocalHealth(request.query.devices === "1");
   response.status(health.status === "ok" ? 200 : 503).json(health);
 });
 
@@ -640,18 +656,12 @@ app.get(["/api/app-metadata", "/api/app-icon"], async (request, response) => {
     }
     let pending = deviceMetadataRequests.get(cacheKey);
     if (!pending) {
-      pending = deviceMetadataQueue.then(() =>
-        extractDeviceAppMetadata(
-          BigInt(transportId),
-          packageName,
-          locale,
-          userId,
-        ),
-      );
-      deviceMetadataQueue = pending.then(
-        () => undefined,
-        () => undefined,
-      );
+      pending = metadataByDevice.run(transportId, () => {
+        const slot = metadataSlots[nextSlot++ % metadataSlots.length];
+        return slot.run("extract", () =>
+          extractDeviceAppMetadata(BigInt(transportId), packageName, locale, userId),
+        );
+      });
       deviceMetadataRequests.set(cacheKey, pending);
     }
     try {
@@ -1101,6 +1111,8 @@ app.use(
       .json({ message: error.message || "ADB 服务不可用" });
   },
 );
+
+app.use("/auth", (_req, res) => res.sendStatus(404));
 
 if (distDir.startsWith("/$bunfs/")) {
   app.get(/^(?!\/api\/|\/ws\/).*/, async (request, response) => {

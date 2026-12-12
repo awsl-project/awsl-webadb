@@ -1,3 +1,4 @@
+export const NODE_UPDATE_TIMEOUT_MS = 420_000;
 export const LOCAL_NODE_ID = "local";
 export const NODE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 
@@ -46,6 +47,7 @@ export interface NodeSummary {
   adbServer?: string;
   versionHex?: string;
   deviceCount?: number;
+  updateMethod?: "git" | "tarball" | "none";
   latencyMs?: number;
   channels?: NodeChannelLatency[];
   adb?: AdbEnvironmentInfo;

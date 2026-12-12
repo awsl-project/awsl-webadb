@@ -603,6 +603,18 @@ export function createAuthController(
       });
     }
 
+    if (url.pathname === "/auth/network" && request.method === "DELETE") {
+      const body = (await request.json().catch(() => null)) as { networkId?: string } | null;
+      return runSerialized(async () => {
+        const latest = await ensureState();
+        if (!body?.networkId || latest.network?.networkId !== body.networkId) {
+          return json({ message: "网络已变更，请刷新后重试" }, 409);
+        }
+        await commitState({ ...latest, network: undefined });
+        return json({ ok: true });
+      });
+    }
+
     if (url.pathname === "/auth/network" && request.method === "POST") {
       const body = (await request.json().catch(() => null)) as {
         invite?: string;

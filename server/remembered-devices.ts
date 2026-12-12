@@ -27,10 +27,18 @@ export function rememberedDevices(client: WirelessClient, pollMs = 5000) {
     paused: boolean,
     pausedTransport?: string | null,
   ) => writeState("connections", address, { address, paused, pausedTransport });
-  const transport = async (address: string) =>
-    (await client.getDevices(["device", "offline", "unauthorized"])).find(
+  const listDevices = () => client.getDevices(["device", "offline", "unauthorized"]);
+  let polling: ReturnType<typeof listDevices> | undefined;
+  let expires = 0;
+  const transport = async (address: string, poll = false) => {
+    if (poll && (!polling || Date.now() >= expires)) {
+      expires = Date.now() + Math.min(250, pollMs);
+      polling = listDevices();
+    }
+    return (await (poll && polling ? polling : listDevices())).find(
       (device) => device.serial === address,
     );
+  };
   const status = async (address: string) => (await transport(address))?.state;
   const failureState = async (address: string, error: unknown) => {
     if (!(error instanceof Error && error.name === "UnauthorizedError"))
@@ -61,7 +69,7 @@ export function rememberedDevices(client: WirelessClient, pollMs = 5000) {
         )
           return;
         try {
-          const device = await transport(entry.address);
+          const device = await transport(entry.address, true);
           let state = device?.state;
           if (entry.paused) {
             const id = device?.transportId.toString() ?? null;

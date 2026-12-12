@@ -71,6 +71,12 @@ try {
     });
     assert.equal(status, 403, "forged Host must be rejected even without Origin");
   }
+  for (const path of ["/auth/status", "/auth/network"]) {
+    assert.equal((await fetch(url + path)).status, 404, path);
+  }
+  const versionInfo = await (await fetch(url + "/api/node/version")).json();
+  assert.equal(versionInfo.canSelfUpdate, false);
+  assert.equal(versionInfo.updateMethod, "none");
   const index = await fetch(url);
   assert.equal(index.status, 200, output);
   assert.deepEqual(Buffer.from(await index.arrayBuffer()), await readFile(join(dist, "index.html")));

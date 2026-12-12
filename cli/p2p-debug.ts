@@ -1,3 +1,4 @@
+import { cliMeshIdentity } from "./mesh-identity";
 import dns from "node:dns/promises";
 import { RTCPeerConnection, RTCSessionDescription } from "werift";
 import { DEFAULT_ICE_SERVERS } from "../shared/mesh/protocol";
@@ -86,6 +87,7 @@ export async function runP2pDebug(options: {
 
   const client = new MeshTunnelClient({
     invite: options.invite,
+    ...await cliMeshIdentity(options.invite.networkId),
     rtcFactory: () => {
       const pc = new RTCPeerConnection({
         iceServers: DEFAULT_ICE_SERVERS,
@@ -100,6 +102,7 @@ export async function runP2pDebug(options: {
         createDataChannel(label) {
           const dc = pc.createDataChannel(label, { ordered: true });
           return {
+            get bufferedAmount() { return dc.bufferedAmount; },
             get readyState() {
               return dc.readyState;
             },

@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { Readable } from "node:stream";
 import type { Express } from "express";
 import express from "express";
@@ -300,7 +301,9 @@ export function installDeviceApi(app: Express, adbClient: AdbServerClient) {
       await withAdb(req.query.transportId, async (adb) => {
         const stream = adb.sync.read(remotePath);
         const reader = stream.getReader();
+        const abort = new AbortController();
         const onClose = () => {
+          abort.abort();
           void reader.cancel().catch(() => undefined);
         };
         res.once("close", onClose);
@@ -310,7 +313,9 @@ export function installDeviceApi(app: Express, adbClient: AdbServerClient) {
           while (true) {
             const { done, value } = await reader.read();
             if (done || res.destroyed) break;
-            if (value) res.write(Buffer.from(value));
+            if (value && !res.write(value)) {
+              await once(res, "drain", { signal: abort.signal });
+            }
           }
           if (!res.destroyed) res.end();
         } finally {
@@ -319,7 +324,8 @@ export function installDeviceApi(app: Express, adbClient: AdbServerClient) {
         }
       });
     } catch (error) {
-      if (!res.headersSent) {
+      if (res.headersSent) res.destroy();
+      else if (!res.destroyed) {
         res.status(400).json({
           message: error instanceof Error ? error.message : String(error),
         });

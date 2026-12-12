@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -117,6 +117,27 @@ export async function readNodesStateStrict<T>(key = "registry"): Promise<T | nul
       return null;
     }
     throw error;
+  }
+}
+
+export async function loadOrCreateNodeState<T>(key: string, create: () => Promise<T>) {
+  const saved = await readNodesStateStrict<T>(key);
+  if (saved) return saved;
+  const value = await create();
+  const path = statePath("nodes", key);
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  await mkdir(join(appDataDirectory(), "nodes"), { recursive: true });
+  try {
+    await writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
+    await link(temporary, path);
+    return value;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    const winner = await readNodesStateStrict<T>(key);
+    if (!winner) throw error;
+    return winner;
+  } finally {
+    await rm(temporary, { force: true });
   }
 }
 
