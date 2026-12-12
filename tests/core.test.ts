@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   formatError,
   getToastTone,
+  isNetworkDevice,
   normalizeDevicePath,
   getParentDevicePath,
   joinDevicePath,
@@ -27,6 +28,13 @@ describe("Android paths", () => {
 });
 
 describe("device addresses", () => {
+  test("distinguishes USB serials from wireless endpoints and mDNS services", () => {
+    expect(isNetworkDevice("demo-usb")).toBe(false);
+    expect(isNetworkDevice("10.0.0.1:5555")).toBe(true);
+    expect(isNetworkDevice("adb-demo-123._adb-tls-connect._tcp")).toBe(true);
+    expect(isNetworkDevice("demo._adb._tcp.local.")).toBe(true);
+  });
+
   test("accepts IPv4, IPv6 and hostnames with explicit ports", () => {
     expect(parseDeviceAddress(" 192.168.1.2:37123 ")?.host).toBe("192.168.1.2");
     expect(parseDeviceAddress("[2001:db8::1]:5555")?.host).toBe(

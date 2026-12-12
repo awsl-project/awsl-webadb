@@ -14,7 +14,7 @@ export function formatError(error: unknown) {
 }
 
 export function isNetworkDevice(serial: string) {
-  return serial.includes(":");
+  return serial.includes(":") || /\._adb(?:-tls-connect)?\._tcp(?:\.local)?\.?$/i.test(serial);
 }
 
 export function normalizeDevicePath(path: string) {

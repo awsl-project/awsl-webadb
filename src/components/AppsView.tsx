@@ -65,7 +65,7 @@ export function AppsView({
     ].filter(group => group.apps.length);
   }, [apps, query, filter, desktopPackages, hasDevice]);
   const count = groups.reduce((sum, group) => sum + group.apps.length, 0);
-  const { root, more, limit, loadMore } = useListPage(memory, filter + query, count);
+  const { root, more, limit, loadMore } = useListPage(memory, filter + query, count, !hasDevice || apps.length > 0);
   let remaining = limit;
   return (
     <section className="flex min-h-0 flex-auto flex-col" aria-label="应用列表" data-editing={editing}>

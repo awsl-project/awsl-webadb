@@ -11,28 +11,45 @@ export interface ListMemory {
 
 const batch = 72;
 
-export function useListPage(memory: ListMemory | undefined, key: string, count: number) {
+export function useListPage(memory: ListMemory | undefined, key: string, count: number, ready = count > 0) {
   const root = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   const [limit, setLimit] = useState(memory?.limit ?? batch);
   const previous = useRef(key);
 
   useLayoutEffect(() => {
-    if (!root.current) return;
-    const list = getComputedStyle(root.current).overflowY === "visible"
-      ? root.current.closest<HTMLElement>(".files-page") ?? root.current
-      : root.current;
+    const list = root.current;
+    if (!list) return;
+    const page = list.closest<HTMLElement>(".files-page");
+    const scroller = () => page && getComputedStyle(list).overflowY === "visible" ? page : list;
+    let target = scroller();
     if (previous.current !== key) {
       previous.current = key;
-      list.scrollTop = 0;
+      if (memory) memory.scroll = 0;
       setLimit(batch);
-    } else {
-      list.scrollTop = memory?.scroll ?? 0;
     }
-    return () => {
-      if (memory) memory.scroll = list.scrollTop;
+    if (!ready) return;
+    target.scrollTop = memory?.scroll ?? 0;
+    if (!memory) return;
+    const save = () => {
+      if (target === scroller() && target.clientHeight) memory.scroll = target.scrollTop;
     };
-  }, [key, memory]);
+    const resize = new ResizeObserver(() => {
+      const next = scroller();
+      if (next === target) return;
+      target.removeEventListener("scroll", save);
+      target = next;
+      target.scrollTop = memory.scroll ?? 0;
+      target.addEventListener("scroll", save);
+    });
+    target.addEventListener("scroll", save);
+    if (page) resize.observe(page);
+    return () => {
+      save();
+      target.removeEventListener("scroll", save);
+      resize.disconnect();
+    };
+  }, [key, memory, ready]);
 
   useLayoutEffect(() => {
     if (memory) memory.limit = limit;

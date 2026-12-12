@@ -65,7 +65,7 @@ export const PhoneDock = memo(function PhoneDock({
             </Popover.Trigger>
             <Popover.Portal>
               <Popover.Content className="running-picker" aria-label="运行中的应用" side="top" sideOffset={10}
-                collisionPadding={10} onCloseAutoFocus={event => event.preventDefault()}>
+                collisionPadding={10}>
                 {openApps.map(win => (
                   <Popover.Close key={win.id} className="running-item" onClick={() => onFocusApp(win.id)}>
                     <span className="phone-dock-squircle phone-dock-app-icon">

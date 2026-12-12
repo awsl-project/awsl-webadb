@@ -90,13 +90,13 @@ export function FileCameraPanel({
   const webcamAvailable = Boolean(navigator.mediaDevices?.getUserMedia);
   const [urlKind, setUrlKind] = useState<"" | MediaKind>("");
   const [url, setUrl] = useState("");
+  const outputAspect = enabled ? camera?.aspect : undefined;
   const [aspect, setAspect] = useState<CameraAspect>(
-    camera?.aspect ?? memory?.aspect ?? "original",
+    outputAspect ?? memory?.aspect ?? camera?.aspect ?? "original",
   );
-  useEffect(
-    () => setAspect(camera?.aspect ?? memory?.aspect ?? "original"),
-    [camera?.aspect, camera?.producerId, memory],
-  );
+  useEffect(() => {
+    if (outputAspect) setAspect(outputAspect);
+  }, [outputAspect, camera?.producerId]);
   useEffect(() => {
     if (memory) Object.assign(memory, { kind, aspect });
   }, [memory, kind, aspect]);
