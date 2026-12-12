@@ -7,7 +7,7 @@ import {
   useState,
   type DragEvent,
 } from "react";
-import { Check, Grid2X2, Link2, Minus, Plus, Search, X } from "lucide-react";
+import { ArrowRight, Check, Grid2X2, Smartphone, Minus, Plus, Search, X } from "lucide-react";
 import { appKey, appLabel } from "../../shared/apps";
 import type { InstalledApp, PanelView } from "../types";
 import { AppIcon } from "./AppIconImage";
@@ -28,13 +28,7 @@ interface Props {
   onReorderApps?: (orderedKeys: string[]) => void;
 }
 
-const HomeClockWidget = memo(function HomeClockWidget({
-  deviceName,
-  onConnect,
-}: {
-  deviceName?: string;
-  onConnect: () => void;
-}) {
+const HomeClockWidget = memo(function HomeClockWidget() {
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -60,16 +54,6 @@ const HomeClockWidget = memo(function HomeClockWidget({
       </time>
       <div className="phone-clock-meta">
         <span>{dateText}</span>
-        {!deviceName ? (
-          <button
-            type="button"
-            className="phone-clock-connect-pill"
-            onClick={onConnect}
-          >
-            <Link2 className="size-3" aria-hidden="true" />
-            <span>连接设备</span>
-          </button>
-        ) : null}
       </div>
     </div>
   );
@@ -142,7 +126,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
         setEditMode(false);
         return;
       }
-      if (inEditable) return;
+      if (inEditable || !searchInputRef.current) return;
       if (
         (event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey) ||
         (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey))
@@ -203,6 +187,20 @@ export const WorkspaceHome = memo(function WorkspaceHome({
     [apps, dragKey, onReorderApps],
   );
 
+  if (!deviceName) {
+    return (
+      <section className="phone-home-scroll phone-welcome" aria-label="手机桌面">
+        <HomeClockWidget />
+        <Button variant="unstyled" size="unstyled" className="phone-start" onClick={() => onOpen("connect")}>
+          <Smartphone aria-hidden="true" />
+          连接设备
+          <ArrowRight aria-hidden="true" />
+        </Button>
+        <p>通过 USB 或无线调试连接 Android 设备</p>
+      </section>
+    );
+  }
+
   const showResults = searchFocused && searchQuery.trim().length > 0;
 
   return (
@@ -216,10 +214,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
       }}
     >
       <div className="phone-home-stage">
-        <HomeClockWidget
-          deviceName={deviceName}
-          onConnect={() => onOpen("connect")}
-        />
+        <HomeClockWidget />
 
         <div ref={searchBoxRef} className="relative z-10">
           <div className="phone-search-pill-box">
@@ -266,11 +261,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                   }
                 }
               }}
-              placeholder={
-                deviceName
-                  ? "搜索手机应用、分身或直接回车启动…"
-                  : "连接设备后可搜索全部应用"
-              }
+              placeholder="搜索应用或分身，按回车启动"
               aria-label="搜索或打开全部应用"
               className="min-w-0 flex-1 border-0 bg-transparent text-base text-inherit outline-none placeholder:text-current/60 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
             />
@@ -490,21 +481,19 @@ export const WorkspaceHome = memo(function WorkspaceHome({
               <div className="phone-apps-empty-copy">
                 <strong className="text-sm font-medium">
                   {pending ||
-                    (deviceName ? "将常用应用放到主屏" : "主屏应用会显示在这里")}
+                    "将常用应用放到主屏"}
                 </strong>
                 <p className="mt-1 mb-0 text-xs opacity-70">
-                  {deviceName
-                    ? "打开底部「全部应用」，把常用 App 固定到手机桌面。"
-                    : "连接 Android 设备后，可像原生手机一样直接点击启动独立应用窗口。"}
+                  在「全部应用」中选择要固定的应用。
                 </p>
               </div>
               <Button
                 variant="outline"
                 size="sm"
                 className="phone-connect-cta"
-                onClick={() => onOpen(deviceName ? "apps" : "connect")}
+                onClick={() => onOpen("apps")}
               >
-                {deviceName ? "打开全部应用" : "连接设备"}
+                打开全部应用
               </Button>
             </div>
           )}

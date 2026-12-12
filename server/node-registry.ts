@@ -29,6 +29,7 @@ export interface LocalHealthInfo {
   adbServer: string;
   versionHex?: string;
   deviceCount?: number;
+  updateMethod?: NodeSummary["updateMethod"];
   adb?: AdbEnvironmentInfo;
   message?: string;
 }
@@ -282,6 +283,7 @@ export function createNodeRegistry(options: {
         adbServer: data.adbServer,
         versionHex: data.versionHex,
         deviceCount: data.deviceCount,
+        updateMethod: data.updateMethod,
         latencyMs,
         channels: [httpChannel, adbChannel],
         adb: data.adb,
@@ -332,6 +334,7 @@ export function createNodeRegistry(options: {
           adbServer: health.adbServer,
           versionHex: health.versionHex,
           deviceCount: health.deviceCount,
+          updateMethod: health.updateMethod,
           latencyMs: adbMs,
           adb: health.adb,
           channels: [
@@ -494,6 +497,10 @@ export function createNodeRegistry(options: {
       }
     }
 
+    const source = req.headers["x-source-id"];
+    if (target.pathname.endsWith("/api/system-camera/frame") && typeof source === "string") {
+      forwardHeaders["x-source-id"] = source;
+    }
     const upstream = transport.request(
       target,
       {

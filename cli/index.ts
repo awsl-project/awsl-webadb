@@ -1,13 +1,18 @@
 #!/usr/bin/env bun
-import { readFile, writeFile, stat } from "node:fs/promises";
-import { createReadStream } from "node:fs";
-import { basename, resolve } from "node:path";
+import { readFile, writeFile, stat, rename, rm } from "node:fs/promises";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { MAX_MESH_BODY_BYTES, meshResponse } from "../shared/mesh/protocol";
+import { cliMeshIdentity } from "./mesh-identity";
+import { createReadStream, createWriteStream } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import type { RememberedDevice } from "../shared/remembered-devices";
 import { version } from "../package.json";
 import { parseUserId } from "../shared/apps";
 import { fetchSessionExport } from "../shared/session-export";
 import { cameraFormat } from "../shared/camera-formats";
-import { LOCAL_NODE_ID, nodeApiPath } from "../shared/nodes";
+import { LOCAL_NODE_ID, NODE_UPDATE_TIMEOUT_MS, nodeApiPath } from "../shared/nodes";
 import {
   filterElements,
   formatTable,
@@ -27,6 +32,11 @@ const usage = `awsl-webadb ${version} — 同一个程序作为服务端或客�
   awsl-webadb serve [--host 127.0.0.1] [--port 3000]
     [--adb-host 127.0.0.1] [--adb-port 5037]
     [--static-dir PATH] [--ffmpeg PATH] [--data-dir PATH]
+  awsl-webadb relay [--host HOST] [--port PORT] [--static-dir PATH]
+  awsl-webadb nodes [-f table]               列出物理机和通道状态
+  awsl-webadb join INVITE | join RELAY_URL --code CODE
+  awsl-webadb approve|reject PEER_ID         处理配对请求
+  awsl-webadb adb status|install|start|upgrade|uninstall
   awsl-webadb health                          检查服务端与 ADB 连接
   awsl-webadb doctor                          诊断服务端、ADB、设备与 FFmpeg
   awsl-webadb p2p-debug [--host-node NODE]    诊断 WebRTC P2P / STUN / Fake-IP / ICE 候选人
@@ -78,6 +88,7 @@ const usage = `awsl-webadb ${version} — 同一个程序作为服务端或客�
 
 全局选项：
   --url http://127.0.0.1:3000   指定服务地址（或 WEBADB_URL）
+  --invite INVITE               指定 Mesh 网络（或 WEBADB_INVITE）
   --host-node NODE_ID           指定目标物理机节点（或 WEBADB_NODE，默认 local）
   -f, --format json|table       输出格式（默认 json）
   --compact                     单行紧凑 JSON 输出
@@ -142,7 +153,7 @@ async function getCliMeshClient() {
   const invite = await loadCliInvite();
   if (!invite) return null;
   const { MeshTunnelClient } = await import("../src/lib/mesh/client");
-  const client = new MeshTunnelClient({ invite });
+  const client = new MeshTunnelClient({ invite, ...await cliMeshIdentity(invite.networkId) });
   await client.connect(Math.min(requestTimeoutMs, 10_000));
   cliMeshClient = client;
   return client;
@@ -242,20 +253,22 @@ async function rawFetch(
           init.body &&
           typeof (init.body as unknown as AsyncIterable<Uint8Array>)[Symbol.asyncIterator] === "function"
         ) {
-          const MAX_MESH_UPLOAD_BYTES = 11 * 1024 * 1024;
+          if (Number(headers["content-length"]) > MAX_MESH_BODY_BYTES) {
+            throw new Error("通过 Mesh 隧道上传的文件不能超过 11 MiB，请改用直连 HTTP 节点或本机节点");
+          }
           const chunks: Buffer[] = [];
           let total = 0;
           for await (const part of init.body as unknown as AsyncIterable<Uint8Array | Buffer>) {
             const buf = Buffer.isBuffer(part) ? part : Buffer.from(part);
             total += buf.byteLength;
-            if (total > MAX_MESH_UPLOAD_BYTES) {
+            if (total > MAX_MESH_BODY_BYTES) {
               throw new Error(
                 "通过 Mesh 隧道上传的文件不能超过 11 MiB，请改用直连 HTTP 节点或本机节点",
               );
             }
             chunks.push(buf);
           }
-          body = new Uint8Array(Buffer.concat(chunks, total));
+          body = Buffer.concat(chunks, total);
         }
         const res = await mesh.client.request(mesh.peer.peerId, apiPath, {
           method: init.method ?? "GET",
@@ -264,14 +277,7 @@ async function rawFetch(
           timeoutMs,
           signal: init.signal ?? undefined,
         });
-        const isNullBodyStatus =
-          res.status === 204 || res.status === 205 || res.status === 304;
-        if (isNullBodyStatus) {
-          return new Response(null, { status: res.status, headers: res.headers });
-        }
-        const copy = new Uint8Array(new ArrayBuffer(res.body.byteLength));
-        copy.set(res.body);
-        return new Response(copy, { status: res.status, headers: res.headers });
+        return meshResponse(res);
       }
     }
   }
@@ -659,7 +665,7 @@ async function main() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tarballUrl, restart }),
       },
-      180_000,
+      NODE_UPDATE_TIMEOUT_MS,
     );
     const data = (await res.json().catch(() => ({}))) as { message?: string };
     if (!res.ok) {
@@ -781,13 +787,8 @@ async function main() {
     if (list && format === "table" && Array.isArray(data)) {
       console.log(
         formatTable(
-          ["ADDRESS", "PAUSED", "CONNECTED", "ERROR"],
-          data.map((d: Record<string, unknown>) => [
-            String(d.address ?? ""),
-            d.paused ? "yes" : "no",
-            d.connected ? "yes" : "no",
-            String(d.lastError ?? ""),
-          ]),
+          ["ADDRESS", "STATE"],
+          data.map((d: RememberedDevice) => [d.address, d.state]),
         ),
       );
       return;
@@ -938,7 +939,15 @@ async function main() {
       undefined,
       "/api/device",
     );
-    await writeFile(output, new Uint8Array(await response.arrayBuffer()));
+    if (!response.body) throw new Error("下载响应缺少文件流");
+    const temporary = resolve(dirname(output), `.${crypto.randomUUID()}.part`);
+    try {
+      const input = Readable.fromWeb(response.body as import("node:stream/web").ReadableStream);
+      await pipeline(input, createWriteStream(temporary, { flags: "wx", mode: 0o600 }));
+      await rename(temporary, output);
+    } finally {
+      await rm(temporary, { force: true });
+    }
     printJson({ remote: id, path: resolve(output) });
     return;
   }

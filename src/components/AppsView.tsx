@@ -1,3 +1,4 @@
+import { DevicePrompt } from "./DevicePrompt";
 import { appKey, appLabel } from "../../shared/apps";
 import { useMemo, useState } from "react";
 import {
@@ -6,7 +7,6 @@ import {
   Pin,
   RefreshCw,
   Search,
-  Smartphone,
   X,
 } from "lucide-react";
 import type { InstalledApp } from "../types";
@@ -67,6 +67,8 @@ export function AppsView({
     [visibleApps],
   );
 
+  if (!hasDevice) return <DevicePrompt description="连接后可浏览、启动应用，或将它们固定到桌面。" onConnect={onConnect} />;
+
   return (
     <section className="flex h-full min-h-0 flex-col" aria-label="应用列表">
       <div className="shrink-0 space-y-3 px-4 pt-4 pb-3 sm:px-6">
@@ -109,7 +111,7 @@ export function AppsView({
             variant="outline"
             size="icon"
             className="size-11 shrink-0 rounded-full"
-            disabled={!hasDevice || Boolean(pending)}
+            disabled={Boolean(pending)}
             onClick={onRefresh}
             aria-label="刷新应用列表"
             title={pending || "刷新应用列表"}
@@ -124,7 +126,7 @@ export function AppsView({
           onValueChange={(value) => {
             if (value) setFilter(value);
           }}
-          className="flex-wrap justify-start gap-1.5"
+          className="grid w-full grid-cols-4 gap-1 sm:flex sm:justify-start"
           spacing={1}
           aria-label="应用分类"
         >
@@ -137,7 +139,7 @@ export function AppsView({
             <ToggleGroupItem
               key={id}
               value={id}
-              className="h-9 rounded-full px-3.5 text-xs"
+              className="h-10 rounded-xl px-1 text-xs sm:px-4"
             >
               {label}
             </ToggleGroupItem>
@@ -164,28 +166,7 @@ export function AppsView({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6">
-        {!hasDevice ? (
-          <div className="phone-section-card mt-4 flex min-h-56 flex-col items-center justify-center gap-4 p-6 text-center">
-            <span className="grid size-12 place-items-center rounded-2xl bg-primary/15 text-primary">
-              <Smartphone className="size-6" />
-            </span>
-            <div className="space-y-1">
-              <strong className="block text-sm font-semibold">
-                连接设备后浏览应用
-              </strong>
-              <p className="m-0 text-xs text-muted-foreground">
-                支持查看主用户与分身应用，并将常用 App 固定到手机桌面。
-              </p>
-            </div>
-            <Button
-              variant="outline"
-              className="rounded-full"
-              onClick={onConnect}
-            >
-              连接 Android 设备
-            </Button>
-          </div>
-        ) : pending && !visibleApps.length ? (
+        {pending && !visibleApps.length ? (
           <div className="flex min-h-52 items-center justify-center gap-3 text-sm text-muted-foreground">
             <LoaderCircle className="size-5 animate-spin" />
             {pending}
@@ -196,8 +177,7 @@ export function AppsView({
           </p>
         ) : null}
 
-        {hasDevice &&
-          groups
+        {groups
             .filter((group) => group.apps.length)
             .map((group) => (
               <section key={group.title} className="mt-2 mb-6">

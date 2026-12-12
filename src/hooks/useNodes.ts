@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   type AdbEnvironmentInfo,
+  NODE_UPDATE_TIMEOUT_MS,
   type AddNodeInput,
   type NodeSummary,
 } from "../../shared/nodes";
 import { sessionRequest } from "../lib/app-sessions";
 import {
+  type AccountNetworkInfo,
   addBrowserMeshInvite,
   ensureMeshTransportHydrated,
   isMeshNodeId,
@@ -50,11 +52,7 @@ export interface MeshStatusSummary {
   connectedClients: number;
 }
 
-export interface AccountNetworkInfo {
-  networkId: string;
-  relays: string[];
-  inviteToken: string | null;
-}
+export type { AccountNetworkInfo } from "../lib/node-transport";
 
 export function useNodes(onMessage: (msg: string) => void) {
   const [nodes, setNodes] = useState<NodeSummary[]>([]);
@@ -66,26 +64,20 @@ export function useNodes(onMessage: (msg: string) => void) {
   const mountedRef = useRef(false);
   const backendCheckedRef = useRef<boolean | null>(null);
 
-  const refreshNodes = useCallback(async () => {
-    ensureMeshTransportHydrated();
+  const refreshing = useRef<Promise<NodeSummary[]> | null>(null);
+  const queued = useRef(false);
+  const loadNodes = useCallback(async () => {
+    if (!mountedRef.current) return [];
     const shouldCheckLocal = backendCheckedRef.current !== false;
-    const [, netData, localResult] = await Promise.all([
-      syncAccountBoundNetwork(),
-      fetch("/auth/network", {
-        cache: "no-store",
-        credentials: "include",
-      })
-        .then(async (res) =>
-          res.ok ? ((await res.json()) as AccountNetworkInfo) : null,
-        )
-        .catch(() => null),
+    const [netData, localResult] = await Promise.all([
+      syncAccountBoundNetwork().catch(() => undefined),
       shouldCheckLocal
         ? fetch("/api/nodes", {
             cache: "no-store",
             signal: AbortSignal.timeout(8_000),
           })
             .then(async (res) => {
-              if (res.status === 404) {
+              if (res.status === 404 || (res.ok && res.headers.get("content-type")?.includes("text/html"))) {
                 return {
                   supported: false as boolean | null,
                   available: false,
@@ -104,15 +96,17 @@ export function useNodes(onMessage: (msg: string) => void) {
               const list = (await res.json().catch(() => null)) as NodeSummary[] | null;
               if (!Array.isArray(list)) {
                 return {
-                  supported: false as boolean | null,
+                  supported: null as boolean | null,
                   available: false,
                   nodes: [] as NodeSummary[],
                   mesh: null as MeshStatusSummary | null,
                 };
               }
-              const mesh = await sessionRequest<MeshStatusSummary>(
-                "/api/mesh/status",
-              ).catch(() => null);
+              const mesh = await fetch("/api/mesh/status", {
+                signal: AbortSignal.timeout(3500),
+                cache: "no-store",
+              }).then(res => res.ok ? res.json() as Promise<MeshStatusSummary> : null)
+                .catch(() => null);
               return {
                 supported: true as boolean | null,
                 available: true,
@@ -134,13 +128,14 @@ export function useNodes(onMessage: (msg: string) => void) {
           }),
     ]);
 
-    if (mountedRef.current && netData?.networkId) {
+    if (!mountedRef.current) return [];
+    if (netData !== undefined) {
       setAccountNetwork(netData);
     }
     if (localResult.supported !== null) {
       backendCheckedRef.current = localResult.supported;
     }
-    if (mountedRef.current && localResult.mesh) {
+    if (localResult.mesh) {
       setMeshStatus(localResult.mesh);
     }
 
@@ -155,6 +150,27 @@ export function useNodes(onMessage: (msg: string) => void) {
     }
     return combined;
   }, []);
+
+  const refreshNodes = useCallback(() => {
+    if (refreshing.current) {
+      queued.current = true;
+      return refreshing.current;
+    }
+    const run = async () => {
+      try {
+        let result;
+        do {
+          queued.current = false;
+          result = await loadNodes();
+        } while (queued.current && mountedRef.current);
+        return result;
+      } finally {
+        refreshing.current = null;
+      }
+    };
+    refreshing.current = run();
+    return refreshing.current;
+  }, [loadNodes]);
 
   const addNode = useCallback(
     async (input: AddNodeInput) => {
@@ -227,7 +243,7 @@ export function useNodes(onMessage: (msg: string) => void) {
           );
         }
         await refreshNodes();
-        onMessage("已移除物理机节点");
+        onMessage(isMeshNodeId(nodeId) ? "已在本页隐藏，刷新后恢复" : "已移除物理机节点");
         return true;
       } catch (error) {
         onMessage(formatError(error));
@@ -394,6 +410,7 @@ export function useNodes(onMessage: (msg: string) => void) {
 
   useEffect(() => {
     mountedRef.current = true;
+    ensureMeshTransportHydrated();
     void refreshNodes();
     const unsub = subscribeMeshTransport(() => {
       void refreshNodes();
@@ -441,8 +458,8 @@ export function useNodes(onMessage: (msg: string) => void) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ restart: true }),
-          timeoutMs: 180_000,
-          signal: AbortSignal.timeout(180_000),
+          timeoutMs: NODE_UPDATE_TIMEOUT_MS,
+          signal: AbortSignal.timeout(NODE_UPDATE_TIMEOUT_MS),
         });
         const data = (await res.json().catch(() => ({}))) as {
           message?: string;

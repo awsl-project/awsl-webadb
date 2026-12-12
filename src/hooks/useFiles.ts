@@ -11,7 +11,7 @@ import {
 } from "../utils";
 
 export function useFiles(
-  selectedTransportId: string,
+  deviceKey: string,
   withDevice: <T>(action: (adb: AdbConnection) => Promise<T>) => Promise<T>,
   onMessage: (msg: string) => void,
 ) {
@@ -24,16 +24,16 @@ export function useFiles(
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const operationRef = useRef(0);
   const busyRef = useRef(false);
-  const deviceRef = useRef(selectedTransportId);
-  deviceRef.current = selectedTransportId;
+  const deviceRef = useRef(deviceKey);
+  deviceRef.current = deviceKey;
 
   const refreshFiles = useCallback(
     async (path = filesPath, silent = false) => {
-      if (!selectedTransportId || busyRef.current) return;
+      if (!deviceKey || busyRef.current) return;
       const id = ++operationRef.current;
       const current = () =>
         operationRef.current === id &&
-        deviceRef.current === selectedTransportId;
+        deviceRef.current === deviceKey;
       const normalizedPath = normalizeDevicePath(path);
       setFilesPending("正在读取目录");
       setFilesError("");
@@ -63,13 +63,13 @@ export function useFiles(
         if (current()) setFilesPending("");
       }
     },
-    [filesPath, selectedTransportId, withDevice, onMessage],
+    [filesPath, deviceKey, withDevice, onMessage],
   );
 
   const downloadFileEntry = useCallback(
     async (entry: AdbSync.OpenDir.Entry) => {
       if (
-        !selectedTransportId ||
+        !deviceKey ||
         busyRef.current ||
         entry.type !== LinuxFileType.File
       )
@@ -90,7 +90,7 @@ export function useFiles(
       const id = ++operationRef.current;
       const current = () =>
         operationRef.current === id &&
-        deviceRef.current === selectedTransportId;
+        deviceRef.current === deviceKey;
       setFilesPending(`正在下载 ${entry.name}`);
       setTransferProgress(0);
       let writer: FileSystemWritableFileStream | undefined;
@@ -110,8 +110,10 @@ export function useFiles(
           )) {
             if (!current()) throw new Error("设备已切换，下载已取消");
             received += chunk.byteLength;
-            if (writer) await writer.write(new Uint8Array(chunk));
-            else {
+            if (writer) {
+              await writer.write(new Uint8Array(chunk));
+              if (!current()) break;
+            } else {
               if (received > 256 * 1024 * 1024)
                 throw new Error("下载超出浏览器内存限制");
               chunks.push(new Uint8Array(chunk));
@@ -128,6 +130,7 @@ export function useFiles(
         if (writer) {
           await writer.close();
           writer = undefined;
+          if (!current()) return;
           onMessage(
             `已下载 ${entry.name} · ${formatFileSize(BigInt(received))}`,
           );
@@ -158,7 +161,7 @@ export function useFiles(
         }
       }
     },
-    [filesPath, selectedTransportId, withDevice, onMessage],
+    [filesPath, deviceKey, withDevice, onMessage],
   );
 
   const openFileEntry = useCallback(
@@ -188,7 +191,7 @@ export function useFiles(
   const uploadFiles = useCallback(
     async (source: Iterable<File> | ArrayLike<File> | null) => {
       const files = Array.from(source ?? []);
-      if (!selectedTransportId || busyRef.current || !files.length) return;
+      if (!deviceKey || busyRef.current || !files.length) return;
       if (
         files.some(
           (file) =>
@@ -205,7 +208,7 @@ export function useFiles(
       const id = ++operationRef.current;
       const current = () =>
         operationRef.current === id &&
-        deviceRef.current === selectedTransportId;
+        deviceRef.current === deviceKey;
       const total = files.reduce((sum, file) => sum + file.size, 0);
       let sent = 0;
       let completed = 0;
@@ -269,7 +272,7 @@ export function useFiles(
         }
       }
     },
-    [filesPath, selectedTransportId, withDevice, onMessage, refreshFiles],
+    [filesPath, deviceKey, withDevice, onMessage, refreshFiles],
   );
 
   useEffect(() => {
@@ -284,7 +287,7 @@ export function useFiles(
     return () => {
       operationRef.current += 1;
     };
-  }, [selectedTransportId]);
+  }, [deviceKey]);
 
   return {
     filesPath,

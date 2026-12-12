@@ -1,5 +1,6 @@
+import { DevicePrompt } from "./DevicePrompt";
 import { useEffect, useState } from "react";
-import { RefreshCw, Smartphone } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { Icon } from "@/components/Icon";
 import { Button } from "@/components/ui/button";
 import type { DeviceSnapshot } from "../types";
@@ -72,34 +73,7 @@ export function ControlsView({
     setRecentAction(label);
     onCommand(label, command);
   };
-  if (!hasDevice) {
-    return (
-      <section className="p-5 sm:p-6">
-        <div className="phone-section-card flex min-h-56 flex-col items-center justify-center gap-4 p-6 text-center">
-          <span className="grid size-12 place-items-center rounded-2xl bg-primary/15 text-primary">
-            <Smartphone className="size-6" />
-          </span>
-          <div className="space-y-1">
-            <strong className="block text-sm font-semibold">
-              控制中心等待设备
-            </strong>
-            <p className="m-0 text-xs text-muted-foreground">
-              连接设备后可直接使用系统按键、音量、通知栏和截图。
-            </p>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            className="rounded-full"
-            onClick={onConnect}
-            type="button"
-          >
-            打开设备连接
-          </Button>
-        </div>
-      </section>
-    );
-  }
+  if (!hasDevice) return <DevicePrompt description="连接后可调节音量、打开通知栏或截取屏幕。" onConnect={onConnect} />;
 
   const batteryNum = Number.parseInt(snapshot.batteryLevel, 10);
   const hasBattery = Number.isFinite(batteryNum);

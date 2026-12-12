@@ -31,6 +31,27 @@ registerRoute(
   },
 );
 
+registerRoute(
+  ({ url, sameOrigin }) => sameOrigin && /^\/assets\/server-[\w-]+\.bin$/.test(url.pathname) && !url.search,
+  async ({ request }) => {
+    const cache = await caches.open("webadb-scrcpy").catch(() => null);
+    if (!cache) return fetch(request);
+    const cached = await cache.match(request).catch(() => undefined);
+    if (cached) return cached;
+    const response = await fetch(request);
+    if (response.status === 200 && !response.redirected && !response.headers.get("content-type")?.includes("text/html")) {
+      try {
+        const previous = await cache.keys();
+        await cache.put(request, response.clone());
+        await Promise.all(previous.filter(key => key.url !== request.url).map(key => cache.delete(key)));
+      } catch {
+        // A full offline cache must not prevent an online mirror session.
+      }
+    }
+    return response;
+  },
+);
+
 // A precache install must never store a login page reached by redirect.
 addPlugins([{
   requestWillFetch: async ({ request, event }) =>

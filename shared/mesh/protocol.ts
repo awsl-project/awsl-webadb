@@ -1,3 +1,5 @@
+import { NODE_UPDATE_TIMEOUT_MS } from "../nodes";
+
 export const MAX_RELAYS = 3;
 
 export const MUX_FLAG_DATA = 0;
@@ -7,6 +9,8 @@ export const MUX_FLAG_CTRL_CHUNK = 3;
 export const MUX_FLAG_CTRL_END = 4;
 
 export const MAX_P2P_CHUNK_BYTES = 15_800;
+export const MAX_MESH_BODY_BYTES = 11 * 1024 * 1024;
+export const MAX_MESH_TIMEOUT_MS = NODE_UPDATE_TIMEOUT_MS;
 export const MAX_CTRL_REASSEMBLY_BYTES = 16 * 1024 * 1024;
 
 export const MUX_KIND_CTRL = 0;
@@ -234,4 +238,93 @@ export function relayHttpBase(relayUrl: string): string {
   const url = new URL(base);
   url.protocol = url.protocol === "wss:" ? "https:" : "http:";
   return url.toString().replace(/\/+$/, "");
+}
+
+export class ControlBuffer {
+  private chunks: Uint8Array[] = [];
+  private size = 0;
+  private unfinishedSend = false;
+  private timer?: ReturnType<typeof setTimeout>;
+
+  reset() {
+    clearTimeout(this.timer);
+    this.chunks = [];
+    this.size = 0;
+  }
+
+  accept({ flags, payload }: MuxFrame) {
+    if (flags === MUX_FLAG_DATA) {
+      this.reset();
+      return payload.byteLength <= MAX_CTRL_REASSEMBLY_BYTES ? payload : null;
+    }
+    if (flags !== MUX_FLAG_CTRL_CHUNK && flags !== MUX_FLAG_CTRL_END) return null;
+    if (!payload.byteLength || this.size + payload.byteLength > MAX_CTRL_REASSEMBLY_BYTES) {
+      this.reset();
+      return null;
+    }
+    if (flags === MUX_FLAG_CTRL_CHUNK) {
+      if (!this.size) this.timer = setTimeout(() => this.reset(), MAX_MESH_TIMEOUT_MS);
+      this.chunks.push(payload);
+      this.size += payload.byteLength;
+      return null;
+    }
+    if (!this.size) return null;
+    const result = new Uint8Array(this.size + payload.byteLength);
+    let offset = 0;
+    for (const chunk of this.chunks) {
+      result.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    result.set(payload, offset);
+    this.reset();
+    return result;
+  }
+
+  async send(
+    payload: Uint8Array,
+    write: (flag: number, bytes: Uint8Array) => Promise<void>,
+    cancelled?: () => boolean,
+  ) {
+    if (cancelled?.()) return;
+    // A failed write may have left fragments on this path. Clear them before reuse.
+    if (this.unfinishedSend) {
+      await write(MUX_FLAG_CTRL_END, new Uint8Array());
+      this.unfinishedSend = false;
+      if (cancelled?.()) return;
+    }
+    if (payload.byteLength <= MAX_P2P_CHUNK_BYTES) return write(MUX_FLAG_DATA, payload);
+    this.unfinishedSend = true;
+    for (let off = 0; off < payload.length; off += MAX_P2P_CHUNK_BYTES) {
+      if (cancelled?.()) {
+        await write(MUX_FLAG_CTRL_END, new Uint8Array());
+        break;
+      }
+      const end = off + MAX_P2P_CHUNK_BYTES;
+      await write(
+        end >= payload.length ? MUX_FLAG_CTRL_END : MUX_FLAG_CTRL_CHUNK,
+        payload.subarray(off, end),
+      );
+    }
+    this.unfinishedSend = false;
+  }
+}
+
+export async function waitForCapacity(channel: {
+  readonly readyState: number | string;
+  readonly bufferedAmount?: number;
+}, cancelled?: () => boolean) {
+  const deadline = Date.now() + 15_000;
+  while ((channel.bufferedAmount ?? 0) > 4 * 1024 * 1024) {
+    if (cancelled?.()) throw new Error("Mesh 请求已取消");
+    if (Date.now() >= deadline) throw new Error("Mesh 发送缓冲区持续拥塞");
+    if (channel.readyState !== 1 && channel.readyState !== "open") {
+      throw new Error("Mesh 通道已关闭");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 8));
+  }
+}
+
+export function meshResponse(res: { status: number; body: Uint8Array; headers: Record<string, string> }) {
+  const body = [204, 205, 304].includes(res.status) ? null : new Uint8Array(res.body);
+  return new Response(body, { status: res.status, headers: res.headers });
 }

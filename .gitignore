@@ -9,5 +9,4 @@ bin/
 *.bun-build
 .cloudflare/
 .wrangler/
-worker/package-lock.json
 worker/.env.local

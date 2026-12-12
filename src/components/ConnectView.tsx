@@ -1,8 +1,12 @@
 import { useMemo, useState } from "react";
+import { ChevronDown, Monitor, Plus, ShieldCheck, Wifi } from "lucide-react";
 import { Icon } from "@/components/Icon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { DeviceRecord } from "../types";
+import {
+  forgetBrowserNetwork, hasHiddenNodes, isMeshNodeId, restoreHiddenNodes, savedNetworkIds,
+} from "../lib/node-transport";
 import { isNetworkDevice } from "../utils";
 import { reloginHref, type DeviceConnectionError } from "../lib/device-health";
 import type {
@@ -125,6 +129,7 @@ export function ConnectView({
   // Add node form state
   const [addMode, setAddMode] = useState<"cli" | "direct">("cli");
   const [browserInvite, setBrowserInvite] = useState("");
+  const [networkError, setNetworkError] = useState("");
   const [cmdCopied, setCmdCopied] = useState(false);
   const [nodeName, setNodeName] = useState("");
   const [nodeUrl, setNodeUrl] = useState("");
@@ -171,7 +176,6 @@ export function ConnectView({
       {/* Top Bar */}
       <header className="connection-heading">
         <div>
-          <span className="apps-eyebrow">WORKBENCH · NODES & DEVICES</span>
           <h1>
             {view === "overview"
               ? "物理机与设备"
@@ -183,11 +187,11 @@ export function ConnectView({
             {view === "overview"
               ? `${nodes.length} 台物理机 · ${onlineDeviceCount} 台 Android 在线`
               : view === "add-node"
-                ? "浏览器作为纯控制台，自由接入或移除任意物理机。"
-                : "管理 Relay 中继、6 位验证码配对审批与设备吊销。"}
+                ? "选择邀请码或局域网地址连接物理机。"
+                : "管理中继、配对请求和设备授权。"}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="connection-tools">
           {view !== "overview" ? (
             <Button
               size="sm"
@@ -206,7 +210,7 @@ export function ConnectView({
                   onClick={() => setView("security")}
                   type="button"
                 >
-                  网络与安全
+                  <ShieldCheck aria-hidden="true" />网络与安全
                   {pendingKnockCount > 0 ? ` (${pendingKnockCount})` : ""}
                 </Button>
               ) : null}
@@ -216,12 +220,11 @@ export function ConnectView({
                 onClick={() => setView("add-node")}
                 type="button"
               >
-                + 添加物理机
+                <Plus aria-hidden="true" />添加物理机
               </Button>
               <Button
-                variant="unstyled"
-                size="unstyled"
-                className="ghost-button icon-only-button"
+                variant="outline"
+                size="icon"
                 onClick={onRefresh}
                 disabled={refreshing}
                 aria-label="刷新"
@@ -238,6 +241,10 @@ export function ConnectView({
         </div>
       </header>
 
+      {hasHiddenNodes() && (
+        <Button size="sm" variant="outline" onClick={restoreHiddenNodes}>恢复本页隐藏的节点</Button>
+      )}
+      {networkError && <p role="alert">{networkError}</p>}
       {/* Global Auth/Connection Error */}
       {connectionError ? (
         <div className="inline-error" role="alert">
@@ -256,15 +263,38 @@ export function ConnectView({
       {/* SUBVIEW 1: ADD NODE */}
       {view === "add-node" ? (
         <div className="space-y-5 pt-2">
+          {[...new Set([...savedNetworkIds(), ...(accountNetwork ? [accountNetwork.networkId] : [])])].map(id => {
+            const bound = id === accountNetwork?.networkId;
+            return (
+              <div key={id} className="flex flex-wrap items-center justify-between gap-2">
+                <code className="text-xs">{id}</code>
+                <Button size="sm" variant="outline" disabled={busy} onClick={async () => {
+                  const prompt = bound
+                    ? "解除此账号的网络绑定并清除此浏览器的记录？下次同步将生成新网络。"
+                    : "忘记此浏览器保存的网络及其所有节点？";
+                  if (!window.confirm(prompt)) return;
+                  setNetworkError("");
+                  try {
+                    await forgetBrowserNetwork(id, bound);
+                    onRefresh();
+                  } catch (error) {
+                    setNetworkError(String(error));
+                  }
+                }}>
+                  {bound ? "解除账号绑定" : "忘记此网络"}
+                </Button>
+              </div>
+            );
+          })}
           {hasLocalBackend ? (
-            <div className="inline-flex rounded-lg border border-border bg-muted/40 p-1">
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-muted/40 p-1">
               <Button
                 size="sm"
                 variant={addMode === "cli" ? "default" : "ghost"}
                 onClick={() => setAddMode("cli")}
                 type="button"
               >
-                通过 CLI 接入 (P2P)
+                邀请码接入
               </Button>
               <Button
                 size="sm"
@@ -272,7 +302,7 @@ export function ConnectView({
                 onClick={() => setAddMode("direct")}
                 type="button"
               >
-                局域网地址直连
+                局域网直连
               </Button>
             </div>
           ) : null}
@@ -364,7 +394,7 @@ export function ConnectView({
                         required
                       />
                     </div>
-                    <div className="flex justify-end pt-1">
+                    <div className="connect-actions">
                       <Button
                         size="sm"
                         variant="default"
@@ -430,7 +460,7 @@ export function ConnectView({
                   <Input
                     value={nodeName}
                     onChange={(e) => setNodeName(e.target.value)}
-                    placeholder="例如 Mac Mini / 测试机 1"
+                    placeholder="例如 Mac Mini"
                     autoComplete="off"
                     disabled={busy}
                     required
@@ -455,13 +485,13 @@ export function ConnectView({
                   <Input
                     value={nodeToken}
                     onChange={(e) => setNodeToken(e.target.value)}
-                    placeholder="对应目标机器的 WEBADB_NODE_TOKEN"
+                    placeholder="WEBADB_NODE_TOKEN"
                     autoComplete="off"
                     spellCheck={false}
                     disabled={busy}
                   />
                 </div>
-                <div className="flex justify-end pt-1">
+                <div className="connect-actions">
                   <Button
                     size="sm"
                     variant="default"
@@ -479,14 +509,16 @@ export function ConnectView({
 
       {/* SUBVIEW 2: MESH SECURITY & RELAY */}
       {view === "security" && meshStatus ? (
-        <div className="grid gap-4">
+        <div className="grid min-w-0 gap-4">
           {/* Identity + Invite */}
           <section className="connection-form">
             <h2>当前节点身份与邀请码</h2>
-            <p className="connection-explanation">
-              节点 ID：<code>{meshStatus.nodeId}</code> · 网络 ID：
-              <code>{meshStatus.networkId}</code>
-            </p>
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
+              <dt className="text-muted-foreground">节点 ID</dt>
+              <dd className="font-mono">{meshStatus.nodeId}</dd>
+              <dt className="text-muted-foreground">网络 ID</dt>
+              <dd className="font-mono">{meshStatus.networkId}</dd>
+            </dl>
             {meshStatus.relays.length > 0 ? (
               <div className="grid gap-1.5">
                 {meshStatus.relays.map((relay) => (
@@ -623,13 +655,13 @@ export function ConnectView({
                 await onSaveMeshRelays(urls);
               }}
             >
-              <h2>配置 Relay 中继地址（最多 3 个）</h2>
+              <h2>Relay 中继</h2>
               <label className="field">
-                <span>Relay URL（多个用逗号分隔）</span>
+                <span>中继地址（最多 3 个，用逗号分隔）</span>
                 <Input
                   value={relayInput}
                   onChange={(e) => setRelayInput(e.target.value)}
-                  placeholder="wss://awsl-webadb-relay.yourname.workers.dev"
+                  placeholder="wss://relay.example.com"
                   autoComplete="off"
                   spellCheck={false}
                   disabled={busy}
@@ -637,7 +669,7 @@ export function ConnectView({
               </label>
               <div className="connect-actions">
                 <Button variant="outline" disabled={busy} type="submit">
-                  保存 Relay
+                  保存中继
                 </Button>
               </div>
             </form>
@@ -655,7 +687,7 @@ export function ConnectView({
             >
               <h2>将本节点加入已有网络</h2>
               <label className="field">
-                <span>粘贴目标网络邀请码</span>
+                <span>网络邀请码</span>
                 <Input
                   value={joinInviteInput}
                   onChange={(e) => setJoinInviteInput(e.target.value)}
@@ -713,67 +745,35 @@ export function ConnectView({
               return (
                 <section
                   key={node.id}
-                  className="grid gap-3 rounded-2xl border border-border bg-card/70 p-4"
+                  className="node-card"
                 >
-                  {/* Host Header */}
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="grid gap-0.5">
+                  <div className="node-heading">
+                    <span className="node-glyph"><Monitor aria-hidden="true" /></span>
+                    <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <strong className="text-base">{node.name}</strong>
-                        <span
-                          className={`text-xs font-medium ${node.status === "online" ? "ok" : "warn"}`}
-                        >
+                        <strong className="truncate text-base">{node.name}</strong>
+                        <span className={`shrink-0 text-xs font-medium ${node.status === "online" ? "ok" : "warn"}`}>
                           {node.status === "online" ? "在线" : "离线"}
                         </span>
                       </div>
-                      <span className="font-mono text-xs text-muted-foreground">
+                      <p className="truncate font-mono text-xs text-muted-foreground">
                         {node.url || node.adbServer || node.id}
-                      </span>
+                      </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {node.status === "online" ? (
-                        <Button
-                          size="sm"
-                          variant={isWirelessOpen ? "default" : "outline"}
-                          disabled={busy}
-                          onClick={() => openWirelessForNode(node.id)}
-                          type="button"
-                        >
-                          + 无线手机
-                        </Button>
-                      ) : null}
-                      {node.status === "online" && onUpdateNode ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() => void onUpdateNode(node.id)}
-                          type="button"
-                        >
-                          更新节点
-                        </Button>
-                      ) : null}
-                      {onRemoveNode ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={busy}
-                          onClick={() => void onRemoveNode(node.id)}
-                          type="button"
-                        >
-                          移除
-                        </Button>
-                      ) : null}
-                    </div>
+                    {node.status === "online" && (
+                      <Button size="sm" variant={isWirelessOpen ? "default" : "outline"}
+                        disabled={busy} onClick={() => openWirelessForNode(node.id)} aria-expanded={isWirelessOpen}>
+                        <Wifi aria-hidden="true" />无线连接
+                      </Button>
+                    )}
                   </div>
-
-                  {/* Per-Channel Latency + ADB Management Bar */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/40 px-3 py-2 text-xs">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                  <details className="node-settings">
+                    <summary>
+                      <span className="flex flex-wrap gap-x-4 gap-y-1">
                       {node.channels?.map((ch) => (
                         <span
                           key={ch.id}
-                          className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 font-mono"
+                          className="inline-flex items-center gap-1.5 tabular-nums"
                           title={ch.error || ch.label}
                         >
                           <span>{ch.label}</span>
@@ -785,8 +785,14 @@ export function ConnectView({
                           </span>
                         </span>
                       ))}
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-1">
+                        管理<ChevronDown className="size-4" aria-hidden="true" />
+                      </span>
+                    </summary>
+                    <div className="node-actions">
                       {node.adb ? (
-                        <span className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 font-mono text-muted-foreground">
+                        <span className="min-w-0 flex-1 text-muted-foreground">
                           {node.adb.installed
                             ? `ADB ${node.adb.version || ""}${
                                 node.adb.source === "homebrew"
@@ -799,13 +805,11 @@ export function ConnectView({
                         </span>
                       ) : node.status === "online" ? (
                         <span className="text-muted-foreground">
-                          旧版节点（不支持远程管理 ADB）
+                          暂无 ADB 管理信息
                         </span>
                       ) : null}
-                    </div>
-
-                    {onManageNodeAdb && node.adb ? (
-                      <div className="flex flex-wrap items-center gap-1">
+                      {onManageNodeAdb && node.adb && (
+                        <>
                         {!node.adb.installed && node.adb.canInstall ? (
                           <Button
                             size="xs"
@@ -859,12 +863,41 @@ export function ConnectView({
                             }
                             type="button"
                           >
-                            卸载
+                            卸载 ADB
                           </Button>
                         ) : null}
-                      </div>
-                    ) : null}
-                  </div>
+                        </>
+                      )}
+                    </div>
+                    <div className="node-actions">
+                      {node.updateMethod === "none" || node.updateMethod === "tarball" ? (
+                        <span className="text-xs text-muted-foreground">
+                          {node.updateMethod === "none" ? "请通过原安装渠道更新" : "请用 CLI 指定更新包"}
+                        </span>
+                      ) : node.status === "online" && onUpdateNode ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => void onUpdateNode(node.id)}
+                          type="button"
+                        >
+                          更新节点
+                        </Button>
+                      ) : null}
+                      {onRemoveNode ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => void onRemoveNode(node.id)}
+                          type="button"
+                        >
+                          {isMeshNodeId(node.id) ? "本页隐藏" : "移除"}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </details>
 
                   {node.adb?.conflicts?.map((conflict) => (
                     <p key={conflict} className="text-xs text-destructive">
@@ -942,8 +975,8 @@ export function ConnectView({
                   {/* Inline Per-Host Wireless Pairing Drawer */}
                   {isWirelessOpen ? (
                     <div className="grid gap-3 rounded-xl border border-border bg-background p-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex gap-1.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex gap-1">
                           <Button
                             size="xs"
                             variant={
@@ -952,7 +985,7 @@ export function ConnectView({
                             onClick={() => setWirelessStep("connect")}
                             type="button"
                           >
-                            连接已配对设备
+                            已配对
                           </Button>
                           <Button
                             size="xs"
@@ -962,7 +995,7 @@ export function ConnectView({
                             onClick={() => setWirelessStep("pair")}
                             type="button"
                           >
-                            首次配对 (6 位码)
+                            首次配对
                           </Button>
                         </div>
                         <Button
@@ -977,7 +1010,7 @@ export function ConnectView({
 
                       {wirelessStep === "pair" ? (
                         <form
-                          className="grid gap-2.5 sm:grid-cols-[1fr_120px_auto]"
+                          className="grid grid-cols-[minmax(0,1fr)_auto] gap-2.5 sm:grid-cols-[minmax(0,1fr)_120px_auto]"
                           onSubmit={async (e) => {
                             e.preventDefault();
                             if (busy) return;
@@ -994,9 +1027,11 @@ export function ConnectView({
                           }}
                         >
                           <Input
+                            className="col-span-2 sm:col-span-1"
+                            aria-label="配对地址"
                             value={pairAddress}
                             onChange={(e) => setPairAddress(e.target.value)}
-                            placeholder="配对地址 192.168.1.88:41235"
+                            placeholder="配对地址 IP:端口"
                             disabled={busy}
                             required
                           />
@@ -1035,7 +1070,8 @@ export function ConnectView({
                           <Input
                             value={wifiAddress}
                             onChange={(e) => setWifiAddress(e.target.value)}
-                            placeholder="无线调试连接地址 192.168.1.88:37123"
+                            aria-label="无线连接地址"
+                            placeholder="连接地址 IP:端口"
                             disabled={busy}
                             required
                           />
@@ -1215,9 +1251,9 @@ export function ConnectView({
                         </div>
                       ))}
                     </div>
-                  ) : node.status === "online" ? (
+                  ) : node.status === "online" && !isWirelessOpen ? (
                     <p className="text-xs text-muted-foreground">
-                      暂无已连接的 Android 设备，插入 USB 线或点击右上角「+ 无线手机」。
+                      使用 USB 连接手机并允许调试，或选择「无线连接」。
                     </p>
                   ) : null}
                 </section>

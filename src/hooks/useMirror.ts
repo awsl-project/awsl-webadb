@@ -6,7 +6,6 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
-import { AdbScrcpyOptionsLatest } from "@yume-chan/adb-scrcpy";
 import {
   AndroidKeyCode,
   type AndroidKeyCode as AndroidKeyCodeValue,
@@ -16,10 +15,6 @@ import {
   type AndroidMotionEventAction as AndroidMotionEventActionValue,
   ScrcpyPointerId,
 } from "@yume-chan/scrcpy";
-import {
-  BitmapVideoFrameRenderer,
-  WebCodecsVideoDecoder,
-} from "@yume-chan/scrcpy-decoder-webcodecs";
 
 import type { AdbConnection, MirrorSession, MirrorViewport } from "../types";
 import {
@@ -29,7 +24,6 @@ import {
 } from "../types";
 import { getAdbClient } from "../lib/adb-client";
 import { LOCAL_NODE_ID } from "../../shared/nodes";
-import { startScrcpyServer, scrcpyServerVersion } from "../lib/scrcpy-server";
 import { ANDROID_KEYS, videoPoint, wheelScroll } from "../lib/android-input";
 import { formatError } from "../utils";
 
@@ -50,7 +44,8 @@ export function useMirror(
   relayed = false,
 ) {
   const [mirrorPending, setMirrorPending] = useState("");
-  const [mirrorRunning, setMirrorRunning] = useState(false);
+  const [activeQuality, setActiveQuality] = useState<MirrorQuality | null>(null);
+  const mirrorRunning = activeQuality !== null;
   const [mirrorStartRequested, setMirrorStartRequested] = useState(false);
   const [mirrorQuality, setMirrorQuality] = useState<MirrorQuality>(
     isCompactViewport || relayed ? "smooth" : "sharp",
@@ -63,7 +58,7 @@ export function useMirror(
       if (mirrorQuality !== "smooth") {
         qualityBeforeRelayRef.current = mirrorQuality;
         setMirrorQuality("smooth");
-        onMessage("当前走 Relay 中转通道，已自动降为流畅画质 (720p / 2.5 Mbps)");
+        onMessage("已切换至 Relay，下次启动镜像将使用流畅画质");
       }
       return;
     }
@@ -71,7 +66,7 @@ export function useMirror(
     if (restore && restore !== mirrorQuality) {
       qualityBeforeRelayRef.current = null;
       setMirrorQuality(restore);
-      onMessage("已升级为直连/P2P 通道，画质已自动恢复");
+      onMessage("已切换至直连，下次启动镜像将恢复原画质");
     }
   }, [relayed]);
   const [mirrorQualityMenuOpen, setMirrorQualityMenuOpen] = useState(false);
@@ -103,7 +98,7 @@ export function useMirror(
     clipboardSyncTokenRef.current += 1;
     activePointerIdRef.current = null;
     lastTouchPoint.current = null;
-    setMirrorRunning(false);
+    setActiveQuality(null);
     setMirrorViewport(null);
 
     if (!current) {
@@ -220,11 +215,6 @@ export function useMirror(
         if (generation !== generationRef.current)
           throw new Error("镜像启动已取消");
       };
-      if (!WebCodecsVideoDecoder.isSupported) {
-        onMessage("当前浏览器不支持 WebCodecs，无法启用 Screen Mirror。");
-        return;
-      }
-
       let adb: AdbConnection | null = null;
       let client: MirrorSession["client"] | null = null;
       let decoder: MirrorSession["decoder"] | null = null;
@@ -235,6 +225,19 @@ export function useMirror(
         await stopMirrorSession();
         assertCurrent();
         setMirrorPending("启动中");
+        const [
+          { BitmapVideoFrameRenderer, WebCodecsVideoDecoder },
+          { AdbScrcpyOptionsLatest },
+          { startScrcpyServer, scrcpyServerVersion },
+        ] = await Promise.all([
+          import("@yume-chan/scrcpy-decoder-webcodecs"),
+          import("@yume-chan/adb-scrcpy"),
+          import("../lib/scrcpy-server"),
+        ]);
+        assertCurrent();
+        if (!WebCodecsVideoDecoder.isSupported) {
+          throw new Error("当前浏览器不支持 WebCodecs，无法启用 Screen Mirror。");
+        }
 
         if (!selectedTransportId) {
           throw new Error("请先选择设备");
@@ -280,7 +283,7 @@ export function useMirror(
           width: videoStream.width || videoStream.metadata.width || 0,
           height: videoStream.height || videoStream.metadata.height || 0,
         });
-        setMirrorRunning(true);
+        setActiveQuality(mirrorQuality);
         onMessage("Screen Mirror 已连接。");
 
         abortController = new AbortController();
@@ -330,6 +333,7 @@ export function useMirror(
     [
       nodeId,
       selectedTransportId,
+      mirrorQuality,
       mirrorQualityConfig,
       onMessage,
       stopMirrorSession,
@@ -343,7 +347,7 @@ export function useMirror(
 
   const updateMirrorQuality = useCallback(
     (nextQuality: MirrorQuality) => {
-      if (nextQuality === mirrorQuality) {
+      if (nextQuality === mirrorQuality && (!activeQuality || activeQuality === nextQuality)) {
         setMirrorQualityMenuOpen(false);
         return;
       }
@@ -351,11 +355,11 @@ export function useMirror(
       qualityBeforeRelayRef.current = null;
       setMirrorQuality(nextQuality);
       setMirrorQualityMenuOpen(false);
-      if (mirrorRunning) {
+      if (activeQuality && nextQuality !== activeQuality) {
         setMirrorStartRequested(true);
       }
     },
-    [mirrorQuality, mirrorRunning],
+    [activeQuality, mirrorQuality],
   );
 
   const pressAndroidKey = useCallback(
@@ -687,12 +691,12 @@ export function useMirror(
       resumeAfterBackgroundRef.current = false;
       void stopMirrorSession();
     };
-  }, [selectedTransportId, stopMirrorSession]);
+  }, [nodeId, selectedTransportId, stopMirrorSession]);
 
   return {
     mirrorPending,
     mirrorRunning,
-    mirrorQuality,
+    mirrorQuality: activeQuality ?? mirrorQuality,
     mirrorQualityConfig,
     mirrorQualityMenuOpen,
     setMirrorQualityMenuOpen,

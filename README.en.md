@@ -225,6 +225,23 @@ Outputs taller than 1080 pixels also expose a proportional compatibility preview
 
 App sessions expire after 15 minutes without reads or actions; closing a window or using `close` releases them immediately. Camera streaming runs independently until stopped, the device disconnects or the server exits.
 
+## Multiple hosts and Mesh
+
+Open the device manager to register a LAN host with its HTTP(S) URL and token. For Mesh, join a network using its invitation. The browser starts with an encrypted Relay connection and attempts a WebRTC upgrade. If a direct connection fails, inspect the channel status and ICE candidates with `p2p-debug`.
+
+```sh
+awsl-webadb join "$INVITE"
+awsl-webadb serve --host 127.0.0.1 --port 3000
+# In another terminal
+awsl-webadb nodes -f table
+awsl-webadb devices --host-node "$NODE" -f table
+awsl-webadb p2p-debug --host-node "$NODE"
+```
+
+CLI processes sharing a data directory reuse one identity per network. Hiding a Mesh host lasts until reload. Forgetting a saved network clears the browser copy. Unbinding the console account creates a fresh network on the next sync and leaves existing hosts on the old network.
+
+Mesh HTTP requests and responses each have an 11 MiB body limit. Use a local or direct HTTP host for large CLI transfers and live microphone input. The browser's ADB stream uses a separate channel. To upgrade a standalone binary, use the original installation method. Source updates require Bun and build in a staging directory.
+
 ## Configuration and documentation
 
 The server listens locally by default. `serve` accepts `--host`, `--port`, `--adb-host`, `--adb-port`, `--ffmpeg`, `--static-dir` and `--data-dir`, plus corresponding environment variables. The default data directory is `~/.local/share/awsl-webadb`: `metadata/` is disposable cache; `favorites/` stores permanent favorites.

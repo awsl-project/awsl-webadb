@@ -8,6 +8,7 @@ const html = await readFile(new URL("index.html", root), "utf8");
 const worker = await readFile(new URL("sw.js", root), "utf8");
 const cached = [...worker.matchAll(/"url":"([^"]+)"/g)].map((match) => match[1]);
 assert.equal(cached.length, new Set(cached).size, "Duplicate precache entries");
+assert.ok(!cached.some(file => file.endsWith(".bin") || (file.endsWith(".html") && file !== "index.html")));
 assert.ok(cached.includes("index.html"), "Missing offline entry page");
 assert.ok(cached.every(file => !/^(?:api|ws)(?:\/|$)/.test(file)), "Dynamic endpoints must not be precached");
 assert.equal(manifest.display, "standalone");

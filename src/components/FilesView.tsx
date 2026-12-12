@@ -1,3 +1,4 @@
+import { DevicePrompt } from "./DevicePrompt";
 import { Checkbox } from "./ui/checkbox";
 import { NativeSelect } from "./ui/native-select";
 import { Icon } from "@/components/Icon";
@@ -72,27 +73,15 @@ export function FilesView({
     [filesEntries, query, showHidden, sort],
   );
 
-  if (!selectedDevice)
-    return (
-      <section className="utility-page">
-        <div className="feature-empty">
-          <Icon aria-hidden="true" className="ui-icon" name="folder_off" />
-          <h2>文件，触手可及</h2>
-          <p>连接 Android 设备后，浏览存储空间并下载文件到电脑。</p>
-          <Button variant="outline" onClick={onConnect} type="button">
-            连接设备
-          </Button>
-        </div>
-      </section>
-    );
+  if (!selectedDevice) return <DevicePrompt description="连接后可浏览手机存储，上传或下载文件。" onConnect={onConnect} />;
 
   return (
     <section className="utility-page files-page px-3 sm:px-5" aria-busy={busy}>
-      <div className="files-toolbar grid grid-cols-[40px_minmax(0,1fr)_40px] items-center gap-2 sm:flex">
+      <div className="files-toolbar flex items-center gap-2">
         <Button
           variant="outline"
           size="icon"
-          className="size-10 shrink-0 rounded-full"
+          className="size-10 shrink-0 rounded-xl"
           onClick={() => void onRefresh(getParentDevicePath(filesPath))}
           disabled={filesPath === "/" || busy}
           aria-label="上级目录"
@@ -102,7 +91,7 @@ export function FilesView({
           <Icon aria-hidden="true" className="ui-icon" name="arrow_upward" />
         </Button>
         <form
-          className="order-first col-span-3 flex h-10 min-w-0 items-center gap-2 rounded-full border border-input bg-muted/60 pr-1 pl-3.5 sm:order-none sm:flex-1"
+          className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-input bg-muted/60 pr-1 pl-3"
           onSubmit={(event) => {
             event.preventDefault();
             if (!busy) void onRefresh(pathInput);
@@ -135,7 +124,7 @@ export function FilesView({
         <Button
           variant="outline"
           size="icon"
-          className="size-10 shrink-0 rounded-full"
+          className="size-10 shrink-0 rounded-xl"
           onClick={() => void onRefresh()}
           disabled={busy}
           aria-label="刷新文件"
@@ -151,7 +140,7 @@ export function FilesView({
         <Button
           variant="default"
           size="sm"
-          className="h-10 justify-self-end rounded-full px-3.5"
+          className="h-10 w-10 rounded-xl px-0 sm:w-auto sm:px-3.5"
           aria-label="上传文件"
           onClick={() => setFileUploadDialogOpen(true)}
           disabled={busy}

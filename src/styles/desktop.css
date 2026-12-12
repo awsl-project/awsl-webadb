@@ -562,10 +562,6 @@ input:focus-visible {
   font-size: 21px;
 }
 
-.mobile-shell .toast-layer {
-  top: max(10px, env(safe-area-inset-top));
-}
-
 @media (max-width: 1080px) and (min-width: 761px) {
   .edition-tag {
     display: none;

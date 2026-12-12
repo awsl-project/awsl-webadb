@@ -58,7 +58,7 @@ export default defineConfig({
         ],
       },
       injectManifest: {
-        globPatterns: ["**/*.{js,css,html,ico,png,svg,bin,woff2}"],
+        globPatterns: ["index.html", "**/*.{js,css,ico,png,svg,woff2}"],
       },
     }),
   ],
@@ -66,6 +66,7 @@ export default defineConfig({
     host: process.env.HOST ?? "127.0.0.1",
     port: 5173,
     proxy: {
+      "/auth": "http://127.0.0.1:3000",
       "/api": "http://127.0.0.1:3000",
       "/ws": {
         target: "ws://127.0.0.1:3000",

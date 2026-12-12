@@ -31,6 +31,7 @@ interface Props {
   enabled: boolean;
   camera?: CameraState;
   pending: boolean;
+  onConnect: () => void;
   onCancelWebcam?: () => void;
   onStartWebcam: (aspect: CameraAspect, facingMode: string) => Promise<void>;
   onStartFile: (
@@ -62,6 +63,7 @@ export function FileCameraPanel({
   enabled,
   camera,
   pending,
+  onConnect,
   onCancelWebcam,
   onStartWebcam,
   onStartFile,
@@ -94,12 +96,12 @@ export function FileCameraPanel({
   const inputRef = useRef<HTMLInputElement>(null);
   const previewUrl = source?.url;
   const [meshFrameUrl, setMeshFrameUrl] = useState<string>("");
+  useEffect(() => () => {
+    if (meshFrameUrl) URL.revokeObjectURL(meshFrameUrl);
+  }, [meshFrameUrl]);
   useEffect(() => {
     if (!enabled || !camera?.lastFrameAt || !isMeshNodeId(nodeId)) {
-      setMeshFrameUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return "";
-      });
+      setMeshFrameUrl("");
       return;
     }
     const controller = new AbortController();
@@ -110,10 +112,7 @@ export function FileCameraPanel({
         const blob = await res.blob();
         if (controller.signal.aborted || !blob.size) return;
         const nextUrl = URL.createObjectURL(blob);
-        setMeshFrameUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return nextUrl;
-        });
+        setMeshFrameUrl(nextUrl);
       })
       .catch(() => undefined);
     return () => controller.abort();
@@ -208,15 +207,15 @@ export function FileCameraPanel({
               setError("");
             }}
           >
-            <TabsList className="w-full rounded-2xl p-1" aria-label="推流来源">
+            <TabsList className="grid h-auto! w-full grid-cols-2 gap-1 rounded-2xl p-1 min-[380px]:grid-cols-4" aria-label="推流来源">
               {sources.map(({ value, label, icon: SourceIcon }) => (
                 <TabsTrigger
-                  className="rounded-xl px-1 text-xs sm:text-sm"
+                  className="h-10 rounded-xl px-1 text-xs min-[760px]:text-sm"
                   key={value}
                   value={value}
                   disabled={pending}
                 >
-                  <SourceIcon className="hidden size-4 min-[480px]:block" />
+                  <SourceIcon className="hidden size-4 min-[840px]:block" />
                   {label}
                 </TabsTrigger>
               ))}
@@ -382,9 +381,10 @@ export function FileCameraPanel({
             </span>
           </label>
           {!running && (
-            <p className="m-0 text-xs text-muted-foreground">
-              连接设备后即可开始推流。
-            </p>
+            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              连接后即可开始推流
+              <Button variant="outline" size="sm" onClick={onConnect}>连接设备</Button>
+            </div>
           )}
           {enabled && (
             <div className="space-y-2 rounded-lg border border-border bg-muted p-3">
@@ -513,7 +513,7 @@ export function FileCameraPanel({
         <Button
           disabled={!canStart}
           onClick={start}
-          className="flex-[1.3] rounded-full px-3 sm:flex-none sm:px-5"
+          className="flex-1 rounded-xl px-2 sm:min-w-32 sm:flex-none"
         >
           {pending ? (
             <LoaderCircle className="size-4 animate-spin" />
@@ -525,7 +525,7 @@ export function FileCameraPanel({
         {enabled && camera?.managedBy === "server" && (
           <Button
             variant="outline"
-            className="flex-1 rounded-full px-3 sm:flex-none sm:px-4"
+            className="flex-1 rounded-xl px-2 sm:min-w-24 sm:flex-none"
             disabled={pending}
             onClick={() => void run(() => onPause(!camera?.paused))}
           >
@@ -539,7 +539,7 @@ export function FileCameraPanel({
         )}
         <Button
           variant="outline"
-          className="flex-1 rounded-full px-3 text-destructive hover:text-destructive sm:flex-none sm:px-4"
+          className="flex-1 rounded-xl px-2 text-destructive hover:text-destructive sm:min-w-32 sm:flex-none"
           disabled={!onCancelWebcam && (!enabled || pending)}
           onClick={onCancelWebcam ?? (() => void run(onStop))}
         >

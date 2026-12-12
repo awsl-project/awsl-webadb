@@ -13,9 +13,11 @@
     "esModuleInterop": true,
     "strict": true,
     "noEmit": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "jsx": "react-jsx",
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["src", "server", "cli", "vite.config.ts"]
+  "include": ["src", "server", "cli", "worker/index.ts", "vite.config.ts"]
 }

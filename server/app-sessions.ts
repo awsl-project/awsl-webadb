@@ -57,6 +57,7 @@ export function installAppSessions(
   type Camera = CameraState & { lastSeen: number; preview?: Buffer };
   const devices = new Map<string, Promise<Device>>();
   const sessions = new Map<string, Session>();
+  const pendingPreviews = new Map<string, Promise<string>>();
   const microphones = new Map<
     string,
     { session: Session; socket: WebSocket; shared: boolean }
@@ -995,18 +996,33 @@ export function installAppSessions(
         return;
       }
       if (operation === "screenshot" && req.method === "GET") {
+        const preview = req.query.preview === "1";
+        const revision = session.revision;
+        const key = `${session.id}:${revision}`;
+        const readFrame = () => enqueue(session.transportId, async () => {
+          if (sessions.get(session.id) !== session || session.revision !== revision)
+            throw new Error("应用会话已变更");
+          const frame = await (await device(session.transportId)).helper.request({
+            type: "displayFrame",
+            displayId: session.displayId,
+            native: !preview,
+          });
+          return typeof frame.jpeg === "string" ? frame.jpeg : "";
+        });
         let jpeg = "";
         for (let attempt = 0; attempt < 20 && !jpeg; attempt++) {
-          const frame = await enqueue(session.transportId, async () => {
-            if (sessions.get(session.id) !== session)
-              throw new Error("应用会话已关闭");
-            return (await device(session.transportId)).helper.request({
-              type: "displayFrame",
-              displayId: session.displayId,
-              native: req.query.preview !== "1",
-            });
-          });
-          jpeg = typeof frame.jpeg === "string" ? frame.jpeg : "";
+          if (res.destroyed) return;
+          if (preview) {
+            let task = pendingPreviews.get(key);
+            if (!task) {
+              task = readFrame().finally(() => pendingPreviews.delete(key));
+              pendingPreviews.set(key, task);
+            }
+            jpeg = await task;
+          } else {
+            jpeg = await readFrame();
+          }
+          if (res.destroyed) return;
           if (!jpeg) await new Promise((resolve) => setTimeout(resolve, 100));
         }
         if (!jpeg) throw new Error("应用尚未生成可读取的画面");

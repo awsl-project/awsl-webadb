@@ -53,8 +53,8 @@
   }
 
   .toast-layer {
-    right: 10px;
-    top: max(10px, env(safe-area-inset-top));
+    right: 12px;
+    top: calc(92px + env(safe-area-inset-top, 0px));
   }
 
   .toast-card {

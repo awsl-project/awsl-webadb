@@ -268,7 +268,7 @@ export class AdbServerWebSocketConnector
 
         return Promise.resolve(undefined);
       },
-      abort(reason) {
+      abort() {
         if (socket.readyState < WebSocket.CLOSING) {
           socket.close(4011, "writer aborted");
         }

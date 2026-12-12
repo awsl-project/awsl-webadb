@@ -2,11 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getAdbClient } from "../lib/adb-client";
 import { LOCAL_NODE_ID } from "../../shared/nodes";
 import { nodeFetch } from "../lib/node-transport";
-import {
-  openDeviceAudioSession,
-  playDeviceAudioWithFallback,
-  type DeviceAudioPlayer,
-} from "../lib/device-audio";
+import type { DeviceAudioPlayer } from "../lib/device-audio";
 import type { AdbConnection, MirrorSession } from "../types";
 
 export function useDeviceAudio(
@@ -87,6 +83,8 @@ export function useDeviceAudio(
       if (generation.current !== token) throw new Error("音频启动已取消");
     };
     try {
+      const { openDeviceAudioSession, playDeviceAudioWithFallback } = await import("../lib/device-audio");
+      assertCurrent();
       if (!(await lease(key, leaseId)).granted)
         throw new Error("另一个页面正在播放手机声音，请先在那里停止");
       assertCurrent();

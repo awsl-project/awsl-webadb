@@ -251,6 +251,10 @@ awsl-webadb p2p-debug --host-node <节点名>
 - `tun.route-exclude-address` 放行局域网网段与 mDNS 组播地址 `224.0.0.251/32`
 - macOS「系统设置 → 隐私与安全性 → 本地网络」确认已允许当前浏览器访问本地网络
 
+也可以在「设备连接 → 添加物理机」中选择局域网直连，填写物理机的 HTTP(S) 地址和令牌。Mesh 节点支持本页隐藏和恢复。在添加物理机页面可忘记浏览器保存的网络，或解除当前账号绑定。解绑后控制台会生成新网络，原网络中的物理机不会自动迁移。
+
+CLI 在同一数据目录内按网络复用身份，并发命令会建立独立会话。Mesh HTTP 上传和响应各限 11 MiB，大文件可用本机或 HTTP 直连。实时麦克风需要本机或 HTTP 节点。详见[开发说明](docs/development.md)。
+
 ## 配置与文档
 
 服务端默认仅监听本机。`serve` 支持 `--host`、`--port`、`--adb-host`、`--adb-port`、`--ffmpeg`、`--static-dir` 和 `--data-dir`，也兼容对应环境变量。默认数据目录为 `~/.local/share/awsl-webadb`：`metadata/` 缓存可删除，`favorites/` 是永久收藏。
