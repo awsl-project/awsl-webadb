@@ -136,10 +136,10 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
             height="24"
           />
           <span className="hidden text-xs font-semibold tracking-tight sm:inline">
-            WebADB
+            WebADB Desk
           </span>
         </Button>
-        <StatusClock />
+        {deviceName && <StatusClock />}
       </div>
 
       {camera?.enabled ? (

@@ -16,7 +16,6 @@ import {
 import { parseDeviceAddress } from "../../shared/address";
 import {
   LOCAL_NODE_ID,
-  nodeApiPath,
   normalizeNodeId,
   type NodeSummary,
 } from "../../shared/nodes";
@@ -78,7 +77,6 @@ export function useDevices(
         if (mountedRef.current) {
           setDevices([]);
           setConnectionError(null);
-          setSelection(undefined);
           setRefreshing(false);
         }
         return Promise.resolve();
@@ -111,10 +109,11 @@ export function useDevices(
               .catch(() => undefined);
           }
 
+          let localDevices: DeviceRecord[] | undefined;
           let localHealthError: DeviceConnectionError | null = null;
           if (hasLocalNode) {
             try {
-              await checkDeviceHealth();
+              localDevices = await checkDeviceHealth();
             } catch (error) {
               localHealthError =
                 error instanceof DeviceConnectionError
@@ -137,9 +136,9 @@ export function useDevices(
               if (!node.local && node.status !== "online") {
                 return [] as DeviceRecord[];
               }
-              const list = await getAdbClient(node.id).getDevices(
-                TRACKED_STATES,
-              );
+              const list = node.local && localDevices
+                ? localDevices
+                : await getAdbClient(node.id).getDevices(TRACKED_STATES);
               return list.map((device) => ({
                 ...device,
                 nodeId: node.id,
@@ -369,6 +368,8 @@ export function useDevices(
     manageConnection,
     selectedDevice,
     selectedTransportId,
+    clearNodeSelection: (id: string) =>
+      setSelection(current => current?.nodeId === id ? undefined : current),
     selectDevice,
     setSelectedTransportId,
     pendingAction,

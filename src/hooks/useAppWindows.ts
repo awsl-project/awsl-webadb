@@ -16,9 +16,9 @@ import { cameraStopRequested, startBrowserCamera } from "../lib/browser-camera";
 import { streamBrowserMicrophone } from "../lib/browser-microphone";
 import { createAppSessionsClient, sessionRequest } from "../lib/app-sessions";
 import { isMeshNodeId, nodeFetch } from "../lib/node-transport";
+import { MAX_MESH_BODY_BYTES } from "../../shared/mesh/protocol";
 import { LOCAL_NODE_ID, nodeApiPath } from "../../shared/nodes";
 import type {
-  AppSessionState,
   CameraState,
   SessionSnapshot,
 } from "../../shared/sessions";
@@ -57,6 +57,7 @@ export function useAppWindows(
   nodeId = LOCAL_NODE_ID,
 ) {
   const appSessions = useMemo(() => createAppSessionsClient(nodeId), [nodeId]);
+  const refreshSnapshot = useRef<(() => void) | null>(null);
   const [windows, setWindows] = useState<AppWindow[]>([]);
   const [activeId, setActiveId] = useState("");
   const [camera, setCamera] = useState<CameraState>();
@@ -84,7 +85,7 @@ export function useAppWindows(
       window.removeEventListener("pagehide", stop);
       stop();
     };
-  }, [transportId]);
+  }, [nodeId, transportId]);
   const windowsRef = useRef(windows);
   windowsRef.current = windows;
   const appsRef = useRef(apps);
@@ -244,29 +245,43 @@ export function useAppWindows(
   );
   useEffect(() => {
     let active = true;
+    lastProducer.current = "";
+    windowsRef.current = [];
     setWindows([]);
     setCamera(undefined);
     setActiveId("");
+    if (!transportId) return;
     if (isMeshNodeId(nodeId)) {
-      const poll = () => {
-        if (!active || document.hidden) return;
-        void appSessions
-          .snapshot()
-          .then((snap) => {
-            if (active) applySnapshot(snap);
-          })
-          .catch(() => undefined);
+      let pending = false;
+      let again = false;
+      const poll = async () => {
+        if (!active || document.hidden || pending) return;
+        pending = true;
+        try {
+          const snap = await appSessions.snapshot();
+          if (active && !again) applySnapshot(snap);
+        } catch {
+          // Retry on the next poll.
+        } finally {
+          pending = false;
+          if (again) {
+            again = false;
+            void poll();
+          }
+        }
       };
-      poll();
+      refreshSnapshot.current = () => {
+        if (pending) again = true;
+        else void poll();
+      };
+      void poll();
       const timer = window.setInterval(poll, 2500);
+      document.addEventListener("visibilitychange", poll);
       return () => {
         active = false;
+        refreshSnapshot.current = null;
         window.clearInterval(timer);
-      };
-    }
-    if (!transportId) {
-      return () => {
-        active = false;
+        document.removeEventListener("visibilitychange", poll);
       };
     }
     const events = new EventSource(nodeApiPath(nodeId, "/api/app-events"));
@@ -364,7 +379,7 @@ export function useAppWindows(
   );
   const update = useCallback(
     (id: string, body: object) => {
-      void appSessions.update(id, body).catch(report);
+      void appSessions.update(id, body).then(() => refreshSnapshot.current?.()).catch(report);
     },
     [appSessions, report],
   );
@@ -402,6 +417,7 @@ export function useAppWindows(
           userId: app.userId,
           cameraTest,
         })
+        .then(() => refreshSnapshot.current?.())
         .catch(report);
     },
     [appSessions, transportId, onMessage, report],
@@ -416,7 +432,7 @@ export function useAppWindows(
           : capture.id === id)
       )
         stopMicrophone();
-      void appSessions.close(id).catch(report);
+      void appSessions.close(id).then(() => refreshSnapshot.current?.()).catch(report);
     },
     [appSessions, report, stopMicrophone],
   );
@@ -705,7 +721,7 @@ export function useAppWindows(
   const startCameraFile = useCallback(
     (file: File, kind: "image" | "video", aspect: CameraAspect) =>
       cameraOperation(async () => {
-        if (isMeshNodeId(nodeId) && file.size > 11 * 1024 * 1024) {
+        if (isMeshNodeId(nodeId) && file.size > MAX_MESH_BODY_BYTES) {
           throw new Error(
             "通过 Mesh 隧道上传的相机媒体文件不能超过 11 MiB，请压缩文件或改用媒体 URL",
           );

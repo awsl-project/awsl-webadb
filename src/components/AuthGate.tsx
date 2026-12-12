@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import QRCode from "qrcode";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { fromBase64Url, toBase64Url } from "../../shared/mesh/crypto";
@@ -217,6 +216,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         message?: string;
       };
       if (!res.ok) throw new Error(data.message || "无法生成 2FA 密钥");
+      const { default: QRCode } = await import("qrcode");
       const qrDataUrl = await QRCode.toDataURL(data.otpauthUrl, {
         width: 200,
         margin: 2,

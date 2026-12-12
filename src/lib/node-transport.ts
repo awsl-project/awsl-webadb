@@ -10,6 +10,7 @@ import {
   type NodeChannelLatency,
   type NodeSummary,
 } from "../../shared/nodes";
+import { MAX_MESH_BODY_BYTES, meshResponse } from "../../shared/mesh/protocol";
 import { MeshTunnelClient } from "./mesh/client";
 
 const MESH_INVITES_STORAGE = "webadb.mesh.invites.v1";
@@ -41,6 +42,7 @@ interface ActiveMeshNetwork {
   inviteToken: string;
   invite: InvitePayload;
   client: MeshTunnelClient;
+  saved: boolean;
   connected: boolean;
   error?: string;
   retryTimer?: ReturnType<typeof setTimeout>;
@@ -100,7 +102,7 @@ function loadSavedInvites(): string[] {
 
 function persistSavedInvites() {
   try {
-    const tokens = [...networks.values()].map((n) => n.inviteToken);
+    const tokens = [...networks.values()].filter(n => n.saved).map(n => n.inviteToken);
     localStorage.setItem(MESH_INVITES_STORAGE, JSON.stringify(tokens));
   } catch {}
 }
@@ -143,7 +145,7 @@ function scheduleInitialConnectRetry(entry: ActiveMeshNetwork) {
   }, delay);
 }
 
-async function connectNetwork(inviteToken: string, invite: InvitePayload) {
+async function connectNetwork(inviteToken: string, invite: InvitePayload, saved = false) {
   const existing = networks.get(invite.networkId);
   if (existing) {
     if (existing.retryTimer) {
@@ -165,6 +167,7 @@ async function connectNetwork(inviteToken: string, invite: InvitePayload) {
     inviteToken,
     invite,
     client,
+    saved: saved || !!existing?.saved,
     connected: false,
     retryAttempt: 0,
   };
@@ -199,41 +202,44 @@ export function ensureMeshTransportHydrated() {
   for (const token of loadSavedInvites()) {
     const invite = decodeInviteToken(token);
     if (invite) {
-      void connectNetwork(token, invite);
+      void connectNetwork(token, invite, true);
     }
   }
 }
 
-let accountSyncPromise: Promise<void> | null = null;
+export interface AccountNetworkInfo {
+  networkId: string;
+  relays: string[];
+  inviteToken: string | null;
+}
+
 let disconnectEpoch = 0;
-export async function syncAccountBoundNetwork(): Promise<void> {
-  if (accountSyncPromise) return accountSyncPromise;
-  const startEpoch = disconnectEpoch;
-  accountSyncPromise = (async () => {
-    try {
-      const res = await fetch("/auth/network", {
-        cache: "no-store",
-        credentials: "include",
-      });
-      if (!res.ok || disconnectEpoch !== startEpoch) return;
-      const data = (await res.json()) as {
-        networkId?: string;
-        inviteToken?: string | null;
-      };
-      if (disconnectEpoch !== startEpoch) return;
-      if (!data.inviteToken || !data.networkId) return;
-      const existing = networks.get(data.networkId);
-      if (existing && existing.inviteToken === data.inviteToken) return;
-      const invite = decodeInviteToken(data.inviteToken);
-      if (!invite || disconnectEpoch !== startEpoch) return;
-      await connectNetwork(data.inviteToken, invite);
-    } catch {}
-  })();
-  try {
-    await accountSyncPromise;
-  } finally {
-    accountSyncPromise = null;
+let accountSupported = true;
+
+export async function syncAccountBoundNetwork() {
+  if (!accountSupported) return null;
+  const epoch = disconnectEpoch;
+  const res = await fetch("/auth/network", {
+    cache: "no-store",
+    credentials: "include",
+    signal: AbortSignal.timeout(4000),
+  });
+  if (res.status === 404) accountSupported = false;
+  if (!accountSupported || res.status === 401 || epoch !== disconnectEpoch) return null;
+  if (!res.ok) throw new Error("读取账号网络失败");
+  const data = (await res.json()) as AccountNetworkInfo;
+  if (!data?.networkId || epoch !== disconnectEpoch) return null;
+  for (const [id, net] of networks) {
+    if (id === data.networkId || net.saved) continue;
+    clearTimeout(net.retryTimer);
+    networks.delete(id);
+    net.client.close();
   }
+  if (data.inviteToken && networks.get(data.networkId)?.inviteToken !== data.inviteToken) {
+    const invite = decodeInviteToken(data.inviteToken);
+    if (invite) void connectNetwork(data.inviteToken, invite);
+  }
+  return data;
 }
 
 export async function addBrowserMeshInvite(rawToken: string) {
@@ -247,7 +253,7 @@ export async function addBrowserMeshInvite(rawToken: string) {
   for (const hiddenId of [...hiddenMeshNodes]) {
     if (hiddenId.startsWith(prefix)) hiddenMeshNodes.delete(hiddenId);
   }
-  const entry = await connectNetwork(trimmed, invite);
+  const entry = await connectNetwork(trimmed, invite, true);
   persistSavedInvites();
   // Persist to account when Console Auth is active and surface binding status explicitly
   let accountBound: boolean | null = null;
@@ -258,6 +264,7 @@ export async function addBrowserMeshInvite(rawToken: string) {
       headers: { "Content-Type": "application/json" },
       credentials: "include",
       body: JSON.stringify({ invite: trimmed }),
+      signal: AbortSignal.timeout(8000),
     });
     if (res.status === 404) {
       accountBound = null;
@@ -285,30 +292,52 @@ export function disconnectAllBrowserMeshNetworks() {
     net.client.close();
   }
   networks.clear();
-  emitChange();
+  hiddenMeshNodes.clear();
+  p2pRetryAfter.clear();
+  hydrated = false;
 }
 
 export function removeBrowserMeshNode(nodeId: string): boolean {
   const parsed = parseMeshNodeId(nodeId);
   if (!parsed) return false;
   hiddenMeshNodes.add(nodeId);
-  const net = networks.get(parsed.networkId);
-  if (net) {
-    const remaining = net.client
-      .listOnlineNodes()
-      .filter((p) => !hiddenMeshNodes.has(toMeshNodeId(parsed.networkId, p.peerId)));
-    if (remaining.length === 0) {
-      if (net.retryTimer) {
-        clearTimeout(net.retryTimer);
-        net.retryTimer = undefined;
-      }
-      net.client.close();
-      networks.delete(parsed.networkId);
-      persistSavedInvites();
-    }
-  }
   emitChange();
   return true;
+}
+
+export function restoreHiddenNodes() {
+  hiddenMeshNodes.clear();
+  emitChange();
+}
+
+export function savedNetworkIds() {
+  return [...networks.values()].filter(n => n.saved).map(n => n.invite.networkId);
+}
+
+export function hasHiddenNodes() {
+  return hiddenMeshNodes.size > 0;
+}
+
+export async function forgetBrowserNetwork(networkId: string, unbind: boolean) {
+  if (unbind) {
+    const res = await fetch("/auth/network", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ networkId }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new Error("解除账号绑定失败，请刷新后重试");
+  }
+  disconnectEpoch++;
+  const net = networks.get(networkId);
+  clearTimeout(net?.retryTimer);
+  net?.client.close();
+  networks.delete(networkId);
+  persistSavedInvites();
+  for (const id of hiddenMeshNodes) {
+    if (parseMeshNodeId(id)?.networkId === networkId) hiddenMeshNodes.delete(id);
+  }
+  emitChange();
 }
 
 export function getMeshClientForNode(nodeId: string): {
@@ -362,6 +391,7 @@ export async function listBrowserMeshNodes(): Promise<NodeSummary[]> {
             adbServer?: string;
             versionHex?: string;
             deviceCount?: number;
+            updateMethod?: NodeSummary["updateMethod"];
             adb?: AdbEnvironmentInfo;
             message?: string;
           } | null = null;
@@ -369,7 +399,10 @@ export async function listBrowserMeshNodes(): Promise<NodeSummary[]> {
           let errMsg: string | undefined;
 
           try {
-            const res = await net.client.request(peer.peerId, "/api/health");
+            const res = await net.client.request(peer.peerId, "/api/health", {
+              timeoutMs: 3500,
+              signal: AbortSignal.timeout(4000),
+            });
             httpLatencyMs = Date.now() - started;
             healthData = res.json();
             if (res.status >= 500 && !healthData) {
@@ -422,6 +455,7 @@ export async function listBrowserMeshNodes(): Promise<NodeSummary[]> {
             adbServer: healthData?.adbServer,
             versionHex: healthData?.versionHex,
             deviceCount: healthData?.deviceCount,
+            updateMethod: healthData?.updateMethod,
             latencyMs:
               metrics?.activePath === "p2p"
                 ? (metrics.p2pRttMs ?? httpLatencyMs)
@@ -464,6 +498,7 @@ export async function nodeFetch(
     } else if (init?.body instanceof ArrayBuffer) {
       body = new Uint8Array(init.body);
     } else if (typeof Blob !== "undefined" && init?.body instanceof Blob) {
+      if (init.body.size > MAX_MESH_BODY_BYTES) throw new Error("Mesh 上传不能超过 11 MiB");
       body = new Uint8Array(await init.body.arrayBuffer());
     }
     const res = await found.client.request(found.peerId, apiPath, {
@@ -473,20 +508,7 @@ export async function nodeFetch(
       timeoutMs: init?.timeoutMs,
       signal: init?.signal ?? undefined,
     });
-    const isNullBodyStatus =
-      res.status === 204 || res.status === 205 || res.status === 304;
-    if (isNullBodyStatus) {
-      return new Response(null, {
-        status: res.status,
-        headers: res.headers,
-      });
-    }
-    const bodyCopy = new Uint8Array(new ArrayBuffer(res.body.byteLength));
-    bodyCopy.set(res.body);
-    return new Response(bodyCopy, {
-      status: res.status,
-      headers: res.headers,
-    });
+    return meshResponse(res);
   }
   return fetch(nodeApiPath(id === LOCAL_NODE_ID ? undefined : id, apiPath), init);
 }

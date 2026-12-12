@@ -92,17 +92,6 @@
   color: var(--oh-accent-text);
   flex-shrink: 0;
 }
-.connection-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  margin-bottom: 24px;
-}
-.connection-heading h1 {
-  font-size: 24px;
-  margin: 8px 0;
-  letter-spacing: -0.7px;
-}
 .connection-heading p,
 .connection-explanation {
   color: var(--oh-muted);
@@ -170,14 +159,6 @@
   display: grid;
   gap: 16px;
   padding: 20px;
-}
-.connect-actions {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-}
-.connect-actions button {
-  font-size: 12px;
 }
 .files-page {
   display: flex;
@@ -325,9 +306,6 @@ button:disabled {
   }
 }
 @media (max-width: 900px) {
-  .connection-heading h1 {
-    font-size: 21px;
-  }
   .connect-page {
     padding: 20px 16px;
   }

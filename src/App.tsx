@@ -1,4 +1,6 @@
 import { appKey, appLabel } from "../shared/apps";
+import { DevicePrompt } from "./components/DevicePrompt";
+import { LakeWallpaper } from "./components/LakeWallpaper";
 import { Icon } from "@/components/Icon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,7 +26,7 @@ import {
   normalizeNodeId,
   scopedDeviceKey,
 } from "../shared/nodes";
-import { isMeshNodeRelayed, nodeFetch } from "./lib/node-transport";
+import { isMeshNodeId, isMeshNodeRelayed, nodeFetch } from "./lib/node-transport";
 import { useMirror } from "./hooks/useMirror";
 import { useFullscreen } from "./hooks/useFullscreen";
 import { useFiles } from "./hooks/useFiles";
@@ -344,7 +346,7 @@ export default function App() {
     selectedNodeRelayed,
   );
   const files = useFiles(
-    devicesHook.selectedTransportId,
+    devicesHook.selectedTransportId ? `${selectedNodeId}:${devicesHook.selectedTransportId}` : "",
     devicesHook.withDevice,
     showMessage,
   );
@@ -615,7 +617,7 @@ export default function App() {
   );
 
   const selectedDeviceName =
-    devicesHook.selectedDevice?.model ?? devicesHook.selectedDevice?.serial;
+    devicesHook.selectedDevice?.model || devicesHook.selectedDevice?.serial;
   const defaultDesktopApps = useMemo(
     () => getDefaultDesktopApps(apps.apps),
     [apps.apps],
@@ -638,7 +640,9 @@ export default function App() {
     currentDesktopPackages,
   ]);
 
-  const mirrorContent = (
+  const mirrorContent = !devicesHook.selectedDevice ? (
+    <DevicePrompt description="连接后可查看手机画面，使用鼠标和键盘操控手机。" onConnect={() => focusWindow("connect")} />
+  ) : (
     <div className="mirror-window-layout">
       <aside className="screen-sidebar">
         <Suspense fallback={null}>
@@ -843,7 +847,10 @@ export default function App() {
         }}
         onRemoveNode={async (nodeId) => {
           const removed = await nodesHook.removeNode(nodeId);
-          if (removed) void devicesHook.refreshDevices(true);
+          if (removed) {
+            devicesHook.clearNodeSelection(nodeId);
+            void devicesHook.refreshDevices(true);
+          }
           return removed;
         }}
         remembered={devicesHook.remembered}
@@ -931,7 +938,7 @@ export default function App() {
           "phone-sheet-dialog flex min-h-0 flex-col gap-0 overflow-hidden p-0",
           isMobileLayout
             ? "phone-sheet-mobile inset-x-0 top-[max(14px,env(safe-area-inset-top))] bottom-0 h-auto max-h-none w-full max-w-none translate-x-0 translate-y-0 rounded-t-[28px] rounded-b-none border-x-0 border-b-0 sm:max-w-none"
-            : activePanel === "apps"
+            : activePanel === "apps" && devicesHook.selectedDevice
               ? "h-[min(800px,calc(var(--app-viewport-height,100dvh)-4rem))] w-[calc(100%-3rem)] max-w-5xl rounded-3xl sm:max-w-5xl"
               : activePanel === "camera"
                 ? "max-h-[min(780px,calc(var(--app-viewport-height,100dvh)-3rem))] w-[calc(100%-3rem)] max-w-[820px] rounded-3xl sm:max-w-[820px]"
@@ -1030,6 +1037,7 @@ export default function App() {
         >
           {activePanel === "camera" ? (
             <FileCameraPanel
+              onConnect={() => focusWindow("connect")}
               nodeId={selectedNodeId}
               running={Boolean(devicesHook.selectedTransportId)}
               enabled={appWindows.cameraEnabled}
@@ -1149,10 +1157,11 @@ export default function App() {
               variant="unstyled"
               size="unstyled"
               className={appWindow.microphone === "active" ? "active" : ""}
+              disabled={isMeshNodeId(selectedNodeId)}
               onClick={() => appWindows.toggleMicrophone(appWindow.id)}
               aria-label={`${appLabel(appWindow.app)}的本机麦克风`}
               aria-pressed={appWindow.microphone === "active"}
-              title={appWindow.microphone === "active"
+              title={isMeshNodeId(selectedNodeId) ? "Mesh 暂不支持实时麦克风，请使用本机或 HTTP 节点" : appWindow.microphone === "active"
                 ? "关闭本机麦克风"
                 : appWindow.microphone === "pending" ? "取消连接麦克风" : "开启本机麦克风"}
               type="button"
@@ -1324,6 +1333,7 @@ export default function App() {
       }}
     >
       <section className="desktop-workspace dex-desktop">
+        {desktopPreferences.wallpaper === "ocean" && <LakeWallpaper />}
         <PhoneStatusBar
           deviceName={selectedDeviceName ?? undefined}
           snapshot={controls.snapshot}

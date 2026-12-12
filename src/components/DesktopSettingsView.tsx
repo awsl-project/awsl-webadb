@@ -26,9 +26,9 @@ const WALLPAPERS: ReadonlyArray<{
 }> = [
   {
     id: "ocean",
-    label: "极光蓝海",
+    label: "湖光山色",
     preview:
-      "radial-gradient(circle at 20% 20%, rgba(56,189,248,.65), transparent 55%), linear-gradient(145deg, #0b1629, #1d4ed8 58%, #0f172a)",
+      "radial-gradient(circle at 73% 44%, #fff7d4 7%, transparent 8%), linear-gradient(#83c4de, #ffe8c9 55%, #78b4bd 56%, #123e52)",
   },
   {
     id: "mist",
@@ -57,7 +57,7 @@ const WALLPAPERS: ReadonlyArray<{
 ];
 
 const THEMES = [
-  { id: "system", label: "跟随系统", icon: "contrast" },
+  { id: "system", label: "自动", icon: "contrast" },
   { id: "dark", label: "深色", icon: "dark_mode" },
   { id: "light", label: "浅色", icon: "light_mode" },
 ] as const;
@@ -69,18 +69,6 @@ export function DesktopSettingsView({
 }: DesktopSettingsViewProps) {
   return (
     <section className="space-y-4 p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6">
-      <div className="flex justify-end">
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 rounded-full px-3 text-xs"
-          onClick={onReset}
-        >
-          <RotateCcw className="size-3.5" />
-          恢复全部桌面设置
-        </Button>
-      </div>
-
       <section className="phone-section-card space-y-3 p-4" aria-label="外观主题">
         <h2 className="m-0 text-sm font-semibold">外观主题</h2>
         <ToggleGroup
@@ -102,7 +90,7 @@ export function DesktopSettingsView({
             <ToggleGroupItem
               key={theme.id}
               value={theme.id}
-              className="h-11 gap-2 rounded-xl px-2 text-xs"
+              className="h-11 gap-1.5 rounded-xl px-1 text-xs"
             >
               <Icon name={theme.icon} className="text-base" />
               {theme.label}
@@ -121,7 +109,7 @@ export function DesktopSettingsView({
               onChange({ ...preferences, wallpaper: value as WallpaperId });
           }}
           aria-label="桌面壁纸"
-          className="grid w-full grid-cols-2 gap-2.5 sm:grid-cols-3"
+          className="grid w-full grid-cols-2 gap-2.5 sm:grid-cols-5"
         >
           {WALLPAPERS.map((wallpaper) => {
             const active = preferences.wallpaper === wallpaper.id;
@@ -129,7 +117,7 @@ export function DesktopSettingsView({
               <ToggleGroupItem
                 key={wallpaper.id}
                 value={wallpaper.id}
-                className="phone-wallpaper-card h-auto flex-col p-2 hover:bg-transparent data-[state=on]:bg-transparent"
+                className="phone-wallpaper-card h-auto first:col-span-2 sm:first:col-span-1 flex-col p-2 hover:bg-transparent data-[state=on]:bg-transparent"
               >
                 <span
                   className="phone-wallpaper-thumb"
@@ -173,7 +161,7 @@ export function DesktopSettingsView({
             <ToggleGroupItem
               key={size}
               value={size}
-              className="h-10 rounded-xl text-xs"
+              className="h-11 rounded-xl text-xs"
             >
               {{ compact: "紧凑", standard: "标准", large: "大图标" }[size]}
             </ToggleGroupItem>
@@ -195,6 +183,10 @@ export function DesktopSettingsView({
           }
         />
       </label>
+      <Button variant="outline" className="w-full rounded-xl" onClick={onReset}>
+        <RotateCcw className="size-4" />
+        恢复默认设置
+      </Button>
     </section>
   );
 }

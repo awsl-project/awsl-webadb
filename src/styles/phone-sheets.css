@@ -75,8 +75,8 @@
 .phone-sheet-close {
   display: inline-grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
   border-radius: 999px;
   border: 1px solid var(--oh-line);
   background: color-mix(in srgb, var(--oh-panel-high) 55%, transparent);
@@ -256,7 +256,7 @@
 .phone-wallpaper-thumb {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 10;
+  height: clamp(76px, 11vh, 96px);
   border-radius: 12px;
   overflow: hidden;
   display: flex;
@@ -285,4 +285,172 @@
   .app-shell .desktop-window.active {
     border-radius: 0;
   }
+}
+
+.device-prompt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: min(320px, 65dvh);
+  padding: 32px 24px;
+  text-align: center;
+  color: var(--oh-text);
+  background: var(--oh-panel);
+  overflow-y: auto;
+}
+
+.device-prompt p {
+  max-width: 24em;
+}
+
+.connection-heading,
+.connection-tools,
+.node-actions,
+.node-settings summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.connection-heading {
+  justify-content: space-between;
+  margin-bottom: 20px;
+  gap: 16px;
+}
+
+.connection-heading h1 {
+  font-size: 20px;
+  line-height: 1.4;
+  font-weight: 650;
+  margin: 0 0 4px;
+}
+
+.connection-tools {
+  flex-shrink: 0;
+}
+
+.connect-page {
+  container-type: inline-size;
+  min-height: 100%;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+
+.connect-page :is(.node-card, .connection-form) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--oh-line);
+  border-radius: 18px;
+  background: var(--oh-panel);
+}
+
+.connect-page [data-slot="button"] {
+  border-radius: 11px;
+}
+
+.connect-page [data-size="xs"] {
+  min-height: 36px;
+  padding-inline: 10px;
+}
+
+.connect-page input {
+  min-width: 0;
+  height: 44px;
+  border-radius: 11px;
+}
+
+.connection-form h2 {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.connection-form .field {
+  gap: 8px;
+}
+
+.connect-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.connect-actions button {
+  min-width: 112px;
+}
+
+.node-heading {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+}
+
+.node-glyph {
+  display: grid;
+  place-items: center;
+  height: 42px;
+  border-radius: 13px;
+  color: var(--oh-blue);
+  background: var(--primary-soft);
+}
+
+.node-glyph svg { width: 21px; }
+.node-heading p { margin: 3px 0 0; }
+
+.node-settings {
+  background: color-mix(in srgb, var(--oh-muted) 7%, transparent);
+  border-radius: 12px;
+  font-size: 12px;
+}
+
+.node-settings summary,
+.node-actions {
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 8px 12px;
+}
+
+.node-settings summary {
+  cursor: pointer;
+  color: var(--oh-muted);
+  list-style: none;
+}
+
+.node-settings summary::-webkit-details-marker { display: none; }
+.node-settings[open] summary svg { transform: rotate(180deg); }
+.node-actions { border-top: 1px solid var(--oh-line); flex-wrap: wrap; }
+.node-actions:empty { display: none; }
+.node-settings summary > span:last-child { color: var(--oh-accent-text); }
+.node-actions button:last-child { margin-left: auto; }
+
+@container (max-width: 530px) {
+  .connection-heading {
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .connection-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px;
+    width: 100%;
+  }
+  .connection-tools > :only-child { grid-column: 1 / -1; }
+  .connection-tools > :first-child:nth-last-child(2) { grid-column: span 2; }
+  .connection-tools [data-slot="button"] { padding: 0; gap: 5px; font-size: 13px; }
+  .connect-page :is(.node-card, .connection-form) { padding: 14px; }
+  .node-heading { gap: 8px; grid-template-columns: 36px minmax(0, 1fr) auto; }
+  .node-glyph { height: 36px; }
+  .node-heading button { padding-inline: 10px; font-size: 13px; gap: 6px; }
+  .connect-actions button { width: 100%; }
+}
+
+@container (max-width: 310px) {
+  .connection-tools button:not([data-size="icon"]) > svg, .node-glyph { display: none; }
+  .node-heading { grid-template-columns: minmax(0, 1fr) auto; }
 }

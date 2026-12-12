@@ -1,3 +1,4 @@
+import type { DeviceRecord } from "../types";
 import { RELOGIN_PARAM } from "../../shared/pwa";
 
 export const reloginHref = `/?${RELOGIN_PARAM}=1`;
@@ -11,7 +12,7 @@ export class DeviceConnectionError extends Error {
 export async function checkDeviceHealth() {
   let response: Response;
   try {
-    response = await fetch("/api/health", {
+    response = await fetch("/api/health?devices=1", {
       cache: "no-store",
       redirect: "manual",
       signal: AbortSignal.timeout(8_000),
@@ -39,4 +40,8 @@ export async function checkDeviceHealth() {
         : "后端连接失败，请检查服务与 ADB server",
     );
   }
+  if (!Array.isArray(data.devices)) return undefined;
+  return data.devices.map((item: DeviceRecord) => ({
+    ...item, transportId: BigInt(item.transportId),
+  })) as DeviceRecord[];
 }
