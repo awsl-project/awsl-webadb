@@ -280,7 +280,7 @@ test("phone desktop home renders status bar, widgets, app tiles and floating doc
   );
   expect(homeHtml).toContain('aria-label="手机桌面"');
   expect(homeHtml).toContain('aria-label="打开Chrome"');
-  expect(homeHtml).toContain('aria-label="添加应用到桌面"');
+  expect(homeHtml).toContain('aria-label="整理"');
   expect(homeHtml).not.toContain("phone-device-card");
 
   const dockHtml = renderToStaticMarkup(

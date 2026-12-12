@@ -204,6 +204,7 @@ export default function App() {
   const [panels, setPanels] = useState<Panel[]>([]);
   const activePanel = panels.at(-1);
   const launcherOpen = activePanel === "apps";
+  const [addingApps, setAddingApps] = useState(false);
   const [desktopPreference, setDesktopPreference] = useState<{
     deviceId: string;
     packages: string[] | null;
@@ -440,6 +441,7 @@ export default function App() {
 
   const openTool = useCallback(
     (id: WorkspaceTool, toggle = false) => {
+      setAddingApps(false);
       if (id !== "files" && id !== "mirror") {
         setPanels(current => {
           if (toggle && current.at(-1) === id) return [];
@@ -703,6 +705,7 @@ export default function App() {
       <AppsView
         key={deviceKey}
         memory={session.drawer}
+        startEditing={addingApps}
         autoFocus={!isCompactViewport}
         apps={apps.apps}
         pending={apps.appsPending}
@@ -1177,6 +1180,10 @@ export default function App() {
           onSearchActiveChange={setHomeSearchActive}
           onOpen={focusWindow}
           onLaunch={handleLaunchApp}
+          onAddApp={() => {
+            openTool("apps");
+            setAddingApps(true);
+          }}
           onRemoveApp={(key) => void handleToggleDesktop(key)}
           onReorderApps={handleReorderDesktop}
         />

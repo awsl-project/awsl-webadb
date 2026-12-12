@@ -23,6 +23,7 @@ interface AppsViewProps {
   runningPackages: Set<string>;
   onRefresh: () => void;
   memory?: ListMemory;
+  startEditing?: boolean;
   onLaunch: (app: LauncherApp) => void;
   onConnect: () => void;
   desktopPackages: Set<string>;
@@ -38,12 +39,13 @@ export function AppsView({
   runningPackages,
   onRefresh,
   memory,
+  startEditing = false,
   onLaunch,
   onConnect,
   desktopPackages,
   onToggleDesktop,
 }: AppsViewProps) {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(startEditing);
   const [query, setQuery] = useState(memory?.query ?? "");
   const [filter, setFilter] = useState(memory?.filter ?? "all");
   useLayoutEffect(() => {

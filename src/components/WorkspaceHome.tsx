@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowRight, Check, Grid2X2, Minus, Plus, Search, Smartphone, X } from "lucide-react";
+import { ArrowRight, Check, Minus, Pencil, Plus, Search, Smartphone, X } from "lucide-react";
 import { LauncherIcon, launcherKey, launcherLabel, launcherDetail, type LauncherApp } from "./Launcher";
 import type { PanelView } from "../types";
 import { Loading } from "./ui/loading";
@@ -23,6 +23,7 @@ interface Props {
   onSearchActiveChange?: (active: boolean) => void;
   onOpen: (view: PanelView) => void;
   onLaunch: (app: LauncherApp) => void;
+  onAddApp: () => void;
   onRemoveApp?: (packageKey: string) => void;
   onReorderApps?: (orderedKeys: string[]) => void;
 }
@@ -69,6 +70,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
   onSearchActiveChange,
   onOpen,
   onLaunch,
+  onAddApp,
   onRemoveApp,
   onReorderApps,
 }: Props) {
@@ -238,7 +240,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
 
         <div
           ref={searchBoxRef}
-          className="relative z-10"
+          className="home-search relative z-10"
           onBlur={event => {
             if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setSearchFocused(false);
           }}
@@ -312,15 +314,17 @@ export const WorkspaceHome = memo(function WorkspaceHome({
               <>
                 <kbd className="hidden rounded-md border border-current/20 px-2 text-xs opacity-75 sm:block"
                   aria-hidden="true">/</kbd>
-                <button
-                  type="button"
-                  className="-mr-3 hidden size-11 place-items-center rounded-full hover:bg-current/10 sm:grid"
-                  onClick={() => onOpen("apps")}
-                  aria-label="打开全部应用抽屉"
-                  title="打开全部应用抽屉"
-                >
-                  <Grid2X2 className="size-4" aria-hidden="true" />
-                </button>
+                {apps.length > 0 && !editMode && (
+                  <button
+                    type="button"
+                    className="-mr-3 grid size-11 shrink-0 place-items-center rounded-full text-current/70 hover:bg-current/10"
+                    onClick={() => setEditMode(true)}
+                    aria-label="整理"
+                    title="整理桌面"
+                  >
+                    <Pencil size={16} aria-hidden="true" />
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -388,20 +392,14 @@ export const WorkspaceHome = memo(function WorkspaceHome({
         </div>
 
         <section aria-label="桌面应用" className="phone-app-section">
-          {apps.length > 0 && !editMode && (
-            <div className="home-app-heading">
-              <h2>桌面应用</h2>
-              <button type="button" onClick={() => setEditMode(true)}>整理</button>
-              <button type="button" onClick={() => onOpen("apps")} aria-label="添加应用到桌面">
-                <Plus size={15} />添加应用
-              </button>
-            </div>
-          )}
           {editMode ? (
             <div className="home-app-heading">
               <span role="status">
                 {moveFrom ? "点选目标位置，再点原图标取消" : "点选或拖动排序，点减号移除"}
               </span>
+              <button type="button" onClick={onAddApp} aria-label="添加应用到桌面" title="添加应用">
+                <Plus size={18} />
+              </button>
               <button
                 type="button"
                 className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground"

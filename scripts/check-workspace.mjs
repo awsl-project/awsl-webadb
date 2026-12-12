@@ -32,6 +32,15 @@ export async function checkWorkspace(url) {
       })), "Dock labels must fit");
 
       const click = name => page.getByRole("button", { name, exact: true }).click();
+      await click("整理");
+      await click("添加应用到桌面");
+      await click("固定到桌面推流");
+      await click("关闭全部应用");
+      await page.locator(".desk-panel").waitFor({ state: "hidden" });
+      await click("完成");
+      await click("打开推流");
+      await click("关闭推流");
+      await page.locator(".desk-panel").waitFor({ state: "hidden" });
       await click("全部应用");
       const list = page.locator(".drawer-scroll");
       await list.locator(".drawer-launch").first().waitFor();
