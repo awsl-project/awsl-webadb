@@ -1,29 +1,29 @@
 class AwslWebadb < Formula
   desc "Android app control, shared web sessions and background camera streaming"
   homepage "https://github.com/awsl-project/awsl-webadb"
-  version "0.7.0"
+  version "0.7.1"
 
   on_macos do
     on_arm do
       url "https://github.com/awsl-project/awsl-webadb/releases/download/v#{version}/awsl-webadb-macos-arm64", using: :nounzip
-      sha256 "73d4263c91c29a597447209735b50319cb1e2005772014f7b271df1519a636c3"
+      sha256 "358fe2911e036699ccc40c3d2950feff87a92b5f7c73d457cf2c72154b878e5c"
     end
 
     on_intel do
       url "https://github.com/awsl-project/awsl-webadb/releases/download/v#{version}/awsl-webadb-macos-amd64", using: :nounzip
-      sha256 "74cd71e33114d37fe308c9c0c91c4b3ff65251bfe2b67db96283ee96f593f78d"
+      sha256 "a35e385294f514cb10a9050572b67d6d8d7802c84fc4b8553a64ae4b292c9a85"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/awsl-project/awsl-webadb/releases/download/v#{version}/awsl-webadb-linux-arm64", using: :nounzip
-      sha256 "595f4eb166c48cd15efba6760fa28f551b6375dfd913dcf1b7321985b78e6ba7"
+      sha256 "e195f5c3a1d12f4eeab688e2b2a6595ebd63ad7b186afadd884a897861ec5508"
     end
 
     on_intel do
       url "https://github.com/awsl-project/awsl-webadb/releases/download/v#{version}/awsl-webadb-linux-amd64", using: :nounzip
-      sha256 "d0e07fcc6cf19c1953aa36525101b9442013189fe81771dc5c7b6aced101d0cc"
+      sha256 "95da5b43eed02434c2da6014372c1628633d7b14d416dd6452ef6dc34505cd9b"
     end
   end
 
