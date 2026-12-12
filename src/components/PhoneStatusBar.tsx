@@ -38,35 +38,6 @@ const connectionLabels: Record<DeviceConnectionError["kind"], string> = {
   network: "连接断开",
 };
 
-const StatusClock = memo(function StatusClock() {
-  const [time, setTime] = useState(() =>
-    new Date().toLocaleTimeString("zh-CN", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }),
-  );
-
-  useEffect(() => {
-    const update = () =>
-      setTime(
-        new Date().toLocaleTimeString("zh-CN", {
-          hour: "2-digit",
-          minute: "2-digit",
-          hour12: false,
-        }),
-      );
-    const id = window.setInterval(update, 15_000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  return (
-    <span className="font-mono text-xs font-semibold tracking-tight tabular-nums">
-      {time}
-    </span>
-  );
-});
-
 export const PhoneStatusBar = memo(function PhoneStatusBar({
   deviceName,
   snapshot,
@@ -129,17 +100,16 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
           title="回到手机桌面"
         >
           <img
-            className="size-6 rounded-md"
+            className="size-7 rounded-lg"
             src="/brand-mark.svg"
             alt=""
             width="24"
             height="24"
           />
-          <span className="hidden text-xs font-semibold tracking-tight sm:inline">
+          <span className="hidden text-[15px] font-semibold tracking-tight sm:inline">
             WebADB Desk
           </span>
         </Button>
-        {deviceName && <StatusClock />}
       </div>
 
       {camera?.enabled ? (
@@ -190,14 +160,14 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
           ) : (
             <WifiOff className="size-3.5 opacity-65" aria-hidden="true" />
           )}
-          <span className="max-w-24 truncate text-xs font-medium sm:max-w-40">
+          <span className="max-w-24 truncate text-[13px] font-medium sm:max-w-40">
             {connectionError
               ? connectionLabels[connectionError]
               : deviceName || "未连接设备"}
           </span>
           {online && snapshot.batteryLevel !== "—" ? (
             <span
-              className={`inline-flex items-center gap-1 border-l border-current/15 pl-1.5 font-mono text-[11px] tabular-nums ${
+              className={`inline-flex items-center gap-1 border-l border-current/15 pl-1.5 font-mono text-xs tabular-nums ${
                 lowBattery ? "text-amber-400" : "opacity-85"
               }`}
             >

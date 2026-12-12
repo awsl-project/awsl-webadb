@@ -1,4 +1,5 @@
 import { Icon } from "@/components/Icon";
+import { Spinner } from "./ui/loading";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -86,6 +87,7 @@ export function MirrorSidebar({
             variant="unstyled"
             size="unstyled"
             className="screen-icon-button"
+            loading={Boolean(mirrorPending)}
             onClick={onRequestStart}
             disabled={
               Boolean(mirrorPending) ||
@@ -98,7 +100,7 @@ export function MirrorSidebar({
             <Icon
               aria-hidden="true"
               className="ui-icon"
-              name={mirrorPending ? "progress_activity" : "play_arrow"}
+              name="play_arrow"
             />
           </Button>
           <Button
@@ -308,6 +310,7 @@ interface MirrorDisplayProps {
   onWheel?: (event: WheelEvent) => void;
   onKeyDown?: (event: ReactKeyboardEvent<HTMLCanvasElement>) => void;
   onPaste?: (event: ReactClipboardEvent<HTMLCanvasElement>) => void;
+  onStart?: () => void;
   onRetry?: () => void;
   onExitFullscreen?: () => void;
   pendingLabel?: string;
@@ -327,10 +330,11 @@ export function MirrorDisplay({
   onWheel,
   onKeyDown,
   onPaste,
+  onStart,
   onRetry,
   onExitFullscreen,
-  pendingLabel = "正在启动 Screen Mirror…",
-  emptyLabel = "Screen Mirror 未启动",
+  pendingLabel = "正在启动手机镜像",
+  emptyLabel = "镜像尚未启动",
   connectedMessage = "Screen Mirror 已连接。",
 }: MirrorDisplayProps) {
   const displayRef = useRef<HTMLDivElement | null>(null);
@@ -489,7 +493,9 @@ export function MirrorDisplay({
       ) : null}
       {mirrorNotice && (mirrorPending || mirrorRunning) ? (
         <div className={`mirror-status ${mirrorRunning ? "inline" : "empty"}`}>
-          <span role={onRetry ? "alert" : "status"}>{mirrorNotice}</span>
+          <span role={onRetry && !mirrorPending ? "alert" : "status"}>
+            {mirrorPending && <Spinner />}{mirrorNotice}
+          </span>
           {onRetry && !mirrorPending ? (
             <Button variant="outline" size="sm" onClick={onRetry} type="button">
               重试
@@ -500,6 +506,11 @@ export function MirrorDisplay({
       {!mirrorRunning && !mirrorPending ? (
         <div className="mirror-empty">
           <strong>{emptyLabel}</strong>
+          {onStart && (
+            <Button onClick={onStart} type="button">
+              <Icon name="play_arrow" />启动手机镜像
+            </Button>
+          )}
           {onRetry ? (
             <Button variant="outline" onClick={onRetry} type="button">
               <Icon aria-hidden="true" className="ui-icon" name="refresh" />

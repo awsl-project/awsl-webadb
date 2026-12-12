@@ -1,3 +1,4 @@
+import { Loading } from "./ui/loading";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -283,6 +284,7 @@ export function AppInspector({
         onChange={(event) => setQuery(event.currentTarget.value)}
       />
       <div className="inspector-elements" aria-busy={busy}>
+        {busy && !visible.length && <Loading label="正在读取界面元素" />}
         {visible.slice(0, 300).map((element) => (
           <Button
             variant="outline"

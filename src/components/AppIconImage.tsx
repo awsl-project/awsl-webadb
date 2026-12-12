@@ -181,7 +181,7 @@ export const AppIcon = memo(function AppIcon({
         className,
       )}
     >
-      <span className="relative grid size-full place-items-center overflow-hidden rounded-[inherit] border border-white/20 bg-gradient-to-br from-white/25 to-white/5 shadow-[0_6px_18px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.28)] [&>img]:absolute [&>img]:inset-0 [&>img]:size-full [&>img]:object-cover [&:has(img)>span]:invisible">
+      <span className="relative grid size-full place-items-center overflow-hidden rounded-[inherit] bg-primary/10 text-primary [&:has(img)]:bg-transparent [&>img]:absolute [&>img]:inset-0 [&>img]:size-full [&>img]:object-cover [&:has(img)>span]:invisible">
         <span>{name.trim().slice(0, 1)}</span>
         <AppIconImage src={src} loading={loading} />
       </span>

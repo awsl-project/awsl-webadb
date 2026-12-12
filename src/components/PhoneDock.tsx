@@ -1,117 +1,59 @@
 import { memo } from "react";
-import {
-  Camera,
-  Folder,
-  Grid2X2,
-  SlidersHorizontal,
-  Smartphone,
-} from "lucide-react";
-import type { PanelView } from "../types";
+import { dockTools, tools, type WorkspaceTool } from "./WorkspacePanel";
 import type { CameraState } from "../../shared/sessions";
 import type { AppWindow } from "../hooks/useAppWindows";
 import { appLabel } from "../../shared/apps";
 import { AppIconImage } from "./AppIconImage";
 
 interface PhoneDockProps {
-  activeView?: PanelView;
+  activeView?: WorkspaceTool;
   camera?: CameraState;
-  cameraOpen: boolean;
   openApps: AppWindow[];
   activeAppId: string;
-  onOpen: (view: PanelView) => void;
-  onOpenCamera: () => void;
+  onOpen: (view: WorkspaceTool) => void;
   onFocusApp: (id: string) => void;
 }
-
-const DOCK_SYSTEM_APPS = [
-  {
-    view: "apps" as const,
-    label: "全部应用",
-    icon: Grid2X2,
-    tone: "dock-tone-indigo",
-  },
-  {
-    view: "mirror" as const,
-    label: "手机镜像",
-    icon: Smartphone,
-    tone: "dock-tone-sky",
-  },
-  {
-    view: "files" as const,
-    label: "文件管理",
-    icon: Folder,
-    tone: "dock-tone-amber",
-  },
-  {
-    view: "controls" as const,
-    label: "设备控制",
-    icon: SlidersHorizontal,
-    tone: "dock-tone-emerald",
-  },
-] as const;
 
 export const PhoneDock = memo(function PhoneDock({
   activeView,
   camera,
-  cameraOpen,
   openApps,
   activeAppId,
   onOpen,
-  onOpenCamera,
   onFocusApp,
 }: PhoneDockProps) {
   return (
     <div className="phone-dock-anchor">
       <nav className="phone-dock" aria-label="底部停靠栏">
-        {DOCK_SYSTEM_APPS.map(({ view, label, icon: DockIcon, tone }) => {
-          const isActive = activeView === view && !cameraOpen;
+        {dockTools.map(view => {
+          const { title, icon: DockIcon } = tools[view];
+          const isCamera = view === "camera";
+          const streaming = isCamera && camera?.enabled;
+          const active = activeView === view;
           return (
             <button
               key={view}
               type="button"
-              className={`phone-dock-item ${isActive ? "is-active" : ""}`}
+              className={`phone-dock-item ${active || streaming ? "is-active" : ""}`}
               onClick={() => onOpen(view)}
-              aria-label={label}
-              aria-pressed={isActive}
-              title={label}
+              aria-label={isCamera ? "打开系统摄像头" : title}
+              aria-pressed={active}
+              title={streaming ? (camera.paused ? "虚拟摄像头已暂停" : "虚拟摄像头推流中") : title}
             >
-              <span className={`phone-dock-squircle ${tone}`}>
-                <DockIcon className="size-5 text-white" aria-hidden="true" />
+              <span className="phone-dock-squircle relative">
+                <DockIcon className="size-6" aria-hidden="true" />
+                {streaming && (
+                  <span
+                    className={`absolute top-0 right-0 size-2.5 rounded-full ${camera.paused ? "bg-amber-400" : "bg-emerald-500 animate-pulse"}`}
+                    aria-hidden="true"
+                  />
+                )}
               </span>
-              <span className="phone-dock-label">{label}</span>
+              <span className="phone-dock-label">{isCamera ? "摄像头" : title}</span>
               <span className="phone-dock-dot" aria-hidden="true" />
             </button>
           );
         })}
-
-        <button
-          type="button"
-          className={`phone-dock-item ${cameraOpen || camera?.enabled ? "is-active" : ""}`}
-          onClick={onOpenCamera}
-          aria-label="打开系统摄像头"
-          aria-pressed={cameraOpen}
-          title={
-            camera?.enabled
-              ? camera.paused
-                ? "虚拟摄像头已暂停"
-                : "虚拟摄像头推流中"
-              : "系统摄像头"
-          }
-        >
-          <span className="phone-dock-squircle dock-tone-rose relative">
-            <Camera className="size-5 text-white" aria-hidden="true" />
-            {camera?.enabled ? (
-              <span
-                className={`absolute -top-0.5 -right-0.5 size-2.5 rounded-full ring-2 ring-black/40 ${
-                  camera.paused ? "bg-amber-300" : "bg-emerald-300 animate-pulse"
-                }`}
-                aria-hidden="true"
-              />
-            ) : null}
-          </span>
-          <span className="phone-dock-label">摄像头</span>
-          <span className="phone-dock-dot" aria-hidden="true" />
-        </button>
 
         {openApps.length > 0 ? (
           <>

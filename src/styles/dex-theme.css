@@ -20,31 +20,7 @@
 }
 
 .android-app-stream-window.fixed-aspect {
-  min-height: 517px;
-}
-
-@media (min-width: 761px) {
-  .android-app-stream-window.landscape.maximized {
-    inset: var(--window-y) 0 auto !important;
-    width: auto !important;
-    height: min(
-      calc(100vh - 64px - var(--window-y)),
-      calc(56.25vw + 90px)
-    ) !important;
-    max-width: none;
-    max-height: calc(100vh - 64px - var(--window-y));
-    border-radius: 0;
-  }
-
-  .android-app-stream-window.portrait.maximized {
-    inset: 64px auto 0 var(--window-x) !important;
-    width: max(286px, calc((100vh - 154px) * 0.5625)) !important;
-    height: auto !important;
-    max-height: none;
-    min-height: 517px;
-    margin-inline: auto;
-    border-radius: 0;
-  }
+  min-height: min(517px, var(--window-limit));
 }
 
 .android-app-stream-window .window-action:disabled {
@@ -158,12 +134,22 @@
 }
 
 .mirror-window-layout .screen-sidebar {
+  container-type: size;
   overflow-y: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
 }
 
-.mirror-window-layout .screen-sidebar::-webkit-scrollbar {
-  display: none;
+.screen-sidebar-group + .screen-sidebar-group {
+  padding-top: 7px;
+  margin-top: 7px;
+}
+
+.screen-sidebar .screen-icon-button {
+  min-height: clamp(32px, (100cqh - 36px) / 15, 44px);
+}
+
+@media (any-pointer: coarse) {
+  .screen-sidebar .screen-icon-button { min-height: 44px; }
 }
 
 .window-title-icon {

@@ -54,12 +54,15 @@ export function useAppWindows(
   nextZIndex: () => number,
   onMessage: (message: string) => void,
   apps: InstalledApp[],
+  frontToolZIndex: number,
   nodeId = LOCAL_NODE_ID,
 ) {
   const appSessions = useMemo(() => createAppSessionsClient(nodeId), [nodeId]);
   const refreshSnapshot = useRef<(() => void) | null>(null);
   const [windows, setWindows] = useState<AppWindow[]>([]);
-  const [activeId, setActiveId] = useState("");
+  const activeId = windows
+    .filter(item => item.open && !item.minimized && item.zIndex > frontToolZIndex)
+    .sort((a, b) => b.zIndex - a.zIndex)[0]?.id ?? "";
   const [camera, setCamera] = useState<CameraState>();
   const [cameraPending, setCameraPending] = useState(false);
   const [microphone, setMicrophone] = useState<{
@@ -95,6 +98,8 @@ export function useAppWindows(
   const canvases = useRef(
     new Map<string, RefObject<HTMLCanvasElement | null>>(),
   );
+  const previews = useRef(new Map<string, AbortController>());
+  const pendingChanges = useRef(new Map<string, number>());
   const resizeTimers = useRef(new Map<string, number>());
   const pointers = useRef(
     new Map<string, { pointerId: number; lastMove: number }>(),
@@ -175,10 +180,12 @@ export function useAppWindows(
         lastProducer.current = producerId;
       }
       setCamera(currentCamera);
-      const focused = sessions
-        .filter((item) => !item.minimized)
-        .sort((a, b) => b.focusedAt - a.focusedAt)[0];
-      setActiveId(focused?.id || "");
+      const raised = new Map<string, number>();
+      for (const session of [...sessions].sort((a, b) => a.focusedAt - b.focusedAt)) {
+        const previous = windowsRef.current.find(item => item.id === session.id);
+        if (previous?.focusedAt !== session.focusedAt)
+          raised.set(session.id, nextZIndex());
+      }
       setWindows((current) =>
         sessions.map((session, index) => {
           const previous = current.find((item) => item.id === session.id);
@@ -213,7 +220,6 @@ export function useAppWindows(
             y: 76 + index * 20,
             width,
             height,
-            zIndex: nextZIndex(),
             keyboardOpen: false,
             textInput: "",
             inputPending: false,
@@ -228,15 +234,13 @@ export function useAppWindows(
             running: true,
             pending: "",
             error:
-              previous?.revision === session.revision ? previous.error : "",
+              previous && previous.revision === session.revision ? previous.error : "",
             wideCapable: true,
             landscape: session.width > session.height,
             cameraTest: session.cameraTest,
             audioAvailable: true,
             audioMuted: true,
-            ...(previous && previous.focusedAt === session.focusedAt
-              ? {}
-              : { zIndex: nextZIndex() }),
+            zIndex: raised.get(session.id) ?? previous?.zIndex ?? 0,
           };
         }),
       );
@@ -249,7 +253,6 @@ export function useAppWindows(
     windowsRef.current = [];
     setWindows([]);
     setCamera(undefined);
-    setActiveId("");
     if (!transportId) return;
     if (isMeshNodeId(nodeId)) {
       let pending = false;
@@ -310,7 +313,7 @@ export function useAppWindows(
     return ref;
   }, []);
   useEffect(() => {
-    const requests = new Map<string, AbortController>();
+    const requests = previews.current;
     let active = true;
     const tick = () => {
       const visible = windowsRef.current.filter(
@@ -323,7 +326,12 @@ export function useAppWindows(
         }
       for (const item of visible) {
         const canvas = canvases.current.get(item.id)?.current;
-        if (!canvas || requests.has(item.id)) continue;
+        if (
+          !canvas ||
+          requests.has(item.id) ||
+          pendingChanges.current.has(item.id)
+        )
+          continue;
         const controller = new AbortController();
         requests.set(item.id, controller);
         void (async () => {
@@ -337,6 +345,7 @@ export function useAppWindows(
           const bitmap = await createImageBitmap(await response.blob());
           if (
             !active ||
+            controller.signal.aborted ||
             !canvas.isConnected ||
             windowsRef.current.find((window) => window.id === item.id)
               ?.revision !== item.revision
@@ -366,6 +375,7 @@ export function useAppWindows(
       active = false;
       clearInterval(timer);
       for (const controller of requests.values()) controller.abort();
+      requests.clear();
     };
   }, [nodeId, transportId, patchWindow]);
   useEffect(
@@ -377,11 +387,28 @@ export function useAppWindows(
     },
     [nodeId, transportId],
   );
-  const update = useCallback(
-    (id: string, body: object) => {
-      void appSessions.update(id, body).then(() => refreshSnapshot.current?.()).catch(report);
+  const changeWindow = useCallback(
+    async (id: string, body: object | null) => {
+      const changes = pendingChanges.current;
+      changes.set(id, (changes.get(id) ?? 0) + 1);
+      previews.current.get(id)?.abort();
+      try {
+        if (body) {
+          await appSessions.update(id, body);
+        } else {
+          await appSessions.close(id);
+          patchWindow(id, { open: false });
+        }
+        refreshSnapshot.current?.();
+      } catch (error) {
+        report(error);
+      } finally {
+        const remaining = (changes.get(id) ?? 1) - 1;
+        if (remaining) changes.set(id, remaining);
+        else changes.delete(id);
+      }
     },
-    [appSessions, report],
+    [appSessions, patchWindow, report],
   );
   const action = useCallback(
     async (id: string, body: object) => {
@@ -397,11 +424,10 @@ export function useAppWindows(
     (id: string) => {
       const item = windowsRef.current.find((item) => item.id === id);
       if (!item || (id === activeId && !item.minimized)) return;
-      setActiveId(id);
       patchWindow(id, { minimized: false, zIndex: nextZIndex() });
-      update(id, { focus: true });
+      changeWindow(id, { focus: true });
     },
-    [activeId, nextZIndex, patchWindow, update],
+    [activeId, nextZIndex, patchWindow, changeWindow],
   );
   const openApp = useCallback(
     (app: InstalledApp, cameraTest = false) => {
@@ -432,9 +458,11 @@ export function useAppWindows(
           : capture.id === id)
       )
         stopMicrophone();
-      void appSessions.close(id).then(() => refreshSnapshot.current?.()).catch(report);
+      clearTimeout(resizeTimers.current.get(id));
+      resizeTimers.current.delete(id);
+      void changeWindow(id, null);
     },
-    [appSessions, report, stopMicrophone],
+    [changeWindow, stopMicrophone],
   );
   const closePackage = useCallback(
     (packageName: string) => {
@@ -453,9 +481,9 @@ export function useAppWindows(
           : capture.id === id)
       )
         stopMicrophone();
-      update(id, { minimized: true });
+      changeWindow(id, { minimized: true });
     },
-    [stopMicrophone, update],
+    [stopMicrophone, changeWindow],
   );
   const minimizeAll = useCallback(() => {
     windowsRef.current.forEach((item) => minimizeWindow(item.id));
@@ -492,7 +520,7 @@ export function useAppWindows(
             ) < 0.03
           )
             return;
-          update(id, {
+          changeWindow(id, {
             width: Math.max(
               320,
               Math.round(aspect >= 1 ? 1920 : 1920 * aspect),
@@ -505,18 +533,18 @@ export function useAppWindows(
         }, 500),
       );
     },
-    [compact, patchWindow, update],
+    [compact, patchWindow, changeWindow],
   );
   const rotateWindow = useCallback(
     (id: string) => {
       const item = windowsRef.current.find((item) => item.id === id);
       if (item)
-        update(id, {
+        changeWindow(id, {
           width: item.viewport.height,
           height: item.viewport.width,
         });
     },
-    [update],
+    [changeWindow],
   );
   const point = (
     id: string,
@@ -812,12 +840,11 @@ export function useAppWindows(
     toggleWindow,
     resizeDisplay,
     rotateWindow,
-    blur: () => setActiveId(""),
     runningPackages: new Set(windows.map((item) => appKey(item.app))),
-    retryWindow: (id: string) => update(id, { restart: true }),
+    retryWindow: (id: string) => changeWindow(id, { restart: true }),
     toggleNativeKeyboard: (id: string) => {
       const item = windowsRef.current.find((item) => item.id === id);
-      if (item) update(id, { nativeKeyboard: !item.nativeKeyboard });
+      if (item) changeWindow(id, { nativeKeyboard: !item.nativeKeyboard });
     },
     pointerDown,
     pointerMove,
