@@ -23,30 +23,6 @@
   min-height: min(517px, var(--window-limit));
 }
 
-@media (min-width: 761px) {
-  .android-app-stream-window.landscape.maximized {
-    inset: 64px 0 auto !important;
-    width: auto !important;
-    height: min(
-      var(--window-limit),
-      calc(56.25vw + 90px)
-    ) !important;
-    max-width: none;
-    max-height: var(--window-limit);
-    border-radius: 0;
-  }
-
-  .android-app-stream-window.portrait.maximized {
-    inset: 64px auto var(--phone-dock-clearance) var(--window-x) !important;
-    width: max(286px, calc((var(--window-limit) - 90px) * 0.5625)) !important;
-    height: auto !important;
-    max-height: none;
-    min-height: min(517px, var(--window-limit));
-    margin-inline: auto;
-    border-radius: 0;
-  }
-}
-
 .android-app-stream-window .window-action:disabled {
   opacity: 0.3;
 }

@@ -251,7 +251,6 @@ export function DesktopWindow({
           width: state.width,
           height: state.height,
           zIndex: state.zIndex,
-          "--window-x": `${state.x}px`,
           "--window-y": `${state.y}px`,
           "--window-height": `${state.height}px`,
         } as CSSProperties

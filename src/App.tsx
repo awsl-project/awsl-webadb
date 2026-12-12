@@ -830,7 +830,7 @@ export default function App() {
       onFocus={() => appWindows.focusWindow(appWindow.id)}
       onMove={(x, y) => appWindows.patchWindow(appWindow.id, { x, y })}
       onResize={
-        isMobileLayout
+        isMobileLayout || appWindow.maximized
           ? undefined
           : (width, height) =>
               appWindows.resizeDisplay(appWindow.id, width, height)
