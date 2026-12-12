@@ -103,6 +103,7 @@ final class MicrophoneInput implements AutoCloseable {
         this.legacyAudio = device.createVirtualAudioDevice(display, null, null);
         try {
             this.legacyInjection = legacyAudio.startAudioInjection(audioFormat());
+            pending.add(new PendingAudio());
             this.listener = new LocalServerSocket(socketName);
             new Thread(this::pump, "webadb-microphone").start();
         } catch (IOException | RuntimeException | LinkageError error) {
@@ -214,6 +215,7 @@ final class MicrophoneInput implements AutoCloseable {
                 }
                 track.play();
                 tracks.add(track);
+                pending.add(new PendingAudio());
             }
         } catch (RuntimeException error) {
             for (AudioTrack track : tracks) {
@@ -221,6 +223,7 @@ final class MicrophoneInput implements AutoCloseable {
                 try { track.release(); } catch (RuntimeException ignored) {}
             }
             tracks.clear();
+            pending.clear();
             try { audioManager.unregisterAudioPolicy(policy); } catch (RuntimeException ignored) {}
             throw error;
         }
@@ -235,6 +238,7 @@ final class MicrophoneInput implements AutoCloseable {
             try { track.release(); } catch (RuntimeException ignored) {}
         }
         tracks.clear();
+        pending.clear();
         activeUids = new int[0];
         if (audioPolicy != null && audioManager != null) {
             try { audioManager.unregisterAudioPolicy(audioPolicy); } catch (RuntimeException ignored) {}
@@ -242,19 +246,47 @@ final class MicrophoneInput implements AutoCloseable {
         }
     }
 
-    private int writePacket(byte[] pcm) {
+    static final class PendingAudio {
+        private final byte[] tail = new byte[PACKET_BYTES];
+        private int size;
+        private long dropped;
+        private long shortWrites;
+
+        interface Sink {
+            int write(byte[] bytes, int length);
+        }
+
+        void send(byte[] pcm, Sink sink) throws IOException {
+            if (size > 0) {
+                int written = sink.write(tail, size);
+                if (written < 0) throw new IOException("虚拟麦克风补写失败 " + written);
+                dropped += size - written;
+            }
+            int written = sink.write(pcm, pcm.length);
+            if (written < 0) throw new IOException("虚拟麦克风写入失败 " + written);
+            size = pcm.length - written;
+            if (size == 0) return;
+            System.arraycopy(pcm, written, tail, 0, size);
+            if (++shortWrites % 100 == 0)
+                System.err.println("Microphone short writes=" + shortWrites + " dropped bytes=" + dropped);
+        }
+    }
+
+    private final List<PendingAudio> pending = new ArrayList<>();
+
+    private void writePacket(byte[] pcm) throws IOException {
         if (!shared) {
-            return legacyInjection.write(pcm, 0, pcm.length, AudioTrack.WRITE_NON_BLOCKING);
+            pending.get(0).send(pcm, (bytes, length) ->
+                    legacyInjection.write(bytes, 0, length, AudioTrack.WRITE_NON_BLOCKING));
+            return;
         }
         synchronized (audioLock) {
-            if (closed || tracks.isEmpty()) return 0;
-            int best = 0;
-            for (AudioTrack track : tracks) {
-                int written = track.write(pcm, 0, pcm.length, AudioTrack.WRITE_NON_BLOCKING);
-                if (written < 0) return written;
-                if (written > best) best = written;
+            if (closed) return;
+            for (int i = 0; i < tracks.size(); i++) {
+                AudioTrack track = tracks.get(i);
+                pending.get(i).send(pcm, (bytes, length) ->
+                        track.write(bytes, 0, length, AudioTrack.WRITE_NON_BLOCKING));
             }
-            return best;
         }
     }
 
@@ -269,8 +301,7 @@ final class MicrophoneInput implements AutoCloseable {
             byte[] pcm = new byte[PACKET_BYTES];
             while (true) {
                 input.readFully(pcm);
-                int written = writePacket(pcm);
-                if (written < 0) throw new IOException("虚拟麦克风写入失败 " + written);
+                writePacket(pcm);
             }
         } catch (EOFException ignored) {
         } catch (IOException | RuntimeException error) {

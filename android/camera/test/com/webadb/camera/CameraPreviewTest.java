@@ -15,7 +15,7 @@ public final class CameraPreviewTest {
             throw new AssertionError("uids " + Arrays.toString(input) + ": " + Arrays.toString(actual));
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         expect(960, 1280, new int[] { 810, 1080 });
         expect(720, 1280, new int[] { 606, 1080 });
         expect(1280, 1280, new int[] { 1080, 1080 });
@@ -27,6 +27,17 @@ public final class CameraPreviewTest {
         expectUids(null, new int[0]);
         expectUids(new int[0], new int[0]);
         expectUids(new int[] { 10200, -1, 10100, 10200, 0 }, new int[] { 0, 10100, 10200 });
-        System.out.println("Camera1 preview and microphone UID compatibility: 11 cases passed");
+        MicrophoneInput.PendingAudio audio = new MicrophoneInput.PendingAudio();
+        byte[] pcm = {1, 2, 3, 4};
+        audio.send(pcm, (bytes, length) -> 2);
+        Arrays.fill(pcm, (byte) 5);
+        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+        audio.send(pcm, (bytes, length) -> {
+            output.write(bytes, 0, length);
+            return length;
+        });
+        if (!Arrays.equals(output.toByteArray(), new byte[]{3, 4, 5, 5, 5, 5}))
+            throw new AssertionError("Short microphone write");
+        System.out.println("Camera preview and microphone compatibility: 12 cases passed");
     }
 }
