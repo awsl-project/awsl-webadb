@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -137,11 +137,19 @@ async function stageUpdate(tarballUrl?: string) {
     if (!existsSync(join(stage, "dist/index.html"))) throw new Error("构建产物缺失");
     if (original && original !== (await checkClean())) throw new Error("更新期间工作区已变化");
     const paths = ["node_modules", "dist"];
-    if (tarballUrl) {
-      paths.push("cli", "server", "shared", "src", "public", "package.json", "bun.lock",
-        "index.html", "vite.config.ts", "tsconfig.json");
-    }
     await mkdir(backup);
+    if (tarballUrl) {
+      paths.push("cli", "server", "shared", "src", "public", "scripts", "package.json",
+        "bun.lock", "index.html", "vite.config.ts", "tsconfig.json");
+      // Leave local Worker credentials, dependencies and Wrangler state in place.
+      await mkdir(join(backup, "worker"));
+      await mkdir(join(REPO_ROOT, "worker"), { recursive: true });
+      for (const name of await readdir(join(stage, "worker"))) {
+        if (name === ".env.example" || (!name.startsWith(".") && name !== "node_modules")) {
+          paths.push(join("worker", name));
+        }
+      }
+    }
     if (original) await writeFile(join(backup, "commit"), original);
     const moved: string[] = [];
     try {
@@ -151,8 +159,21 @@ async function stageUpdate(tarballUrl?: string) {
         moved.push(name);
         await rename(join(stage, name), live);
       }
-      if (target) await run("git", ["merge", "--ff-only", target]);
+      if (target) {
+        try {
+          await run("git", ["merge", "--ff-only", target], REPO_ROOT, 60_000);
+        } catch (error) {
+          // A post-merge hook can time out after the fast-forward has committed.
+          const head = await tryExec("git", ["rev-parse", "HEAD"]);
+          if (!head.ok || (head.stdout !== original && head.stdout !== target)) {
+            keepBackup = true;
+            throw new Error(`无法确认更新后的 Git 版本，已保留备份 ${backup}`, { cause: error });
+          }
+          if (head.stdout === original) throw error;
+        }
+      }
     } catch (error) {
+      if (keepBackup) throw error;
       keepBackup = true;
       for (const name of moved.reverse()) {
         const live = join(REPO_ROOT, name);

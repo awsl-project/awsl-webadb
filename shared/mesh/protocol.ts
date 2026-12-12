@@ -243,6 +243,7 @@ export function relayHttpBase(relayUrl: string): string {
 export class ControlBuffer {
   private chunks: Uint8Array[] = [];
   private size = 0;
+  private unfinishedSend = false;
   private timer?: ReturnType<typeof setTimeout>;
 
   reset() {
@@ -278,30 +279,43 @@ export class ControlBuffer {
     this.reset();
     return result;
   }
-}
 
-export async function sendControl(
-  payload: Uint8Array,
-  send: (flag: number, bytes: Uint8Array) => Promise<void>,
-  cancelled?: () => boolean,
-) {
-  if (cancelled?.()) return;
-  if (payload.byteLength <= MAX_P2P_CHUNK_BYTES) return send(MUX_FLAG_DATA, payload);
-  for (let off = 0; off < payload.length; off += MAX_P2P_CHUNK_BYTES) {
-    // An empty END discards an interrupted message, including on legacy receivers.
-    if (cancelled?.()) return send(MUX_FLAG_CTRL_END, new Uint8Array());
-    const end = off + MAX_P2P_CHUNK_BYTES;
-    await send(end >= payload.length ? MUX_FLAG_CTRL_END : MUX_FLAG_CTRL_CHUNK,
-      payload.subarray(off, end));
+  async send(
+    payload: Uint8Array,
+    write: (flag: number, bytes: Uint8Array) => Promise<void>,
+    cancelled?: () => boolean,
+  ) {
+    if (cancelled?.()) return;
+    // A failed write may have left fragments on this path. Clear them before reuse.
+    if (this.unfinishedSend) {
+      await write(MUX_FLAG_CTRL_END, new Uint8Array());
+      this.unfinishedSend = false;
+      if (cancelled?.()) return;
+    }
+    if (payload.byteLength <= MAX_P2P_CHUNK_BYTES) return write(MUX_FLAG_DATA, payload);
+    this.unfinishedSend = true;
+    for (let off = 0; off < payload.length; off += MAX_P2P_CHUNK_BYTES) {
+      if (cancelled?.()) {
+        await write(MUX_FLAG_CTRL_END, new Uint8Array());
+        break;
+      }
+      const end = off + MAX_P2P_CHUNK_BYTES;
+      await write(
+        end >= payload.length ? MUX_FLAG_CTRL_END : MUX_FLAG_CTRL_CHUNK,
+        payload.subarray(off, end),
+      );
+    }
+    this.unfinishedSend = false;
   }
 }
 
 export async function waitForCapacity(channel: {
   readonly readyState: number | string;
   readonly bufferedAmount?: number;
-}) {
+}, cancelled?: () => boolean) {
   const deadline = Date.now() + 15_000;
   while ((channel.bufferedAmount ?? 0) > 4 * 1024 * 1024) {
+    if (cancelled?.()) throw new Error("Mesh 请求已取消");
     if (Date.now() >= deadline) throw new Error("Mesh 发送缓冲区持续拥塞");
     if (channel.readyState !== 1 && channel.readyState !== "open") {
       throw new Error("Mesh 通道已关闭");

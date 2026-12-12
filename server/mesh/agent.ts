@@ -31,7 +31,6 @@ import {
   DEFAULT_ICE_SERVERS,
   MAX_CTRL_REASSEMBLY_BYTES,
   ControlBuffer,
-  sendControl,
   waitForCapacity,
   MAX_MESH_TIMEOUT_MS,
   MAX_RELAYS,
@@ -517,7 +516,7 @@ export function createMeshAgent(options: {
   ): Promise<void> {
     const payload = new TextEncoder().encode(JSON.stringify(obj));
     const sendOnPath = (path: "p2p" | "relayed") =>
-      sendControl(payload, (flag, part) =>
+      session.control[path].send(payload, (flag, part) =>
         sendEncryptedFrame(session, 0, flag, MUX_KIND_CTRL, part, path),
       );
 

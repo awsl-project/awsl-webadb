@@ -197,7 +197,7 @@ async function connectNetwork(inviteToken: string, invite: InvitePayload, saved 
 
 let hydrated = false;
 export function ensureMeshTransportHydrated() {
-  if (hydrated || typeof localStorage === "undefined") return;
+  if (hydrated) return;
   hydrated = true;
   for (const token of loadSavedInvites()) {
     const invite = decodeInviteToken(token);
@@ -217,7 +217,7 @@ let disconnectEpoch = 0;
 let accountSupported = true;
 
 export async function syncAccountBoundNetwork() {
-  if (!accountSupported) return null;
+  if (!hydrated || !accountSupported) return null;
   const epoch = disconnectEpoch;
   const res = await fetch("/auth/network", {
     cache: "no-store",
@@ -373,7 +373,6 @@ export function isMeshNodeRelayed(nodeId?: string): boolean {
 }
 
 export async function listBrowserMeshNodes(): Promise<NodeSummary[]> {
-  ensureMeshTransportHydrated();
   const tasks: Array<Promise<NodeSummary>> = [];
 
   for (const [networkId, net] of networks) {

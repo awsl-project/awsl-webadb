@@ -110,8 +110,10 @@ export function useFiles(
           )) {
             if (!current()) throw new Error("设备已切换，下载已取消");
             received += chunk.byteLength;
-            if (writer) await writer.write(new Uint8Array(chunk));
-            else {
+            if (writer) {
+              await writer.write(new Uint8Array(chunk));
+              if (!current()) break;
+            } else {
               if (received > 256 * 1024 * 1024)
                 throw new Error("下载超出浏览器内存限制");
               chunks.push(new Uint8Array(chunk));
@@ -128,6 +130,7 @@ export function useFiles(
         if (writer) {
           await writer.close();
           writer = undefined;
+          if (!current()) return;
           onMessage(
             `已下载 ${entry.name} · ${formatFileSize(BigInt(received))}`,
           );

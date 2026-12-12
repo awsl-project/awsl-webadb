@@ -185,6 +185,7 @@ export function rememberedDevices(client: WirelessClient, pollMs = 5000) {
           try {
             await client.wireless.disconnect(address);
           } finally {
+            polling = undefined;
             if (entry) schedule(entry, pollMs);
           }
           return;
@@ -192,6 +193,7 @@ export function rememberedDevices(client: WirelessClient, pollMs = 5000) {
         if (action === "connect") {
           try {
             await connect(address);
+            polling = undefined;
           } catch (error) {
             if (entry && !entry.paused)
               entry.state = await failureState(address, error);

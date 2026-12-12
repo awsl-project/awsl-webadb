@@ -18,7 +18,6 @@ import {
   DEFAULT_ICE_SERVERS,
   MAX_CTRL_REASSEMBLY_BYTES,
   ControlBuffer,
-  sendControl,
   waitForCapacity,
   MAX_MESH_BODY_BYTES,
   MAX_MESH_TIMEOUT_MS,
@@ -922,13 +921,16 @@ export class MeshTunnelClient {
     kind: number,
     payload: Uint8Array,
     forceVia?: "p2p" | "relayed",
+    cancelled?: () => boolean,
   ): Promise<void> {
     const mux = encodeMuxFrame({ streamId, flags, kind, payload });
     const task = session.sendChain.then(async () => {
       const dc = session.rtcDc;
       if (forceVia !== "relayed" && dc?.readyState === "open" && mux.byteLength <= 16_000) {
-        await waitForCapacity(dc);
+        await waitForCapacity(dc, cancelled);
+        if (cancelled?.()) throw new Error("Mesh 请求已取消");
         const encrypted = await session.p2pChannel.encrypt(mux);
+        if (cancelled?.()) throw new Error("Mesh 请求已取消");
         if (dc !== session.rtcDc) throw new Error("P2P DataChannel changed");
         dc.send(encrypted);
         return;
@@ -940,8 +942,10 @@ export class MeshTunnelClient {
         throw new Error("Relay connection unavailable");
       }
       const ws = this.ws;
-      await waitForCapacity(ws);
+      await waitForCapacity(ws, cancelled);
+      if (cancelled?.()) throw new Error("Mesh 请求已取消");
       const encrypted = await session.channel.encrypt(mux);
+      if (cancelled?.()) throw new Error("Mesh 请求已取消");
       if (ws !== this.ws) throw new Error("Relay connection changed");
       ws.send(encodeRelayPacket(session.nodeId, encrypted));
     });
@@ -1290,10 +1294,15 @@ export class MeshTunnelClient {
         reject(new Error("请求体超过加密隧道大小上限"));
         return;
       }
+      const cancelled = () => settled || !!signal?.aborted;
       const sendWholeMessage = (via: "p2p" | "relayed") =>
-        sendControl(payload,
-          (flag, part) => this.sendMux(session, 0, flag, MUX_KIND_CTRL, part, via),
-          () => settled || !!signal?.aborted,
+        session.control[via].send(
+          payload,
+          (flag, part) => this.sendMux(
+            session, 0, flag, MUX_KIND_CTRL, part, via,
+            part.byteLength ? cancelled : undefined,
+          ),
+          cancelled,
         );
 
       const sendTask = session.ctrlSendChain.then(async () => {

@@ -67,7 +67,7 @@ export function useNodes(onMessage: (msg: string) => void) {
   const refreshing = useRef<Promise<NodeSummary[]> | null>(null);
   const queued = useRef(false);
   const loadNodes = useCallback(async () => {
-    ensureMeshTransportHydrated();
+    if (!mountedRef.current) return [];
     const shouldCheckLocal = backendCheckedRef.current !== false;
     const [netData, localResult] = await Promise.all([
       syncAccountBoundNetwork().catch(() => undefined),
@@ -128,13 +128,14 @@ export function useNodes(onMessage: (msg: string) => void) {
           }),
     ]);
 
-    if (mountedRef.current && netData !== undefined) {
+    if (!mountedRef.current) return [];
+    if (netData !== undefined) {
       setAccountNetwork(netData);
     }
     if (localResult.supported !== null) {
       backendCheckedRef.current = localResult.supported;
     }
-    if (mountedRef.current && localResult.mesh) {
+    if (localResult.mesh) {
       setMeshStatus(localResult.mesh);
     }
 
@@ -409,6 +410,7 @@ export function useNodes(onMessage: (msg: string) => void) {
 
   useEffect(() => {
     mountedRef.current = true;
+    ensureMeshTransportHydrated();
     void refreshNodes();
     const unsub = subscribeMeshTransport(() => {
       void refreshNodes();

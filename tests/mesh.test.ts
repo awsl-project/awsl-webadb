@@ -27,7 +27,6 @@ import { toUpstreamWsUrl } from "../server/node-registry";
 import { parseCliArgs } from "../cli/helpers";
 import {
   ControlBuffer,
-  sendControl,
   MUX_FLAG_DATA,
   MUX_KIND_ADB,
   decodeMuxFrame,
@@ -119,9 +118,25 @@ test("cancelled control fragments are discarded before the next message", async 
     const full = buffer.accept({ flags, payload, streamId: 0, kind: 0 });
     if (full) received.push(full);
   };
-  await sendControl(new Uint8Array(100_000), send, () => count >= 3);
+  await buffer.send(new Uint8Array(100_000), send, () => count >= 3);
   const next = new Uint8Array(50_000).fill(7);
-  await sendControl(next, send);
+  await buffer.send(next, send);
+  expect(received).toEqual([next]);
+});
+
+test("a failed fragment write cannot contaminate a later message on the same path", async () => {
+  const sender = new ControlBuffer();
+  const receiver = new ControlBuffer();
+  const received: Uint8Array[] = [];
+  let writes = 0;
+  const write = async (flags: number, payload: Uint8Array) => {
+    if (++writes === 2) throw new Error("channel interrupted");
+    const full = receiver.accept({ flags, payload, streamId: 0, kind: 0 });
+    if (full) received.push(full);
+  };
+  await expect(sender.send(new Uint8Array(40_000), write)).rejects.toThrow("channel interrupted");
+  const next = new Uint8Array(40_000).fill(7);
+  await sender.send(next, write);
   expect(received).toEqual([next]);
 });
 
@@ -177,9 +192,14 @@ test("End-to-end Relay + MeshAgent + MeshTunnelClient proxies E2EE HTTP and ADB 
   const invite = decodeInviteToken(status.inviteToken!)!;
   invite.relays = ["ws://127.0.0.1:1", relayUrl];
 
+  let socket: NodeWebSocket;
   const client = new MeshTunnelClient({
     invite,
-    wsFactory: (url) => new NodeWebSocket(url) as unknown as MeshWebSocketLike,
+    wsFactory: (url) => {
+      const ws = new NodeWebSocket(url);
+      if (new URL(url).origin === relayUrl) socket = ws;
+      return ws as unknown as MeshWebSocketLike;
+    },
   });
 
   try {
@@ -231,6 +251,36 @@ test("End-to-end Relay + MeshAgent + MeshTunnelClient proxies E2EE HTTP and ADB 
     expect(resB.status).toBe(200);
     expect(new TextDecoder().decode(resA.body)).toBe(payloadA);
     expect(new TextDecoder().decode(resB.body)).toBe(payloadB);
+
+    let posts = 0;
+    localApp.post("/api/cancelled", (_req, res) => {
+      posts++;
+      res.end();
+    });
+    for (const [body, blockedFrame] of [["short", 1], ["x".repeat(14_000), 2]] as const) {
+      const controller = new AbortController();
+      let checks = 0;
+      Object.defineProperty(socket!, "bufferedAmount", {
+        configurable: true,
+        get() {
+          if (++checks !== blockedFrame) return 0;
+          queueMicrotask(() => controller.abort());
+          return 5 * 1024 * 1024;
+        },
+      });
+      try {
+        await expect(client.request(status.nodeId, "/api/cancelled", {
+          method: "POST", body, signal: controller.signal, timeoutMs: 1000,
+        })).rejects.toThrow(/abort/i);
+      } finally {
+        Reflect.deleteProperty(socket!, "bufferedAmount");
+      }
+      const next = await client.request(status.nodeId, "/api/echo", {
+        method: "POST", headers: { "Content-Type": "text/plain" }, body: payloadB,
+      });
+      expect(new TextDecoder().decode(next.body)).toBe(payloadB);
+      expect(posts).toBe(0);
+    }
 
     const slowStarted = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();

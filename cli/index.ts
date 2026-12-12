@@ -5,7 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { MAX_MESH_BODY_BYTES, meshResponse } from "../shared/mesh/protocol";
 import { cliMeshIdentity } from "./mesh-identity";
 import { createReadStream, createWriteStream } from "node:fs";
-import { basename, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import type { RememberedDevice } from "../shared/remembered-devices";
 import { version } from "../package.json";
@@ -940,7 +940,7 @@ async function main() {
       "/api/device",
     );
     if (!response.body) throw new Error("下载响应缺少文件流");
-    const temporary = `${resolve(output)}.${crypto.randomUUID()}.part`;
+    const temporary = resolve(dirname(output), `.${crypto.randomUUID()}.part`);
     try {
       const input = Readable.fromWeb(response.body as import("node:stream/web").ReadableStream);
       await pipeline(input, createWriteStream(temporary, { flags: "wx", mode: 0o600 }));
