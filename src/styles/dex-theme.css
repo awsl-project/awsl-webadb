@@ -148,7 +148,7 @@
   min-height: clamp(32px, (100cqh - 36px) / 15, 44px);
 }
 
-@media (pointer: coarse) {
+@media (any-pointer: coarse) {
   .screen-sidebar .screen-icon-button { min-height: 44px; }
 }
 

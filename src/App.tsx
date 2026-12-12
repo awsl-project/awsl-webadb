@@ -313,6 +313,7 @@ export default function App() {
     nextZIndex,
     showMessage,
     apps.apps,
+    Math.max(filesVisible ? fileWindow.zIndex : 0, mirrorVisible ? mirrorWindow.zIndex : 0),
     selectedNodeId,
   );
   const mirror = useMirror(
@@ -428,7 +429,6 @@ export default function App() {
         setActivePanel(current => toggle && current === id ? null : id);
         return;
       }
-      appWindows.blur();
       setActivePanel(null);
       const setWindow = id === "files" ? setFileWindow : setMirrorWindow;
       const zIndex = nextZIndex();
@@ -438,7 +438,7 @@ export default function App() {
           : { ...current, open: true, minimized: false, zIndex },
       );
     },
-    [appWindows.blur, appWindows.activeId, frontWindow, nextZIndex],
+    [appWindows.activeId, frontWindow, nextZIndex],
   );
 
   const focusWindow = useCallback((id: PanelView) => openTool(id), [openTool]);
@@ -1146,7 +1146,6 @@ export default function App() {
           className={`mirror-manager-window ${mirrorFullscreen.fullscreen ? "mirror-fullscreen" : ""}`}
           canMaximize={!isMobileLayout}
           onFocus={() => {
-            appWindows.blur();
             setMirrorWindow((current) => ({
               ...current,
               zIndex: nextZIndex(),
@@ -1187,7 +1186,6 @@ export default function App() {
           className="file-manager-window"
           canMaximize={!isMobileLayout}
           onFocus={() => {
-            appWindows.blur();
             setFileWindow((current) => ({ ...current, zIndex: nextZIndex() }));
           }}
           onMove={(x, y) => setFileWindow((current) => ({ ...current, x, y }))}

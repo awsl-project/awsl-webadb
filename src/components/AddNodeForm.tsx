@@ -2,36 +2,37 @@ import { useState } from "react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import type { ConnectViewProps } from "./ConnectView";
-import { forgetBrowserNetwork, savedNetworkIds } from "../lib/node-transport";
+import { savedNetworkIds } from "../lib/node-transport";
 import { Segments } from "./ui/choice";
 import { useConfirmation } from "./ui/confirmation";
 
 type Props = Pick<ConnectViewProps,
   "accountNetwork" | "hasLocalBackend" | "nodesBusy" | "onAddNode" |
-  "onAddBrowserInvite" | "onRestoreLocalNode" | "onRefresh"
+  "onAddBrowserInvite" | "onRestoreLocalNode"
 > & {
   busy: boolean;
+  active: boolean;
+  onForget: (id: string, bound: boolean) => Promise<void>;
   localAlreadyAdded: boolean;
   onDone: () => void;
 };
 
 export function AddNodeForm({
   accountNetwork, hasLocalBackend, nodesBusy, onAddNode, onAddBrowserInvite,
-  onRestoreLocalNode, onRefresh, busy, localAlreadyAdded, onDone,
+  onRestoreLocalNode, onForget, active, busy, localAlreadyAdded, onDone,
 }: Props) {
   const removal = useConfirmation(accountNetwork?.networkId ?? "");
   const [addMode, setAddMode] = useState<"cli" | "direct">("cli");
   const [browserInvite, setBrowserInvite] = useState("");
-  const [networkError, setNetworkError] = useState("");
   const [cmdCopied, setCmdCopied] = useState(false);
   const [nodeName, setNodeName] = useState("");
   const [nodeUrl, setNodeUrl] = useState("");
   const [nodeToken, setNodeToken] = useState("");
 
+  if (!active) return null;
   return (
     <div className="space-y-5 pt-2">
       {removal.dialog}
-      {networkError && <p role="alert" className="text-sm text-destructive">{networkError}</p>}
       {[...new Set([...savedNetworkIds(), ...(accountNetwork ? [accountNetwork.networkId] : [])])].map(id => {
         const bound = id === accountNetwork?.networkId;
         return (
@@ -42,13 +43,7 @@ export function AddNodeForm({
                 ? "解除此账号的网络绑定并清除此浏览器的记录？下次同步将生成新网络。"
                 : "忘记此浏览器保存的网络及其所有节点？";
               if (!(await removal.ask(bound ? "解除账号绑定" : "忘记此网络", prompt))) return;
-              setNetworkError("");
-              try {
-                await forgetBrowserNetwork(id, bound);
-                onRefresh();
-              } catch (error) {
-                setNetworkError(String(error));
-              }
+              await onForget(id, bound);
             }}>
               {bound ? "解除账号绑定" : "忘记此网络"}
             </Button>

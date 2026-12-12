@@ -54,12 +54,15 @@ export function useAppWindows(
   nextZIndex: () => number,
   onMessage: (message: string) => void,
   apps: InstalledApp[],
+  frontToolZIndex: number,
   nodeId = LOCAL_NODE_ID,
 ) {
   const appSessions = useMemo(() => createAppSessionsClient(nodeId), [nodeId]);
   const refreshSnapshot = useRef<(() => void) | null>(null);
   const [windows, setWindows] = useState<AppWindow[]>([]);
-  const [activeId, setActiveId] = useState("");
+  const activeId = windows
+    .filter(item => item.open && !item.minimized && item.zIndex > frontToolZIndex)
+    .sort((a, b) => b.zIndex - a.zIndex)[0]?.id ?? "";
   const [camera, setCamera] = useState<CameraState>();
   const [cameraPending, setCameraPending] = useState(false);
   const [microphone, setMicrophone] = useState<{
@@ -177,10 +180,12 @@ export function useAppWindows(
         lastProducer.current = producerId;
       }
       setCamera(currentCamera);
-      const focused = sessions
-        .filter((item) => !item.minimized)
-        .sort((a, b) => b.focusedAt - a.focusedAt)[0];
-      setActiveId(focused?.id || "");
+      const raised = new Map<string, number>();
+      for (const session of [...sessions].sort((a, b) => a.focusedAt - b.focusedAt)) {
+        const previous = windowsRef.current.find(item => item.id === session.id);
+        if (previous?.focusedAt !== session.focusedAt)
+          raised.set(session.id, nextZIndex());
+      }
       setWindows((current) =>
         sessions.map((session, index) => {
           const previous = current.find((item) => item.id === session.id);
@@ -215,7 +220,6 @@ export function useAppWindows(
             y: 76 + index * 20,
             width,
             height,
-            zIndex: nextZIndex(),
             keyboardOpen: false,
             textInput: "",
             inputPending: false,
@@ -230,15 +234,13 @@ export function useAppWindows(
             running: true,
             pending: "",
             error:
-              previous?.revision === session.revision ? previous.error : "",
+              previous && previous.revision === session.revision ? previous.error : "",
             wideCapable: true,
             landscape: session.width > session.height,
             cameraTest: session.cameraTest,
             audioAvailable: true,
             audioMuted: true,
-            ...(previous && previous.focusedAt === session.focusedAt
-              ? {}
-              : { zIndex: nextZIndex() }),
+            zIndex: raised.get(session.id) ?? previous?.zIndex ?? 0,
           };
         }),
       );
@@ -251,7 +253,6 @@ export function useAppWindows(
     windowsRef.current = [];
     setWindows([]);
     setCamera(undefined);
-    setActiveId("");
     if (!transportId) return;
     if (isMeshNodeId(nodeId)) {
       let pending = false;
@@ -423,7 +424,6 @@ export function useAppWindows(
     (id: string) => {
       const item = windowsRef.current.find((item) => item.id === id);
       if (!item || (id === activeId && !item.minimized)) return;
-      setActiveId(id);
       patchWindow(id, { minimized: false, zIndex: nextZIndex() });
       changeWindow(id, { focus: true });
     },
@@ -840,7 +840,6 @@ export function useAppWindows(
     toggleWindow,
     resizeDisplay,
     rotateWindow,
-    blur: () => setActiveId(""),
     runningPackages: new Set(windows.map((item) => appKey(item.app))),
     retryWindow: (id: string) => changeWindow(id, { restart: true }),
     toggleNativeKeyboard: (id: string) => {

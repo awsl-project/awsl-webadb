@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Activity, useMemo, useState } from "react";
 import { ChevronDown, Monitor, Plus, ShieldCheck, Wifi } from "lucide-react";
 import { Icon } from "@/components/Icon";
 import { AddNodeForm } from "./AddNodeForm";
@@ -7,7 +7,7 @@ import { Loading } from "./ui/loading";
 import { Button } from "@/components/ui/button";
 import type { DeviceRecord } from "../types";
 import {
-  hasHiddenNodes, isMeshNodeId, restoreHiddenNodes,
+  forgetBrowserNetwork, hasHiddenNodes, isMeshNodeId, restoreHiddenNodes,
 } from "../lib/node-transport";
 import { isNetworkDevice } from "../utils";
 import { reloginHref, type DeviceConnectionError } from "../lib/device-health";
@@ -124,7 +124,21 @@ export function ConnectView({
 }: ConnectViewProps) {
   const [view, setView] = useState<SubView>("overview");
   const [wirelessNodeId, setWirelessNodeId] = useState<string | null>(null);
-  const busy = Boolean(pendingAction || mirrorPending || nodesBusy);
+  const [networkError, setNetworkError] = useState("");
+  const [forgetting, setForgetting] = useState(false);
+  const busy = Boolean(pendingAction || mirrorPending || nodesBusy || forgetting);
+  const forgetNetwork = async (id: string, bound: boolean) => {
+    setNetworkError("");
+    setForgetting(true);
+    try {
+      await forgetBrowserNetwork(id, bound);
+      onRefresh();
+    } catch (error) {
+      setNetworkError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setForgetting(false);
+    }
+  };
   const activeNodeId = normalizeNodeId(selectedNodeId);
   const pendingKnockCount = meshStatus?.pendingKnocks?.length ?? 0;
 
@@ -224,23 +238,26 @@ export function ConnectView({
         </div>
       ) : null}
 
-      {view === "add-node" && (
-        <AddNodeForm
-          accountNetwork={accountNetwork}
-          hasLocalBackend={hasLocalBackend}
-          localAlreadyAdded={nodes.some(node => node.local)}
-          busy={busy}
-          nodesBusy={nodesBusy}
-          onAddBrowserInvite={onAddBrowserInvite}
-          onAddNode={onAddNode}
-          onRestoreLocalNode={onRestoreLocalNode}
-          onRefresh={onRefresh}
-          onDone={() => setView("overview")}
-        />
-      )}
+      {networkError && <p role="alert" className="text-sm text-destructive">{networkError}</p>}
 
-      {view === "security" && meshStatus && (
+      <AddNodeForm
+        active={view === "add-node"}
+        accountNetwork={accountNetwork}
+        hasLocalBackend={hasLocalBackend}
+        localAlreadyAdded={nodes.some(node => node.local)}
+        busy={busy}
+        nodesBusy={nodesBusy}
+        onAddBrowserInvite={onAddBrowserInvite}
+        onAddNode={onAddNode}
+        onRestoreLocalNode={onRestoreLocalNode}
+        onForget={forgetNetwork}
+        onDone={() => setView(current => current === "add-node" ? "overview" : current)}
+      />
+
+      {meshStatus && (
         <NetworkSettings
+          key={meshStatus.networkId}
+          active={view === "security"}
           busy={busy}
           meshStatus={meshStatus}
           onSaveMeshRelays={onSaveMeshRelays}
@@ -250,8 +267,8 @@ export function ConnectView({
         />
       )}
 
-      {view === "overview" ? (
-        refreshing && !nodes.length ? <Loading label="正在查找设备" /> : nodes.length === 0 ? (
+      <Activity mode={view === "overview" ? "visible" : "hidden"}>
+        {refreshing && !nodes.length ? <Loading label="正在查找设备" /> : nodes.length === 0 ? (
           <div className="feature-empty">
             <Icon aria-hidden="true" className="ui-icon" name="devices" />
             <strong>还没有接入任何物理机</strong>
@@ -549,7 +566,7 @@ export function ConnectView({
                               <Icon name={isNetworkDevice(device.serial) ? "wifi" : "usb"} />
                               <span className="grid min-w-0 gap-1">
                                 <strong className="truncate text-sm">{device.model || device.serial}</strong>
-                                <span className="truncate text-xs text-muted-foreground">
+                                <span className="break-all text-xs whitespace-normal text-muted-foreground">
                                   {isNetworkDevice(device.serial) ? "无线" : "USB"} · {device.serial}
                                 </span>
                               </span>
@@ -668,8 +685,8 @@ export function ConnectView({
               );
             })}
           </div>
-        )
-      ) : null}
+        )}
+      </Activity>
     </section>
   );
 }

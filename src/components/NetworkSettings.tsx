@@ -7,16 +7,18 @@ type Props = Pick<ConnectViewProps,
   "onSaveMeshRelays" | "onJoinMesh" | "onRespondMeshKnock" | "onRevokeMeshMember"
 > & {
   meshStatus: NonNullable<ConnectViewProps["meshStatus"]>;
+  active: boolean;
   busy: boolean;
 };
 
 export function NetworkSettings({
-  meshStatus, busy, onSaveMeshRelays, onJoinMesh, onRespondMeshKnock, onRevokeMeshMember,
+  meshStatus, active, busy, onSaveMeshRelays, onJoinMesh, onRespondMeshKnock, onRevokeMeshMember,
 }: Props) {
   const [relayInput, setRelayInput] = useState("");
   const [joinInviteInput, setJoinInviteInput] = useState("");
   const [inviteCopied, setInviteCopied] = useState(false);
 
+  if (!active) return null;
   return (
     <div className="grid min-w-0 gap-4">
       {/* Identity + Invite */}
