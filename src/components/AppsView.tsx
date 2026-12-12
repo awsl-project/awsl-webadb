@@ -1,6 +1,6 @@
-import { DevicePrompt } from "./DevicePrompt";
-import { appKey, appLabel } from "../../shared/apps";
-import { useMemo, useState } from "react";
+import { internalApps, launcherKey, launcherLabel, launcherDetail, LauncherIcon, type LauncherApp } from "./Launcher";
+import { useListPage, type ListMemory } from "../hooks/useListPage";
+import { useLayoutEffect, useMemo, useState } from "react";
 import {
   Check,
   Pin,
@@ -9,7 +9,6 @@ import {
   X,
 } from "lucide-react";
 import type { InstalledApp } from "../types";
-import { AppIcon } from "./AppIconImage";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Segments } from "./ui/choice";
@@ -23,7 +22,8 @@ interface AppsViewProps {
   autoFocus?: boolean;
   runningPackages: Set<string>;
   onRefresh: () => void;
-  onLaunch: (app: InstalledApp) => void;
+  memory?: ListMemory;
+  onLaunch: (app: LauncherApp) => void;
   onConnect: () => void;
   desktopPackages: Set<string>;
   onToggleDesktop: (packageName: string) => void;
@@ -37,42 +37,36 @@ export function AppsView({
   autoFocus,
   runningPackages,
   onRefresh,
+  memory,
   onLaunch,
   onConnect,
   desktopPackages,
   onToggleDesktop,
 }: AppsViewProps) {
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState("all");
+  const [editing, setEditing] = useState(false);
+  const [query, setQuery] = useState(memory?.query ?? "");
+  const [filter, setFilter] = useState(memory?.filter ?? "all");
+  useLayoutEffect(() => {
+    if (memory) Object.assign(memory, { query, filter });
+  }, [memory, query, filter]);
 
-  const visibleApps = useMemo(() => {
-    const normalized = query.trim().toLocaleLowerCase();
-    return apps
-      .filter(
-        (app) =>
-          `${appLabel(app)} ${app.packageName}`
-            .toLocaleLowerCase()
-            .includes(normalized) &&
-          (filter === "all" ||
-            (filter === "user" && !app.system) ||
-            (filter === "system" && app.system) ||
-            (filter === "pinned" && desktopPackages.has(appKey(app)))),
-      )
-      .sort((left, right) => left.name.localeCompare(right.name, "zh-CN"));
-  }, [apps, query, filter, desktopPackages]);
-
-  const groups = useMemo(
-    () => [
-      { title: "用户应用", apps: visibleApps.filter((app) => !app.system) },
-      { title: "系统应用", apps: visibleApps.filter((app) => app.system) },
-    ],
-    [visibleApps],
-  );
-
-  if (!hasDevice) return <DevicePrompt description="连接后可浏览、启动应用，或将它们固定到桌面。" onConnect={onConnect} />;
-
+  const groups = useMemo(() => {
+    const search = query.trim().toLocaleLowerCase();
+    const matches = (app: LauncherApp) =>
+      (filter !== "pinned" || desktopPackages.has(launcherKey(app))) &&
+      (!search || `${launcherLabel(app)} ${launcherDetail(app)}`.toLocaleLowerCase().includes(search));
+    const visible = hasDevice ? apps.filter(matches).sort((a, b) => a.name.localeCompare(b.name, "zh-CN")) : [];
+    return [
+      { title: "WebADB", apps: filter === "all" || filter === "pinned" ? internalApps.filter(matches) : [] },
+      { title: "用户应用", apps: filter === "system" ? [] : visible.filter(app => !app.system) },
+      { title: "系统应用", apps: filter === "user" ? [] : visible.filter(app => app.system) },
+    ].filter(group => group.apps.length);
+  }, [apps, query, filter, desktopPackages, hasDevice]);
+  const count = groups.reduce((sum, group) => sum + group.apps.length, 0);
+  const { root, more, limit, loadMore } = useListPage(memory, filter + query, count);
+  let remaining = limit;
   return (
-    <section className="flex min-h-0 flex-auto flex-col" aria-label="应用列表">
+    <section className="flex min-h-0 flex-auto flex-col" aria-label="应用列表" data-editing={editing}>
       <div className="app-filters shrink-0 space-y-3 px-[var(--gutter)] pt-4 pb-3">
         <div className="flex items-center gap-2">
           <label className="relative block min-w-0 flex-1">
@@ -87,7 +81,8 @@ export function AppsView({
                   ?.apps[0];
                 if (event.key === "Enter" && firstVisible) {
                   event.preventDefault();
-                  onLaunch(firstVisible);
+                  if (editing) onToggleDesktop(launcherKey(firstVisible));
+                  else onLaunch(firstVisible);
                 } else if (event.key === "Escape" && query) {
                   event.stopPropagation();
                   setQuery("");
@@ -113,13 +108,17 @@ export function AppsView({
             variant="outline"
             size="icon"
             className="size-11 shrink-0 rounded-xl"
-            disabled={Boolean(pending)}
+            disabled={!hasDevice || Boolean(pending)}
             onClick={onRefresh}
-            loading={Boolean(pending) && visibleApps.length > 0}
+            loading={Boolean(pending) && apps.length > 0}
             aria-label="刷新应用列表"
             title={pending || "刷新应用列表"}
           >
             <RefreshCw className="size-4" />
+          </Button>
+          <Button variant={editing ? "default" : "secondary"} aria-pressed={editing}
+            className="h-11 shrink-0 rounded-xl px-3" title="选择要固定到桌面的应用" onClick={() => setEditing(!editing)}>
+            {editing ? "完成" : "整理"}
           </Button>
         </div>
 
@@ -146,7 +145,7 @@ export function AppsView({
               size="sm"
               className="h-8 rounded-full"
               onClick={onRefresh}
-              disabled={Boolean(pending)}
+              disabled={!hasDevice || Boolean(pending)}
             >
               重新读取
             </Button>
@@ -154,78 +153,47 @@ export function AppsView({
         )}
       </div>
 
-      <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-[var(--gutter)] pb-4">
-        {pending && !visibleApps.length ? (
+      <div ref={root} className="drawer-scroll min-h-0 flex-auto overflow-y-auto overscroll-contain px-[var(--gutter)] pb-4">
+        {editing && <p role="status" className="mb-3 text-sm text-muted-foreground">点选应用以固定到桌面或移除</p>}
+        {groups.map(group => {
+          if (remaining <= 0) return null;
+          const items = group.apps.slice(0, remaining);
+          remaining -= items.length;
+          return (
+            <section className="drawer-group" key={group.title}>
+              <h2>{group.title}<span>{group.apps.length}</span></h2>
+              <div className="drawer-grid">
+                {items.map(app => {
+                  const key = launcherKey(app);
+                  const pinned = desktopPackages.has(key);
+                  const label = launcherLabel(app);
+                  return (
+                    <article key={key} className="phone-drawer-tile">
+                      <button type="button" className="drawer-launch" onClick={() => editing ? onToggleDesktop(key) : onLaunch(app)}
+                        aria-pressed={editing ? pinned : undefined}
+                        onContextMenu={event => { event.preventDefault(); setEditing(true); }}
+                        aria-label={editing ? `${pinned ? "从桌面移除" : "固定到桌面"}${label}` : `打开${label}`} title={`${label} · ${launcherDetail(app)}`}>
+                        <LauncherIcon app={app} className="drawer-icon" lazy running={runningPackages.has(key)} />
+                        <span className="w-full truncate">{app.name === launcherDetail(app) ? app.name.split(".").at(-1) : app.name}</span>
+                      </button>
+                      <span className="phone-drawer-pin" aria-hidden="true" data-pinned={pinned}>
+                        {pinned ? <Check size={13} /> : <Pin size={13} />}
+                      </span>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
+        {count > limit && <Button ref={more} variant="ghost" className="w-full" onClick={loadMore}>显示更多应用</Button>}
+        {!hasDevice ? (
+          <Button variant="outline" className="mt-5 w-full" onClick={onConnect}>连接设备以浏览 Android 应用</Button>
+        ) : pending && !apps.length ? (
           <Loading label={pending} layout="apps" />
-        ) : !visibleApps.length && !error ? (
-          <p className="py-16 text-center text-sm text-muted-foreground">
-            没有匹配的应用
-          </p>
+        ) : !count && !error ? (
+          <p className="py-12 text-center text-sm text-muted-foreground">没有匹配的应用</p>
         ) : null}
-
-        {groups
-            .filter((group) => group.apps.length)
-            .map((group) => (
-              <section key={group.title} className="mt-2 mb-6 last:mb-0">
-                <div className="mb-1 flex items-center justify-between px-1">
-                  <h2 className="m-0 text-sm font-semibold tracking-wide text-muted-foreground">
-                    {group.title}
-                  </h2>
-                  <span className="font-mono text-sm text-muted-foreground">
-                    {group.apps.length}
-                  </span>
-                </div>
-                <div className="grid grid-cols-1 gap-x-6 min-[660px]:grid-cols-2">
-                  {group.apps.map((app) => {
-                    const key = appKey(app);
-                    const pinned = desktopPackages.has(key);
-                    const running = runningPackages.has(key);
-                    const displayName =
-                      app.name === app.packageName
-                        ? app.packageName.split(".").at(-1)
-                        : app.name;
-                    return (
-                      <article key={key} className="phone-drawer-tile only:col-span-full">
-                        <button
-                          type="button"
-                          className="flex min-w-0 flex-1 items-center gap-3 bg-transparent py-3 pl-1 text-left"
-                          onClick={() => onLaunch(app)}
-                          aria-label={`打开${appLabel(app)}`}
-                          title={`${app.packageName} · 用户 ${app.userId}`}
-                        >
-                          <AppIcon
-                            name={app.name}
-                            src={app.iconUrl}
-                            className="size-11"
-                            loading="lazy"
-                            userId={app.userId}
-                            running={running}
-                          />
-                          <span className="grid min-w-0 gap-1">
-                            <span className="truncate text-[15px] font-medium">{displayName}</span>
-                            <span className="truncate text-[13px] text-muted-foreground">{app.packageName}</span>
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          className="phone-drawer-pin"
-                          onClick={() => onToggleDesktop(key)}
-                          aria-label={`${pinned ? "从桌面移除" : "固定到桌面"}${appLabel(app)}`}
-                          aria-pressed={pinned}
-                          title={pinned ? "已固定到桌面（点击移除）" : "固定到桌面"}
-                        >
-                          {pinned ? (
-                            <Check className="size-4" aria-hidden="true" />
-                          ) : (
-                            <Pin className="size-4" aria-hidden="true" />
-                          )}
-                        </button>
-                      </article>
-                    );
-                  })}
-                </div>
-              </section>
-            ))}
       </div>
     </section>
   );

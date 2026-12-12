@@ -213,8 +213,9 @@ test("app list exposes distinct clone labels, running state and favorites", asyn
   );
   expect(html).toContain('aria-label="打开微信"');
   expect(html).toContain('aria-label="打开微信 · 用户 999"');
-  expect(html).toContain('aria-label="固定到桌面微信"');
-  expect(html).toContain('aria-label="从桌面移除微信 · 用户 999"');
+  expect(html).toContain('aria-label="打开推流"');
+  expect(html).toContain('aria-label="打开设置"');
+  expect(html.match(/data-pinned="true"/g)).toHaveLength(1);
   expect(html.match(/运行中/g)).toHaveLength(1);
 });
 
@@ -295,5 +296,5 @@ test("phone desktop home renders status bar, widgets, app tiles and floating doc
   );
   expect(dockHtml).toContain('aria-label="底部停靠栏"');
   expect(dockHtml).toContain('aria-label="全部应用"');
-  expect(dockHtml).toContain('aria-label="打开系统摄像头"');
+  expect(dockHtml).toContain('aria-label="推流"');
 });

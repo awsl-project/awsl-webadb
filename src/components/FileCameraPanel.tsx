@@ -23,7 +23,13 @@ import { Badge } from "./ui/badge";
 import { Input } from "./ui/input";
 import { ChoiceMenu, Segments } from "./ui/choice";
 
+export interface CameraPreferences {
+  kind?: SourceKind;
+  aspect?: CameraAspect;
+}
+
 interface Props {
+  memory?: CameraPreferences;
   nodeId?: string;
   running: boolean;
   enabled: boolean;
@@ -56,6 +62,7 @@ const sources = [
 ] as const;
 
 export function FileCameraPanel({
+  memory,
   nodeId = LOCAL_NODE_ID,
   running,
   enabled,
@@ -70,7 +77,7 @@ export function FileCameraPanel({
   onPause,
 }: Props) {
   const [kind, setKind] = useState<SourceKind>(
-    camera?.sourceKind === "webcam" ? "webcam" : "image",
+    memory?.kind ?? (camera?.sourceKind === "webcam" ? "webcam" : "image"),
   );
   const [source, setSource] = useState<{
     file: File;
@@ -84,12 +91,15 @@ export function FileCameraPanel({
   const [urlKind, setUrlKind] = useState<"" | MediaKind>("");
   const [url, setUrl] = useState("");
   const [aspect, setAspect] = useState<CameraAspect>(
-    camera?.aspect ?? "original",
+    camera?.aspect ?? memory?.aspect ?? "original",
   );
   useEffect(
-    () => setAspect(camera?.aspect ?? "original"),
-    [camera?.aspect, camera?.producerId],
+    () => setAspect(camera?.aspect ?? memory?.aspect ?? "original"),
+    [camera?.aspect, camera?.producerId, memory],
   );
+  useEffect(() => {
+    if (memory) Object.assign(memory, { kind, aspect });
+  }, [memory, kind, aspect]);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const previewUrl = source?.url;
@@ -138,7 +148,7 @@ export function FileCameraPanel({
     ? camera?.height
     : format.height || selectedFile?.height;
   const previewRatio =
-    previewWidth && previewHeight ? previewWidth / previewHeight : 1;
+    previewWidth && previewHeight ? previewWidth / previewHeight : 16 / 9;
   const previewLabel = enabled
     ? `${camera?.width} × ${camera?.height}`
     : format.value === "original"
@@ -192,7 +202,7 @@ export function FileCameraPanel({
       className="file-camera-panel flex min-h-0 flex-1 flex-col"
       aria-label="系统摄像头来源"
     >
-      <div className="camera-source-body grid min-h-0 flex-1 grid-cols-1 content-start gap-5 overflow-y-auto overscroll-contain px-[var(--gutter)] py-4 min-[650px]:grid-cols-[minmax(0,1fr)_220px]">
+      <div className="camera-source-body grid min-h-0 flex-1 grid-cols-1 content-start gap-5 overflow-y-auto overscroll-contain px-[var(--gutter)] py-4 min-[650px]:grid-cols-[minmax(0,1fr)_32%]">
         <div className="min-w-0 space-y-3">
           <div className="flex items-center justify-between gap-3 text-xs">
             <strong className="text-sm font-semibold">推流来源</strong>
@@ -371,7 +381,7 @@ export function FileCameraPanel({
             </p>
           )}
         </div>
-        <div className={`mx-auto w-full max-w-[220px] space-y-3 self-start ${!selectedFile && !enabled && !pending ? "max-[649px]:hidden" : ""}`}>
+        <div className="mx-auto w-full space-y-3 self-start">
           <div className="flex items-center justify-between text-xs">
             <strong className="font-medium">
               {enabled ? "当前输出画面" : "画面预览"}
@@ -384,7 +394,7 @@ export function FileCameraPanel({
             className="mx-auto flex max-w-full items-center justify-center overflow-hidden rounded-2xl border border-border bg-[#11151d] shadow-lg"
             style={{
               aspectRatio: previewRatio,
-              width: Math.min(220, 300 * previewRatio),
+              width: Math.min(340, 260 * previewRatio),
             }}
           >
             {enabled && camera?.lastFrameAt ? (

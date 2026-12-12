@@ -10,6 +10,7 @@ import {
   Link2,
   Power,
   Settings,
+  Usb,
   Volume2,
   Wifi,
   WifiOff,
@@ -21,6 +22,7 @@ import { Button } from "./ui/button";
 
 interface PhoneStatusBarProps {
   deviceName?: string;
+  wireless: boolean;
   snapshot: DeviceSnapshot;
   connectionError?: DeviceConnectionError["kind"];
   camera?: CameraState;
@@ -40,6 +42,7 @@ const connectionLabels: Record<DeviceConnectionError["kind"], string> = {
 
 export const PhoneStatusBar = memo(function PhoneStatusBar({
   deviceName,
+  wireless,
   snapshot,
   connectionError,
   camera,
@@ -53,6 +56,7 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
   const [popoverOpen, setPopoverOpen] = useState(false);
   const statusAreaRef = useRef<HTMLDivElement | null>(null);
 
+  const ConnectionIcon = wireless ? Wifi : Usb;
   const online = Boolean(deviceName) && !connectionError;
   const batteryNum = Number.parseInt(snapshot.batteryLevel, 10);
   const hasBattery = Number.isFinite(batteryNum);
@@ -151,12 +155,12 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
           aria-label="设备状态与快捷控制"
           title={
             online
-              ? `${snapshot.manufacturer} ${deviceName} · 点击展开快捷状态`
+              ? `${deviceName} · ${wireless ? "无线" : "USB"} · 点击展开快捷状态`
               : "管理设备连接"
           }
         >
           {online ? (
-            <Wifi className="size-3.5 text-emerald-400" aria-hidden="true" />
+            <ConnectionIcon className="size-3.5 text-emerald-400" aria-hidden="true" />
           ) : (
             <WifiOff className="size-3.5 opacity-65" aria-hidden="true" />
           )}

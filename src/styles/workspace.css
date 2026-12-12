@@ -316,8 +316,8 @@
 .desktop-window {
   max-width: 100vw;
   --workspace-bottom: calc(var(--app-viewport-height, 100dvh) - var(--phone-dock-clearance));
-  --window-limit: max(180px, var(--workspace-bottom) - 64px);
-  top: clamp(8px, var(--window-y), var(--workspace-bottom) - min(var(--window-height), var(--window-limit)));
+  --window-limit: max(180px, var(--workspace-bottom) - var(--phone-statusbar-height));
+  top: clamp(var(--phone-statusbar-height), var(--window-y), var(--workspace-bottom) - min(var(--window-height), var(--window-limit)));
   max-height: var(--window-limit);
 }
 button:focus-visible,

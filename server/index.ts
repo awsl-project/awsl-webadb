@@ -1,3 +1,4 @@
+import { serveVersionedAssets } from "./static-assets";
 import { rememberedDevices } from "./remembered-devices";
 import { createOriginGuard } from "./request-origin";
 import { createNodeRegistry, matchesNodeToken } from "./node-registry";
@@ -1114,6 +1115,7 @@ app.use(
 
 app.use("/auth", (_req, res) => res.sendStatus(404));
 
+serveVersionedAssets(app, distDir);
 if (distDir.startsWith("/$bunfs/")) {
   app.get(/^(?!\/api\/|\/ws\/).*/, async (request, response) => {
     let path = resolve(distDir, `.${decodeURIComponent(request.path)}`);

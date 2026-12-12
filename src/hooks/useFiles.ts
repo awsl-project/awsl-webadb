@@ -47,14 +47,7 @@ export function useFiles(
         if (!current()) return;
         setFilesPath(normalizedPath);
         setFilesEntries(
-          entries
-            .filter((entry) => entry.name !== "." && entry.name !== "..")
-            .sort(
-              (left, right) =>
-                Number(right.type === LinuxFileType.Directory) -
-                  Number(left.type === LinuxFileType.Directory) ||
-                left.name.localeCompare(right.name, "zh-CN", { numeric: true }),
-            ),
+          entries.filter((entry) => entry.name !== "." && entry.name !== ".."),
         );
         if (!silent) onMessage(`已读取 ${normalizedPath}`);
       } catch (error) {
@@ -121,7 +114,7 @@ export function useFiles(
             }
             setTransferProgress(
               entry.size > 0n
-                ? Math.min(100, (received / Number(entry.size)) * 100)
+                ? Math.min(100, Math.floor((received / Number(entry.size)) * 100))
                 : 0,
             );
           }
@@ -240,7 +233,7 @@ export function useFiles(
                 transform(chunk, controller) {
                   if (!current()) throw new Error("设备已切换，上传已停止");
                   sent += chunk.byteLength;
-                  setTransferProgress(total ? (sent / total) * 100 : 0);
+                  setTransferProgress(total ? Math.floor((sent / total) * 100) : 0);
                   controller.enqueue(chunk);
                 },
               }),

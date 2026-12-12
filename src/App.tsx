@@ -34,11 +34,13 @@ import { useApps } from "./hooks/useApps";
 import { useDeviceControls } from "./hooks/useDeviceControls";
 import { useAppWindows } from "./hooks/useAppWindows";
 
-import { WorkspacePanel, type Panel, type WorkspaceTool } from "./components/WorkspacePanel";
+import { WorkspacePanel } from "./components/WorkspacePanel";
+import { internalApps, type LauncherApp, type Panel, type WorkspaceTool } from "./components/Launcher";
+import type { ListMemory } from "./hooks/useListPage";
 import { useConfirmation } from "./components/ui/confirmation";
 import { Loading, Spinner } from "./components/ui/loading";
 import { reloginHref } from "./lib/device-health";
-import { formatError } from "./utils";
+import { formatError, isNetworkDevice } from "./utils";
 
 import {
   DesktopSettingsView,
@@ -63,7 +65,7 @@ import { FilesView } from "./components/FilesView";
 import { ControlsView } from "./components/ControlsView";
 import { AppsView } from "./components/AppsView";
 import { ConnectView } from "./components/ConnectView";
-import { FileCameraPanel } from "./components/FileCameraPanel";
+import { FileCameraPanel, type CameraPreferences } from "./components/FileCameraPanel";
 
 const AppInspector = lazy(() =>
   import("./components/AppInspector").then((module) => ({
@@ -80,6 +82,7 @@ const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences = {
   wallpaper: "ocean",
   iconSize: "standard",
   reduceMotion: false,
+  shortcuts: [],
 };
 const DESKTOP_APP_PRIORITY = [
   /com\.tencent\.mm/i,
@@ -179,6 +182,11 @@ function readDesktopPreferences() {
         ? (stored.iconSize as DesktopPreferences["iconSize"])
         : DEFAULT_DESKTOP_PREFERENCES.iconSize,
       reduceMotion: Boolean(stored.reduceMotion),
+      shortcuts: Array.isArray(stored.shortcuts) ? stored.shortcuts.filter((item, index, all) =>
+        item && internalApps.some(app => app.key === item.key) &&
+        Number.isInteger(item.position) && item.position >= 0 &&
+        all.findIndex(other => other?.key === item.key) === index,
+      ) : [],
     };
   } catch {
     return DEFAULT_DESKTOP_PREFERENCES;
@@ -193,7 +201,8 @@ export default function App() {
     () => window.matchMedia("(max-width: 900px)").matches,
   );
   const [message, setMessage] = useState("正在连接后端 bridge。");
-  const [activePanel, setActivePanel] = useState<Panel | null>(null);
+  const [panels, setPanels] = useState<Panel[]>([]);
+  const activePanel = panels.at(-1);
   const launcherOpen = activePanel === "apps";
   const [desktopPreference, setDesktopPreference] = useState<{
     deviceId: string;
@@ -295,6 +304,9 @@ export default function App() {
     : mirrorVisible ? mirrorWindow.zIndex : 0;
   const frontWindow = filesLayer > mirrorLayer ? "files" : mirrorVisible ? "mirror" : undefined;
   const deviceKey = devicesHook.selectedTransportId ? `${selectedNodeId}:${devicesHook.selectedTransportId}` : "";
+  const session = useMemo(() => ({
+    drawer: {} as ListMemory, files: {} as ListMemory, camera: {} as CameraPreferences,
+  }), [deviceKey]);
   const overwrite = useConfirmation(deviceKey);
   const files = useFiles(deviceKey, devicesHook.withDevice, showMessage, overwrite.ask);
   const apps = useApps(
@@ -316,6 +328,7 @@ export default function App() {
     showMessage,
     apps.apps,
     Math.max(filesLayer, mirrorLayer),
+    activePanel || mirrorFullscreen.fullscreen ? Infinity : fileWindow.maximized ? filesLayer : 0,
     selectedNodeId,
   );
   const mirror = useMirror(
@@ -428,10 +441,14 @@ export default function App() {
   const openTool = useCallback(
     (id: WorkspaceTool, toggle = false) => {
       if (id !== "files" && id !== "mirror") {
-        setActivePanel(current => toggle && current === id ? null : id);
+        setPanels(current => {
+          if (toggle && current.at(-1) === id) return [];
+          const index = current.indexOf(id);
+          return index < 0 ? [...current, id] : current.slice(0, index + 1);
+        });
         return;
       }
-      setActivePanel(null);
+      setPanels([]);
       const setWindow = id === "files" ? setFileWindow : setMirrorWindow;
       const zIndex = nextZIndex();
       setWindow(current =>
@@ -491,11 +508,12 @@ export default function App() {
   }, [focusWindow, mirror.requestMirrorStart]);
 
   const handleLaunchApp = useCallback(
-    (app: InstalledApp) => {
-      setActivePanel(null);
+    (app: LauncherApp) => {
+      if ("tool" in app) return openTool(app.tool);
+      setPanels([]);
       appWindows.openApp(app);
     },
-    [appWindows.openApp],
+    [appWindows.openApp, openTool],
   );
 
   const handleStopApp = useCallback(
@@ -518,7 +536,7 @@ export default function App() {
   );
   useEffect(() => {
     void apps.loadMetadata(
-      launcherOpen || homeSearchActive
+      launcherOpen || (!activePanel && homeSearchActive)
         ? apps.apps.map(appKey)
         : [...currentDesktopPackages],
     );
@@ -526,6 +544,7 @@ export default function App() {
     apps.apps,
     apps.loadMetadata,
     launcherOpen,
+    activePanel,
     homeSearchActive,
     currentDesktopPackages,
   ]);
@@ -621,6 +640,16 @@ export default function App() {
 
   const handleToggleDesktop = useCallback(
     async (packageName: string) => {
+      if (internalApps.some(app => app.key === packageName)) {
+        setDesktopPreferences(current => {
+          const pins = current.shortcuts;
+          const shortcuts = pins.some(pin => pin.key === packageName)
+            ? pins.filter(pin => pin.key !== packageName)
+            : [...pins, { key: packageName, position: currentDesktopPackages.size + pins.length }];
+          return { ...current, shortcuts };
+        });
+        return;
+      }
       const defaults = defaultDesktopApps.map(appKey);
       const current = desktopPackages ?? defaults;
       const app = apps.apps.find((item) => appKey(item) === packageName);
@@ -639,29 +668,41 @@ export default function App() {
         `${app ? appLabel(app) : packageName}${next.includes(packageName) ? " 已添加到桌面" : " 已从桌面移除"}`,
       );
     },
-    [apps.apps, defaultDesktopApps, desktopPackages, persistDesktopPackages, showMessage],
+    [apps.apps, currentDesktopPackages, defaultDesktopApps, desktopPackages, persistDesktopPackages, showMessage],
   );
 
   const handleReorderDesktop = useCallback(
     (orderedVisibleKeys: string[]) => {
       const current = desktopPackages ?? defaultDesktopApps.map(appKey);
-      const visibleSet = new Set(orderedVisibleKeys);
+      const shortcuts = orderedVisibleKeys.flatMap((key, position) =>
+        internalApps.some(app => app.key === key) ? [{ key, position }] : [],
+      );
+      setDesktopPreferences(current => ({ ...current, shortcuts }));
+      const androidKeys = orderedVisibleKeys.filter(key => !shortcuts.some(pin => pin.key === key));
+      const visibleSet = new Set(androidKeys);
       let visibleIndex = 0;
       const merged = current.map((key) =>
-        visibleSet.has(key) ? (orderedVisibleKeys[visibleIndex++] ?? key) : key,
+        visibleSet.has(key) ? (androidKeys[visibleIndex++] ?? key) : key,
       );
-      while (visibleIndex < orderedVisibleKeys.length) {
-        const key = orderedVisibleKeys[visibleIndex++]!;
+      while (visibleIndex < androidKeys.length) {
+        const key = androidKeys[visibleIndex++]!;
         if (!merged.includes(key)) merged.push(key);
       }
-      void persistDesktopPackages(merged.slice(0, MAX_DESKTOP_APPS));
+      if (merged.some((key, i) => current[i] !== key)) void persistDesktopPackages(merged.slice(0, MAX_DESKTOP_APPS));
     },
     [defaultDesktopApps, desktopPackages, persistDesktopPackages],
   );
 
+  const pinnedApps = useMemo(() => new Set([
+    ...currentDesktopPackages, ...desktopPreferences.shortcuts.map(pin => pin.key),
+  ]), [currentDesktopPackages, desktopPreferences.shortcuts]);
+  const searchableApps = useMemo(() => [...internalApps, ...apps.apps], [apps.apps]);
+
   const contentByView: Record<PanelView, ReactNode> = {
     apps: (
       <AppsView
+        key={deviceKey}
+        memory={session.drawer}
         autoFocus={!isCompactViewport}
         apps={apps.apps}
         pending={apps.appsPending}
@@ -671,13 +712,15 @@ export default function App() {
         onRefresh={() => void apps.refreshApps()}
         onLaunch={handleLaunchApp}
         onConnect={() => focusWindow("connect")}
-        desktopPackages={currentDesktopPackages}
+        desktopPackages={pinnedApps}
         onToggleDesktop={(packageName) => void handleToggleDesktop(packageName)}
       />
     ),
     mirror: mirrorContent,
     files: (
       <FilesView
+        key={deviceKey}
+        memory={session.files}
         selectedDevice={devicesHook.selectedDevice}
         filesPath={files.filesPath}
         filesEntries={files.filesEntries}
@@ -768,7 +811,9 @@ export default function App() {
       <DesktopSettingsView
         preferences={desktopPreferences}
         onChange={setDesktopPreferences}
-        onReset={() => setDesktopPreferences(DEFAULT_DESKTOP_PREFERENCES)}
+        onConnect={() => openTool("connect")}
+        deviceName={selectedDeviceName}
+        onReset={() => setDesktopPreferences(current => ({ ...DEFAULT_DESKTOP_PREFERENCES, shortcuts: current.shortcuts }))}
       />
     ),
   };
@@ -778,11 +823,13 @@ export default function App() {
       active={activePanel}
       mobile={isMobileLayout}
       deviceName={selectedDeviceName}
-      onOpen={openTool}
-      onClose={() => setActivePanel(null)}
+      onBack={panels.length > 1 ? () => setPanels(current => current.slice(0, -1)) : undefined}
+      onClose={() => setPanels([])}
     >
       {activePanel === "camera" ? (
         <FileCameraPanel
+          key={deviceKey}
+          memory={session.camera}
           onConnect={() => focusWindow("connect")}
           nodeId={selectedNodeId}
           running={Boolean(devicesHook.selectedTransportId)}
@@ -1028,11 +1075,20 @@ export default function App() {
     [desktopPackages, apps.apps, defaultDesktopApps],
   );
 
+  const homeApps = useMemo(() => {
+    const items: LauncherApp[] = [...desktopApps];
+    for (const { key, position } of desktopPreferences.shortcuts) {
+      const app = internalApps.find(item => item.key === key);
+      if (app) items.splice(position, 0, app);
+    }
+    return items;
+  }, [desktopApps, desktopPreferences.shortcuts]);
+
   const handleShowDesktop = useCallback(() => {
     appWindows.minimizeAll();
     setFileWindow((current) => ({ ...current, minimized: true }));
     setMirrorWindow((current) => ({ ...current, minimized: true }));
-    setActivePanel(null);
+    setPanels([]);
   }, [appWindows.minimizeAll]);
 
   const handleQuickControl = useCallback(
@@ -1068,6 +1124,7 @@ export default function App() {
       <section className="desktop-workspace dex-desktop">
         {desktopPreferences.wallpaper === "ocean" && <LakeWallpaper />}
         <PhoneStatusBar
+          wireless={isNetworkDevice(selectedRawSerial)}
           deviceName={selectedDeviceName ?? undefined}
           snapshot={controls.snapshot}
           connectionError={connectionError?.kind}
@@ -1110,8 +1167,9 @@ export default function App() {
 
         <WorkspaceHome
           deviceName={selectedDeviceName ?? undefined}
-          apps={desktopApps}
-          allApps={apps.apps}
+          key={deviceKey}
+          apps={homeApps}
+          allApps={searchableApps}
           pending={apps.appsPending}
           runningPackages={appWindows.runningPackages}
           iconSize={desktopPreferences.iconSize}
@@ -1130,7 +1188,7 @@ export default function App() {
           activeAppId={appWindows.activeId}
           onOpen={toggleWindow}
           onFocusApp={(id) => {
-            setActivePanel(null);
+            setPanels([]);
             const target = appWindows.windows.find((w) => w.id === id);
             if (target && appWindows.activeId === id && !target.minimized) {
               appWindows.minimizeWindow(id);

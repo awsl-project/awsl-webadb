@@ -1,3 +1,4 @@
+import { useListPage, type ListMemory } from "../hooks/useListPage";
 import { DevicePrompt } from "./DevicePrompt";
 import { ChoiceMenu, SettingSwitch } from "./ui/choice";
 import { Loading } from "./ui/loading";
@@ -5,12 +6,15 @@ import { ArrowDownAZ, Clock3, HardDrive } from "lucide-react";
 import { Icon } from "@/components/Icon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useEffect, useMemo, useState, type RefObject } from "react";
+import { useLayoutEffect, useMemo, useState, type RefObject } from "react";
 import { LinuxFileType, type AdbSync } from "@yume-chan/adb";
 import type { DeviceRecord } from "../types";
 import { formatFileSize, formatFileTime, getParentDevicePath } from "../utils";
 
+const fileNameOrder = new Intl.Collator("zh-CN", { numeric: true });
+
 interface FilesViewProps {
+  memory?: ListMemory;
   selectedDevice: DeviceRecord | null;
   filesPath: string;
   filesEntries: AdbSync.OpenDir.Entry[];
@@ -27,6 +31,7 @@ interface FilesViewProps {
 }
 
 export function FilesView({
+  memory,
   selectedDevice,
   filesPath,
   filesEntries,
@@ -42,38 +47,40 @@ export function FilesView({
   onConnect,
 }: FilesViewProps) {
   const [pathInput, setPathInput] = useState(filesPath);
-  const [query, setQuery] = useState("");
-  const [sort, setSort] = useState("name");
-  const [showHidden, setShowHidden] = useState(false);
+  const [query, setQuery] = useState(memory?.path === filesPath ? memory.query ?? "" : "");
+  const [sort, setSort] = useState(memory?.filter ?? "name");
+  const [showHidden, setShowHidden] = useState(memory?.showHidden ?? false);
   const busy = Boolean(filesPending);
-  useEffect(() => {
+  useLayoutEffect(() => {
     setPathInput(filesPath);
-    setQuery("");
-  }, [filesPath, selectedDevice?.serial]);
-  const entries = useMemo(
-    () =>
-      filesEntries
-        .filter(
-          (entry) =>
-            (showHidden || !entry.name.startsWith(".")) &&
-            entry.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
-        )
-        .sort((left, right) => {
-          const folders =
-            Number(right.type === LinuxFileType.Directory) -
-            Number(left.type === LinuxFileType.Directory);
-          if (folders) return folders;
-          if (sort === "size" && left.size !== right.size)
-            return left.size > right.size ? -1 : 1;
-          if (sort === "time" && left.mtime !== right.mtime)
-            return left.mtime > right.mtime ? -1 : 1;
-          return left.name.localeCompare(right.name, "zh-CN", {
-            numeric: true,
-          });
-        }),
-    [filesEntries, query, showHidden, sort],
+    if (memory?.path !== filesPath) setQuery("");
+  }, [filesPath, memory, selectedDevice?.serial]);
+  useLayoutEffect(() => {
+    if (memory) Object.assign(memory, { query, filter: sort, showHidden, path: filesPath });
+  }, [memory, query, sort, showHidden, filesPath]);
+  const sortedEntries = useMemo(
+    () => [...filesEntries].sort((left, right) => {
+      const folders =
+        Number(right.type === LinuxFileType.Directory) -
+        Number(left.type === LinuxFileType.Directory);
+      if (folders) return folders;
+      if (sort === "size" && left.size !== right.size)
+        return left.size > right.size ? -1 : 1;
+      if (sort === "time" && left.mtime !== right.mtime)
+        return left.mtime > right.mtime ? -1 : 1;
+      return fileNameOrder.compare(left.name, right.name);
+    }),
+    [filesEntries, sort],
   );
+  const entries = useMemo(() => {
+    const search = query.toLocaleLowerCase();
+    return sortedEntries.filter(entry =>
+      (showHidden || !entry.name.startsWith(".")) &&
+      (!search || entry.name.toLocaleLowerCase().includes(search)),
+    );
+  }, [sortedEntries, query, showHidden]);
 
+  const { root, more, limit, loadMore } = useListPage(memory, JSON.stringify([filesPath, query, sort, showHidden]), entries.length);
   if (!selectedDevice) return <DevicePrompt description="连接后可浏览手机存储，上传或下载文件。" onConnect={onConnect} />;
 
   return (
@@ -268,7 +275,7 @@ export function FilesView({
           </Button>
         </div>
       ) : null}
-      <div className="file-list">
+      <div ref={root} className="file-list">
         {!entries.length && !busy && !filesError ? (
           <div className="feature-empty">
             <Icon
@@ -287,7 +294,7 @@ export function FilesView({
         {busy && !filesEntries.length ? (
           <Loading label={filesPending} layout="files" />
         ) : null}
-        {entries.map((entry) => {
+        {entries.slice(0, limit).map((entry) => {
           const directory = entry.type === LinuxFileType.Directory;
           const link = entry.type === LinuxFileType.Link;
           return (
@@ -360,6 +367,7 @@ export function FilesView({
             </div>
           );
         })}
+        {entries.length > limit && <Button ref={more} variant="ghost" className="w-full" onClick={loadMore}>显示更多文件</Button>}
       </div>
       <footer className="files-status" role="status">
         <span>

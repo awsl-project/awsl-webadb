@@ -1,5 +1,7 @@
+import { Layers } from "lucide-react";
+import { Popover } from "radix-ui";
 import { memo } from "react";
-import { dockTools, tools, type WorkspaceTool } from "./WorkspacePanel";
+import { dockTools, tools, type WorkspaceTool } from "./Launcher";
 import type { CameraState } from "../../shared/sessions";
 import type { AppWindow } from "../hooks/useAppWindows";
 import { appLabel } from "../../shared/apps";
@@ -26,7 +28,7 @@ export const PhoneDock = memo(function PhoneDock({
     <div className="phone-dock-anchor">
       <nav className="phone-dock" aria-label="底部停靠栏">
         {dockTools.map(view => {
-          const { title, icon: DockIcon } = tools[view];
+          const { title, color, icon: DockIcon } = tools[view];
           const isCamera = view === "camera";
           const streaming = isCamera && camera?.enabled;
           const active = activeView === view;
@@ -36,11 +38,11 @@ export const PhoneDock = memo(function PhoneDock({
               type="button"
               className={`phone-dock-item ${active || streaming ? "is-active" : ""}`}
               onClick={() => onOpen(view)}
-              aria-label={isCamera ? "打开系统摄像头" : title}
+              aria-label={title}
               aria-pressed={active}
               title={streaming ? (camera.paused ? "虚拟摄像头已暂停" : "虚拟摄像头推流中") : title}
             >
-              <span className="phone-dock-squircle relative">
+              <span className="phone-dock-squircle tool-icon relative" style={{ backgroundColor: color }}>
                 <DockIcon className="size-6" aria-hidden="true" />
                 {streaming && (
                   <span
@@ -49,38 +51,34 @@ export const PhoneDock = memo(function PhoneDock({
                   />
                 )}
               </span>
-              <span className="phone-dock-label">{isCamera ? "摄像头" : title}</span>
+              <span className="phone-dock-label">{title}</span>
               <span className="phone-dock-dot" aria-hidden="true" />
             </button>
           );
         })}
 
         {openApps.length > 0 ? (
-          <>
-            <span className="phone-dock-divider" aria-hidden="true" />
-            {openApps.map((win) => {
-              const isFocused = activeAppId === win.id && !win.minimized;
-              return (
-                <button
-                  key={win.id}
-                  type="button"
-                  className={`phone-dock-item is-running ${isFocused ? "is-active" : ""}`}
-                  onClick={() => onFocusApp(win.id)}
-                  aria-label={`切换到 ${appLabel(win.app)}`}
-                  title={`${appLabel(win.app)}${win.minimized ? "（已最小化）" : ""}`}
-                >
-                  <span className="phone-dock-squircle phone-dock-app-icon">
-                    <span className="text-xs font-semibold">
-                      {win.app.name.trim().slice(0, 1)}
+          <Popover.Root>
+            <Popover.Trigger className="phone-dock-item" aria-label={`运行中的应用，${openApps.length} 个`}>
+              <span className="phone-dock-squircle"><Layers size={21} /></span>
+              <span className="phone-dock-label">运行 {openApps.length}</span>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content className="running-picker" aria-label="运行中的应用" side="top" sideOffset={10}
+                collisionPadding={10} onCloseAutoFocus={event => event.preventDefault()}>
+                {openApps.map(win => (
+                  <Popover.Close key={win.id} className="running-item" onClick={() => onFocusApp(win.id)}>
+                    <span className="phone-dock-squircle phone-dock-app-icon">
+                      {win.app.name.slice(0, 1)}
+                      <AppIconImage src={win.app.iconUrl} />
                     </span>
-                    <AppIconImage src={win.app.iconUrl} />
-                  </span>
-                  <span className="phone-dock-label">{win.app.name}</span>
-                  <span className="phone-dock-dot" aria-hidden="true" />
-                </button>
-              );
-            })}
-          </>
+                    <span className="truncate">{appLabel(win.app)}</span>
+                    <small>{win.minimized ? "已最小化" : activeAppId === win.id ? "最小化" : "切换"}</small>
+                  </Popover.Close>
+                ))}
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
         ) : null}
       </nav>
     </div>

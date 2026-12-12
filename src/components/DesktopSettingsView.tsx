@@ -1,4 +1,4 @@
-import { Check, Monitor, Moon, RotateCcw, Sun } from "lucide-react";
+import { Check, ChevronRight, MonitorSmartphone, Monitor, Moon, RotateCcw, Sun } from "lucide-react";
 import { RadioGroup } from "radix-ui";
 import { Button } from "./ui/button";
 import { Segments, SettingSwitch } from "./ui/choice";
@@ -10,12 +10,15 @@ export interface DesktopPreferences {
   wallpaper: WallpaperId;
   iconSize: "compact" | "standard" | "large";
   reduceMotion: boolean;
+  shortcuts: { key: string; position: number }[];
 }
 
 interface DesktopSettingsViewProps {
   preferences: DesktopPreferences;
   onChange: (preferences: DesktopPreferences) => void;
   onReset: () => void;
+  onConnect: () => void;
+  deviceName?: string;
 }
 
 const WALLPAPERS: ReadonlyArray<{
@@ -59,9 +62,19 @@ export function DesktopSettingsView({
   preferences,
   onChange,
   onReset,
+  onConnect,
+  deviceName,
 }: DesktopSettingsViewProps) {
   return (
     <section className="desk-settings">
+      <button className="settings-device" onClick={onConnect} type="button">
+        <span className="builtin-icon size-11 bg-primary"><MonitorSmartphone /></span>
+        <span className="min-w-0 flex-1 text-left">
+          <strong className="block truncate text-[15px]">{deviceName || "连接 Android 设备"}</strong>
+          <span className="text-xs text-muted-foreground">设备连接与网络</span>
+        </span>
+        <ChevronRight size={18} />
+      </button>
       <section>
         <h2>外观主题</h2>
         <Segments<DesktopPreferences["theme"]>
