@@ -90,11 +90,12 @@
 
 .mirror-empty {
   position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
+  inset: 0;
   display: grid;
-  gap: 4px;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  text-align: center;
   padding: 14px 16px;
   border-radius: 18px;
   background: rgba(12, 20, 31, 0.56);

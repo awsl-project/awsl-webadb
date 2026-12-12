@@ -214,12 +214,14 @@
 
 .loading-preview i::after { width: 42%; height: 9px; }
 .loading-preview i:nth-child(odd)::after { width: 60%; }
-[data-layout="apps"] .loading-preview { grid-template-columns: repeat(6, 1fr); }
-[data-layout="apps"] i { flex-direction: column; }
-[data-layout="apps"] i::before { width: 48px; height: 48px; border-radius: 14px; }
+[data-layout="apps"] { padding: 12px 4px; }
+[data-layout="apps"] .loading-preview { grid-template-columns: 1fr 1fr; gap: 20px 24px; }
+[data-layout="apps"] i::before { width: 40px; height: 40px; }
+@media (max-width: 659px) {
+  [data-layout="apps"] .loading-preview { grid-template-columns: 1fr; }
+}
 @keyframes skeleton { from { opacity: .45; } to { opacity: 1; } }
 @media (max-width: 600px) {
-  [data-layout="apps"] .loading-preview { grid-template-columns: repeat(3, 1fr); }
   .segments button { min-height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) {

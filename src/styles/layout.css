@@ -37,8 +37,6 @@
 }
 
 .screen-sidebar-group + .screen-sidebar-group {
-  margin-top: 14px;
-  padding-top: 14px;
   border-top: 1px solid rgba(53, 95, 189, 0.08);
 }
 

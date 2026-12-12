@@ -40,9 +40,10 @@ import { Loading, Spinner } from "./components/ui/loading";
 import { reloginHref } from "./lib/device-health";
 import { formatError } from "./utils";
 
-import type {
-  DesktopPreferences,
-  WallpaperId,
+import {
+  DesktopSettingsView,
+  type DesktopPreferences,
+  type WallpaperId,
 } from "./components/DesktopSettingsView";
 
 import {
@@ -58,45 +59,15 @@ import { WorkspaceHome } from "./components/WorkspaceHome";
 import { PhoneStatusBar } from "./components/PhoneStatusBar";
 import { PhoneDock } from "./components/PhoneDock";
 
-const FilesView = lazy(() =>
-  import("./components/FilesView").then((module) => ({
-    default: module.FilesView,
-  })),
-);
-
-const ControlsView = lazy(() =>
-  import("./components/ControlsView").then((module) => ({
-    default: module.ControlsView,
-  })),
-);
-
-const AppsView = lazy(() =>
-  import("./components/AppsView").then((module) => ({
-    default: module.AppsView,
-  })),
-);
-
-const DesktopSettingsView = lazy(() =>
-  import("./components/DesktopSettingsView").then((module) => ({
-    default: module.DesktopSettingsView,
-  })),
-);
-
-const ConnectView = lazy(() =>
-  import("./components/ConnectView").then((module) => ({
-    default: module.ConnectView,
-  })),
-);
+import { FilesView } from "./components/FilesView";
+import { ControlsView } from "./components/ControlsView";
+import { AppsView } from "./components/AppsView";
+import { ConnectView } from "./components/ConnectView";
+import { FileCameraPanel } from "./components/FileCameraPanel";
 
 const AppInspector = lazy(() =>
   import("./components/AppInspector").then((module) => ({
     default: module.AppInspector,
-  })),
-);
-
-const FileCameraPanel = lazy(() =>
-  import("./components/FileCameraPanel").then((module) => ({
-    default: module.FileCameraPanel,
   })),
 );
 
@@ -215,7 +186,6 @@ function readDesktopPreferences() {
 }
 
 export default function App() {
-  const [panelView, setPanelView] = useState<PanelView>("apps");
   const [isCompactViewport, setIsCompactViewport] = useState(
     () => window.matchMedia("(max-width: 900px), (pointer: coarse)").matches,
   );
@@ -317,14 +287,11 @@ export default function App() {
   const selectedNodeId = devicesHook.selectedNodeId;
   const selectedNodeRelayed = isMeshNodeRelayed(selectedNodeId);
   const connectionError = devicesHook.connectionError;
-  const mirror = useMirror(
-    devicesHook.selectedTransportId,
-    isCompactViewport,
-    showMessage,
-    activePanel || mirrorWindow.minimized ? "" : panelView,
-    selectedNodeId,
-    selectedNodeRelayed,
-  );
+  const filesVisible = fileWindow.open && !fileWindow.minimized;
+  const mirrorVisible = mirrorWindow.open && !mirrorWindow.minimized;
+  const frontWindow = filesVisible && (!mirrorVisible || fileWindow.zIndex > mirrorWindow.zIndex)
+    ? "files"
+    : mirrorVisible ? "mirror" : undefined;
   const deviceKey = devicesHook.selectedTransportId ? `${selectedNodeId}:${devicesHook.selectedTransportId}` : "";
   const overwrite = useConfirmation(deviceKey);
   const files = useFiles(deviceKey, devicesHook.withDevice, showMessage, overwrite.ask);
@@ -347,6 +314,14 @@ export default function App() {
     showMessage,
     apps.apps,
     selectedNodeId,
+  );
+  const mirror = useMirror(
+    devicesHook.selectedTransportId,
+    isCompactViewport,
+    showMessage,
+    activePanel || appWindows.activeId ? "" : frontWindow ?? "",
+    selectedNodeId,
+    selectedNodeRelayed,
   );
   const selectedRawSerial = devicesHook.selectedDevice?.serial ?? "";
   const desktopDeviceId = scopedDeviceKey(selectedNodeId, selectedRawSerial);
@@ -431,13 +406,13 @@ export default function App() {
   }, [desktopPreferences]);
 
   useEffect(() => {
-    if (panelView !== "mirror") {
+    if (frontWindow !== "mirror" || activePanel || appWindows.activeId) {
       mirror.setMirrorQualityMenuOpen(false);
     }
-  }, [panelView]);
+  }, [frontWindow, activePanel, appWindows.activeId]);
 
   useEffect(() => {
-    if (panelView !== "files" || !devicesHook.selectedTransportId) {
+    if (!filesVisible || !devicesHook.selectedTransportId) {
       return;
     }
 
@@ -445,30 +420,29 @@ export default function App() {
     const changed = filesDeviceRef.current !== filesKey;
     filesDeviceRef.current = filesKey;
     void files.refreshFiles(changed ? DEFAULT_FILES_PATH : undefined, true);
-  }, [panelView, selectedNodeId, devicesHook.selectedTransportId]);
+  }, [filesVisible, selectedNodeId, devicesHook.selectedTransportId]);
 
   const openTool = useCallback(
     (id: WorkspaceTool, toggle = false) => {
-      if (id !== "camera") setPanelView(id);
-      appWindows.blur();
       if (id !== "files" && id !== "mirror") {
         setActivePanel(current => toggle && current === id ? null : id);
         return;
       }
+      appWindows.blur();
       setActivePanel(null);
       const setWindow = id === "files" ? setFileWindow : setMirrorWindow;
       const zIndex = nextZIndex();
       setWindow(current =>
-        toggle && current.open && !current.minimized
+        toggle && !appWindows.activeId && frontWindow === id
           ? { ...current, minimized: true }
           : { ...current, open: true, minimized: false, zIndex },
       );
     },
-    [appWindows.blur, nextZIndex],
+    [appWindows.blur, appWindows.activeId, frontWindow, nextZIndex],
   );
 
   const focusWindow = useCallback((id: PanelView) => openTool(id), [openTool]);
-  const toggleWindow = useCallback((id: PanelView) => openTool(id, true), [openTool]);
+  const toggleWindow = useCallback((id: WorkspaceTool) => openTool(id, true), [openTool]);
   const openSystemCamera = useCallback(() => openTool("camera", true), [openTool]);
 
   const handleSelectDevice = useCallback(
@@ -503,9 +477,8 @@ export default function App() {
   const handleConnect = useCallback(
     async (address: string, nodeId?: string) => {
       const matched = await devicesHook.connectNewDevice(address, nodeId);
-      if (matched) {
-        focusWindow("mirror");
-      }
+      if (matched) focusWindow("mirror");
+      return matched;
     },
     [devicesHook.connectNewDevice, focusWindow],
   );
@@ -518,7 +491,6 @@ export default function App() {
   const handleLaunchApp = useCallback(
     (app: InstalledApp) => {
       setActivePanel(null);
-      setPanelView("apps");
       appWindows.openApp(app);
     },
     [appWindows.openApp],
@@ -561,8 +533,7 @@ export default function App() {
   ) : (
     <div className="mirror-window-layout">
       <aside className="screen-sidebar">
-        <Suspense fallback={<Spinner />}>
-          <MirrorSidebar
+        <MirrorSidebar
           onEnterFullscreen={() => {
             mirror.setMirrorQualityMenuOpen(false);
             mirrorFullscreen.toggleFullscreen();
@@ -591,9 +562,8 @@ export default function App() {
           onControlCommand={(label, command) =>
             void controls.runControl(label, command)
           }
-            onScreenshot={() => void controls.captureScreenshot()}
-          />
-        </Suspense>
+          onScreenshot={() => void controls.captureScreenshot()}
+        />
       </aside>
       <MirrorDisplay
         canvasRef={mirror.canvasRef}
@@ -601,6 +571,7 @@ export default function App() {
         mirrorRunning={mirror.mirrorRunning}
         mirrorPending={mirror.mirrorPending}
         message={message}
+        onStart={devicesHook.pendingAction ? undefined : handleRequestMirrorStart}
         onPointerDown={(event) => void mirror.handlePointerDown(event)}
         onPointerMove={(event) => void mirror.handlePointerMove(event)}
         onPointerUp={(event) => void mirror.handlePointerUp(event)}
@@ -689,6 +660,7 @@ export default function App() {
   const contentByView: Record<PanelView, ReactNode> = {
     apps: (
       <AppsView
+        autoFocus={!isCompactViewport}
         apps={apps.apps}
         pending={apps.appsPending}
         error={apps.appsError}
@@ -703,23 +675,21 @@ export default function App() {
     ),
     mirror: mirrorContent,
     files: (
-      <Suspense fallback={<Loading label="正在打开文件管理" layout="files" />}>
-        <FilesView
-          selectedDevice={devicesHook.selectedDevice}
-          filesPath={files.filesPath}
-          filesEntries={files.filesEntries}
-          filesPending={files.filesPending}
-          filesError={files.filesError}
-          transferProgress={files.transferProgress}
-          onConnect={() => focusWindow("connect")}
-          setFileUploadDialogOpen={files.setFileUploadDialogOpen}
-          uploadInputRef={files.uploadInputRef}
-          onRefresh={files.refreshFiles}
-          onOpen={files.openFileEntry}
-          onDownload={files.downloadFileEntry}
-          onUpload={files.uploadFiles}
-        />
-      </Suspense>
+      <FilesView
+        selectedDevice={devicesHook.selectedDevice}
+        filesPath={files.filesPath}
+        filesEntries={files.filesEntries}
+        filesPending={files.filesPending}
+        filesError={files.filesError}
+        transferProgress={files.transferProgress}
+        onConnect={() => focusWindow("connect")}
+        setFileUploadDialogOpen={files.setFileUploadDialogOpen}
+        uploadInputRef={files.uploadInputRef}
+        onRefresh={files.refreshFiles}
+        onOpen={files.openFileEntry}
+        onDownload={files.downloadFileEntry}
+        onUpload={files.uploadFiles}
+      />
     ),
     connect: (
       <ConnectView
@@ -1076,11 +1046,7 @@ export default function App() {
     void controls.captureScreenshot();
   }, [controls.captureScreenshot]);
 
-  const activeDockView = activePanel === "camera" ? undefined :
-    activePanel ?? (!appWindows.activeId && (
-      panelView === "files" && fileWindow.open && !fileWindow.minimized ||
-      panelView === "mirror" && mirrorWindow.open && !mirrorWindow.minimized
-    ) ? panelView : undefined);
+  const activeDockView = activePanel ?? (appWindows.activeId ? undefined : frontWindow);
 
   return (
     <main
@@ -1160,11 +1126,9 @@ export default function App() {
         <PhoneDock
           activeView={activeDockView}
           camera={appWindows.camera}
-          cameraOpen={activePanel === "camera"}
           openApps={appWindows.windows}
           activeAppId={appWindows.activeId}
           onOpen={toggleWindow}
-          onOpenCamera={openSystemCamera}
           onFocusApp={(id) => {
             setActivePanel(null);
             const target = appWindows.windows.find((w) => w.id === id);
@@ -1180,17 +1144,11 @@ export default function App() {
           state={mirrorWindow}
           title="手机镜像"
           icon="phone_android"
-          active={
-            mirrorWindow.open &&
-            !mirrorWindow.minimized &&
-            panelView === "mirror" &&
-            !appWindows.activeId
-          }
+          active={activeDockView === "mirror"}
           className={`mirror-manager-window ${mirrorFullscreen.fullscreen ? "mirror-fullscreen" : ""}`}
           canMaximize={!isMobileLayout}
           onFocus={() => {
             appWindows.blur();
-            setPanelView("mirror");
             setMirrorWindow((current) => ({
               ...current,
               zIndex: nextZIndex(),
@@ -1199,9 +1157,9 @@ export default function App() {
           onMove={(x, y) =>
             setMirrorWindow((current) => ({ ...current, x, y }))
           }
-          onResize={(width, height) =>
-            setMirrorWindow((current) => ({ ...current, width, height }))
-          }
+          onResize={isMobileLayout || mirrorWindow.maximized || mirrorFullscreen.fullscreen
+            ? undefined
+            : (width, height) => setMirrorWindow(current => ({ ...current, width, height }))}
           onMinimize={() =>
             setMirrorWindow((current) => ({ ...current, minimized: true }))
           }
@@ -1227,23 +1185,17 @@ export default function App() {
           state={fileWindow}
           title="文件管理"
           icon="folder"
-          active={
-            fileWindow.open &&
-            !fileWindow.minimized &&
-            panelView === "files" &&
-            !appWindows.activeId
-          }
+          active={activeDockView === "files"}
           className="file-manager-window"
           canMaximize={!isMobileLayout}
           onFocus={() => {
             appWindows.blur();
-            setPanelView("files");
             setFileWindow((current) => ({ ...current, zIndex: nextZIndex() }));
           }}
           onMove={(x, y) => setFileWindow((current) => ({ ...current, x, y }))}
-          onResize={(width, height) =>
-            setFileWindow((current) => ({ ...current, width, height }))
-          }
+          onResize={isMobileLayout || fileWindow.maximized
+            ? undefined
+            : (width, height) => setFileWindow(current => ({ ...current, width, height }))}
           onMinimize={() =>
             setFileWindow((current) => ({ ...current, minimized: true }))
           }

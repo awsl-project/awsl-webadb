@@ -10,7 +10,7 @@
   --phone-dock-bg: rgba(15, 23, 42, 0.58);
   --phone-home-ink: #f8fafc;
   --phone-home-ink-muted: rgba(241, 245, 249, 0.74);
-  --phone-tile-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+  --phone-tile-shadow: 0 2px 6px #0002;
 }
 
 :root[data-theme="light"] {
@@ -21,7 +21,7 @@
   --phone-dock-bg: rgba(255, 255, 255, 0.72);
   --phone-home-ink: #0f172a;
   --phone-home-ink-muted: rgba(15, 23, 42, 0.68);
-  --phone-tile-shadow: 0 8px 20px rgba(15, 23, 42, 0.12);
+  --phone-tile-shadow: 0 2px 5px #152d3817;
 }
 
 /* ===== 5 Curated Atmospheric Wallpapers (Dark & Light) ===== */
@@ -81,7 +81,7 @@
 .console-entry {
   position: relative;
   display: grid;
-  place-items: center;
+  place-items: safe center;
   isolation: isolate;
   height: 100%;
   padding: 16px;
@@ -90,7 +90,7 @@
 
 .console-form {
   position: relative;
-  width: min(100%, 400px);
+  width: min(100%, 416px);
   min-width: 0;
   display: grid;
   gap: 20px;
@@ -111,13 +111,6 @@
   width: max(100%, 76dvh);
   height: 58%;
   transform: translateX(-50%);
-}
-
-.app-shell[data-wallpaper="ocean"] .phone-app-grid {
-  padding: 20px 10px;
-  border-radius: 26px;
-  background: var(--phone-glass-bg);
-  backdrop-filter: blur(20px);
 }
 
 .app-shell[data-wallpaper="mist"] .desktop-workspace.dex-desktop {
@@ -357,12 +350,12 @@
 }
 
 .phone-clock-time {
-  font-size: clamp(3.2rem, 8vw, 4.75rem);
+  font-size: clamp(2.8rem, 8dvh, 4.25rem);
   line-height: 1;
   font-weight: 600;
   letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.16);
+  font-family: "Avenir Next", "Helvetica Neue", sans-serif;
 }
 
 .phone-clock-meta {
@@ -638,25 +631,43 @@
 /* ===== Phone App Icon Grid ===== */
 
 .phone-app-section {
-  display: block;
+  padding: 10px 12px 14px;
+  border: 1px solid var(--phone-glass-border);
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--oh-panel) 81%, transparent);
+  backdrop-filter: blur(22px);
 }
+.home-app-heading {
+  display: flex;
+  align-items: center;
+  padding: 0 4px 6px 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--oh-line);
+  color: var(--oh-text);
+  font-size: 13px;
+}
+.home-app-heading > :first-child { margin: 0 auto 0 0; font-size: 14px; font-weight: 600; }
+.home-app-heading button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 38px;
+  padding-inline: 8px;
+  border-radius: 10px;
+}
+.home-app-heading button:not(:only-of-type) { color: var(--oh-accent-text); background: transparent; }
+.home-app-heading button:hover:not(:only-of-type) { background: var(--oh-hover); }
 
 .phone-app-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px 8px;
+  gap: 6px;
 }
 
 @container (min-width: 520px) {
   .phone-app-grid {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 18px 12px;
-  }
-}
-
-@container (min-width: 660px) {
-  .phone-app-grid {
     grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 10px;
   }
 }
 
@@ -706,15 +717,6 @@
 
 .app-shell[data-theme="light"] .phone-app-label {
   text-shadow: none;
-}
-
-.phone-app-add-box {
-  display: inline-grid;
-  place-items: center;
-  border-radius: 22%;
-  border: 1.5px dashed var(--phone-glass-border);
-  background: var(--phone-glass-bg);
-  backdrop-filter: blur(16px);
 }
 
 .phone-apps-empty {
@@ -891,6 +893,7 @@
   }
 
   .phone-dock-label { width: 46px; }
+  .phone-app-squircle { max-width: 100%; height: auto; aspect-ratio: 1; }
 
   .phone-dock-item {
     min-width: 48px;

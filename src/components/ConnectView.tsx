@@ -146,13 +146,7 @@ export function ConnectView({
     <section className="utility-page connect-page !h-auto !overflow-visible">
       <header className="connection-heading">
         <div>
-          <h1>
-            {view === "overview"
-              ? "物理机与设备"
-              : view === "add-node"
-                ? "添加物理机"
-                : "网络与安全"}
-          </h1>
+          {view !== "overview" && <h1>{view === "add-node" ? "添加物理机" : "网络与安全"}</h1>}
           <p>
             {view === "overview"
               ? `${nodes.length} 台物理机 · ${onlineDeviceCount} 台 Android 在线`
@@ -552,47 +546,21 @@ export function ConnectView({
                               aria-pressed={isSelected}
                               type="button"
                             >
-                              <div className="device-card-top">
-                                <Icon
-                                  aria-hidden="true"
-                                  className="device-card-icon ui-icon"
-                                  name={
-                                    isNetworkDevice(device.serial)
-                                      ? "wifi"
-                                      : "usb"
-                                  }
-                                />
-                                <div className="device-card-content">
-                                  <div className="device-head">
-                                    <strong>
-                                      {device.model ?? device.serial}
-                                    </strong>
-                                    <span
-                                      className={
-                                        device.state === "device" ? "ok" : "warn"
-                                      }
-                                    >
-                                      {DEVICE_STATE_LABELS[device.state] ??
-                                        device.state}
-                                    </span>
-                                  </div>
-                                  <p>{device.serial}</p>
-                                </div>
-                              </div>
-                              <div className="device-tags">
-                                <span>
-                                  {isNetworkDevice(device.serial)
-                                    ? "无线"
-                                    : "USB"}
+                              <Icon name={isNetworkDevice(device.serial) ? "wifi" : "usb"} />
+                              <span className="grid min-w-0 gap-1">
+                                <strong className="truncate text-sm">{device.model || device.serial}</strong>
+                                <span className="truncate text-xs text-muted-foreground">
+                                  {isNetworkDevice(device.serial) ? "无线" : "USB"} · {device.serial}
                                 </span>
-                                <span>
-                                  {device.state === "device"
-                                    ? isSelected
-                                      ? "当前控制中"
-                                      : "点击控制"
-                                    : "请检查设备授权/连接"}
+                              </span>
+                              <span className="grid gap-1 text-right text-xs">
+                                <span className={device.state === "device" ? "ok" : "warn"}>
+                                  {DEVICE_STATE_LABELS[device.state] ?? device.state}
                                 </span>
-                              </div>
+                                {device.state === "device"
+                                  ? isSelected ? "当前控制中" : "点击控制"
+                                  : "检查授权或连接"}
+                              </span>
                             </Button>
                             {parseDeviceAddress(device.serial) ? (
                               <div className="flex flex-wrap gap-1.5 px-1">

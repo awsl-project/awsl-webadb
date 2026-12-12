@@ -81,9 +81,7 @@ export function WirelessForm({ nodeId, busy, pendingAction, onConnect, onPair, o
           onSubmit={async (e) => {
             e.preventDefault();
             if (busy) return;
-            await onConnect(wifiAddress, nodeId);
-            setWifiAddress("");
-            onClose();
+            if (await onConnect(wifiAddress, nodeId)) onClose();
           }}
         >
           <Input

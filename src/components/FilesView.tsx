@@ -77,7 +77,7 @@ export function FilesView({
   if (!selectedDevice) return <DevicePrompt description="连接后可浏览手机存储，上传或下载文件。" onConnect={onConnect} />;
 
   return (
-    <section className="utility-page files-page px-3 sm:px-5" aria-busy={busy}>
+    <section className="utility-page files-page" aria-busy={busy}>
       <div className="files-toolbar flex items-center gap-2">
         <Button
           variant="outline"
@@ -105,7 +105,7 @@ export function FilesView({
           />
           <Input
             aria-label="目录路径"
-            className="h-9 min-w-0 flex-1 border-0 bg-transparent p-0 font-mono text-base shadow-none focus-visible:ring-0 sm:text-sm"
+            className="h-9 min-w-0 flex-1 border-0 bg-transparent dark:bg-transparent p-0 font-mono text-base shadow-none focus-visible:ring-0 sm:text-sm"
             value={pathInput}
             onChange={(event) => setPathInput(event.target.value)}
             spellCheck={false}
@@ -192,13 +192,13 @@ export function FilesView({
           />
           <Input
             className="h-10 rounded-xl bg-muted/50 pl-10 text-base sm:text-sm"
-            placeholder="搜索当前目录"
+            placeholder="搜索文件"
             aria-label="搜索当前目录"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
         </label>
-        <div className="w-28 shrink-0">
+        <div className="file-sort">
           <ChoiceMenu
             label="文件排序"
             value={sort}
@@ -210,49 +210,49 @@ export function FilesView({
             ]}
           />
         </div>
-        <label className="inline-flex h-10 items-center justify-self-end gap-2 text-xs">
+        <nav className="breadcrumb-bar" aria-label="路径导航">
+          <Button
+            variant="unstyled"
+            size="unstyled"
+            className="ghost-button breadcrumb-button"
+            disabled={busy}
+            onClick={() => void onRefresh("/")}
+            type="button"
+          >
+            /
+          </Button>
+          {filesPath
+            .split("/")
+            .filter(Boolean)
+            .map((segment, index, segments) => {
+              const path = "/" + segments.slice(0, index + 1).join("/");
+              return (
+                <span className="breadcrumb-item" key={path}>
+                  <Icon
+                    aria-hidden="true"
+                    className="breadcrumb-sep ui-icon"
+                    name="chevron_right"
+                  />
+                  <Button
+                    variant="unstyled"
+                    size="unstyled"
+                    className="ghost-button breadcrumb-button"
+                    disabled={busy}
+                    aria-current={path === filesPath ? "location" : undefined}
+                    onClick={() => void onRefresh(path)}
+                    type="button"
+                  >
+                    {segment}
+                  </Button>
+                </span>
+              );
+            })}
+        </nav>
+        <label className="file-hidden inline-flex h-10 items-center justify-self-end gap-2 text-xs">
           <SettingSwitch label="显示隐藏文件" checked={showHidden} onChange={setShowHidden} />
           隐藏文件
         </label>
       </div>
-      <nav className="breadcrumb-bar" aria-label="路径导航">
-        <Button
-          variant="unstyled"
-          size="unstyled"
-          className="ghost-button breadcrumb-button"
-          disabled={busy}
-          onClick={() => void onRefresh("/")}
-          type="button"
-        >
-          /
-        </Button>
-        {filesPath
-          .split("/")
-          .filter(Boolean)
-          .map((segment, index, segments) => {
-            const path = "/" + segments.slice(0, index + 1).join("/");
-            return (
-              <span className="breadcrumb-item" key={path}>
-                <Icon
-                  aria-hidden="true"
-                  className="breadcrumb-sep ui-icon"
-                  name="chevron_right"
-                />
-                <Button
-                  variant="unstyled"
-                  size="unstyled"
-                  className="ghost-button breadcrumb-button"
-                  disabled={busy}
-                  aria-current={path === filesPath ? "location" : undefined}
-                  onClick={() => void onRefresh(path)}
-                  type="button"
-                >
-                  {segment}
-                </Button>
-              </span>
-            );
-          })}
-      </nav>
       {filesError ? (
         <div className="inline-error" role="alert">
           <Icon aria-hidden="true" className="ui-icon" name="error" />

@@ -38,35 +38,6 @@ const connectionLabels: Record<DeviceConnectionError["kind"], string> = {
   network: "连接断开",
 };
 
-const StatusClock = memo(function StatusClock() {
-  const [time, setTime] = useState(() =>
-    new Date().toLocaleTimeString("zh-CN", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }),
-  );
-
-  useEffect(() => {
-    const update = () =>
-      setTime(
-        new Date().toLocaleTimeString("zh-CN", {
-          hour: "2-digit",
-          minute: "2-digit",
-          hour12: false,
-        }),
-      );
-    const id = window.setInterval(update, 15_000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  return (
-    <span className="font-mono text-xs font-semibold tracking-tight tabular-nums">
-      {time}
-    </span>
-  );
-});
-
 export const PhoneStatusBar = memo(function PhoneStatusBar({
   deviceName,
   snapshot,
@@ -139,7 +110,6 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
             WebADB Desk
           </span>
         </Button>
-        {deviceName && <StatusClock />}
       </div>
 
       {camera?.enabled ? (

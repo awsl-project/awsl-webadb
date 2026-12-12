@@ -20,6 +20,7 @@ interface AppsViewProps {
   error: string;
   pending: string;
   hasDevice: boolean;
+  autoFocus?: boolean;
   runningPackages: Set<string>;
   onRefresh: () => void;
   onLaunch: (app: InstalledApp) => void;
@@ -33,6 +34,7 @@ export function AppsView({
   error,
   pending,
   hasDevice,
+  autoFocus,
   runningPackages,
   onRefresh,
   onLaunch,
@@ -71,12 +73,12 @@ export function AppsView({
 
   return (
     <section className="flex h-full min-h-0 flex-col" aria-label="应用列表">
-      <div className="shrink-0 space-y-3 px-4 pt-4 pb-3 sm:px-6">
+      <div className="app-filters shrink-0 space-y-3 px-[var(--gutter)] pt-4 pb-3">
         <div className="flex items-center gap-2">
           <label className="relative block min-w-0 flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              autoFocus
+              autoFocus={autoFocus}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
@@ -91,7 +93,7 @@ export function AppsView({
                   setQuery("");
                 }
               }}
-              placeholder="搜索应用名称或包名，回车启动首个…"
+              placeholder="搜索应用或包名"
               aria-label="搜索应用或包名"
               className="h-11 rounded-xl border-border/80 bg-muted/60 pr-11 pl-10 text-base shadow-none sm:text-sm"
             />
@@ -152,7 +154,7 @@ export function AppsView({
         )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-[var(--gutter)] pb-4">
         {pending && !visibleApps.length ? (
           <Loading label={pending} layout="apps" />
         ) : !visibleApps.length && !error ? (
@@ -165,7 +167,7 @@ export function AppsView({
             .filter((group) => group.apps.length)
             .map((group) => (
               <section key={group.title} className="mt-2 mb-6">
-                <div className="mb-3 flex items-center justify-between px-1">
+                <div className="mb-1 flex items-center justify-between px-1">
                   <h2 className="m-0 text-xs font-semibold tracking-wide text-muted-foreground">
                     {group.title}
                   </h2>
@@ -173,7 +175,7 @@ export function AppsView({
                     {group.apps.length}
                   </span>
                 </div>
-                <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-[repeat(auto-fill,minmax(100px,1fr))] sm:gap-2.5">
+                <div className="grid grid-cols-1 gap-x-6 min-[660px]:grid-cols-2">
                   {group.apps.map((app) => {
                     const key = appKey(app);
                     const pinned = desktopPackages.has(key);
@@ -184,6 +186,26 @@ export function AppsView({
                         : app.name;
                     return (
                       <article key={key} className="phone-drawer-tile">
+                        <button
+                          type="button"
+                          className="flex min-w-0 flex-1 items-center gap-3 bg-transparent py-2.5 pl-1 text-left"
+                          onClick={() => onLaunch(app)}
+                          aria-label={`打开${appLabel(app)}`}
+                          title={`${app.packageName} · 用户 ${app.userId}`}
+                        >
+                          <AppIcon
+                            name={app.name}
+                            src={app.iconUrl}
+                            className="size-10"
+                            loading="lazy"
+                            userId={app.userId}
+                            running={running}
+                          />
+                          <span className="grid min-w-0 gap-1">
+                            <span className="truncate text-sm font-medium">{displayName}</span>
+                            <span className="truncate text-xs text-muted-foreground">{app.packageName}</span>
+                          </span>
+                        </button>
                         <button
                           type="button"
                           className="phone-drawer-pin"
@@ -197,26 +219,6 @@ export function AppsView({
                           ) : (
                             <Pin className="size-3.5" aria-hidden="true" />
                           )}
-                        </button>
-
-                        <button
-                          type="button"
-                          className="flex w-full min-w-0 cursor-pointer flex-col items-center gap-2 rounded-2xl border-0 bg-transparent px-1 pt-3 pb-2 text-foreground transition-transform active:scale-95"
-                          onClick={() => onLaunch(app)}
-                          aria-label={`打开${appLabel(app)}`}
-                          title={`${app.packageName} · 用户 ${app.userId}`}
-                        >
-                          <AppIcon
-                            name={app.name}
-                            src={app.iconUrl}
-                            className="size-14 shadow-md"
-                            loading="lazy"
-                            userId={app.userId}
-                            running={running}
-                          />
-                          <span className="w-full truncate text-center text-xs font-medium">
-                            {displayName}
-                          </span>
                         </button>
                       </article>
                     );

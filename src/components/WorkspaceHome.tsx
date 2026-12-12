@@ -273,7 +273,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                   }
                 }
               }}
-              placeholder="搜索应用或分身，按回车启动"
+              placeholder="搜索应用或分身"
               aria-label="搜索或打开全部应用"
               className="min-w-0 flex-1 border-0 bg-transparent text-base text-inherit outline-none placeholder:text-current/60 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
             />
@@ -370,10 +370,19 @@ export const WorkspaceHome = memo(function WorkspaceHome({
         </div>
 
         <section aria-label="桌面应用" className="phone-app-section">
+          {apps.length > 0 && !editMode && (
+            <div className="home-app-heading">
+              <h2>桌面应用</h2>
+              <button type="button" onClick={() => setEditMode(true)}>整理</button>
+              <button type="button" onClick={() => onOpen("apps")} aria-label="添加应用到桌面">
+                <Plus size={15} />添加应用
+              </button>
+            </div>
+          )}
           {editMode ? (
-            <div className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-white/15 bg-black/25 px-3.5 py-2 text-xs backdrop-blur-md">
+            <div className="home-app-heading">
               <span className="opacity-85">
-                编辑主屏：拖动图标调整顺序，点击减号移除
+                拖动排序，点击减号移除
               </span>
               <button
                 type="button"
@@ -474,22 +483,6 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                   </div>
                 );
               })}
-
-              <button
-                type="button"
-                className="phone-app-tile phone-app-tile-add"
-                onClick={() => {
-                  setEditMode(false);
-                  onOpen("apps");
-                }}
-                aria-label="添加应用到桌面"
-                title="管理桌面固定应用"
-              >
-                <span className={`phone-app-add-box ${size}`}>
-                  <Plus className="size-5 opacity-75" aria-hidden="true" />
-                </span>
-                <span className="phone-app-label opacity-75">添加应用</span>
-              </button>
             </div>
           ) : pending ? (
             <Loading label={pending} />

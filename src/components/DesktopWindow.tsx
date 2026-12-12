@@ -72,6 +72,7 @@ export function DesktopWindow({
   onStopApp,
 }: DesktopWindowProps) {
   const windowRef = useRef<HTMLElement | null>(null);
+  const resizable = Boolean(onResize);
   const resizeRef = useRef(onResize);
   resizeRef.current = onResize;
   const resizeDragRef = useRef<{
@@ -89,7 +90,7 @@ export function DesktopWindow({
 
   useEffect(() => {
     const element = windowRef.current;
-    if (!element || !resizeRef.current) {
+    if (!element || !resizable) {
       return;
     }
     const observer = new ResizeObserver(([entry]) => {
@@ -101,7 +102,7 @@ export function DesktopWindow({
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [state.open, state.minimized]);
+  }, [state.open, state.minimized, resizable]);
 
   if (!state.open) {
     return null;
@@ -115,10 +116,12 @@ export function DesktopWindow({
       return;
     }
 
+    const bounds = windowRef.current?.getBoundingClientRect();
+    if (!bounds) return;
     dragRef.current = {
       pointerId: event.pointerId,
-      offsetX: event.clientX - state.x,
-      offsetY: event.clientY - state.y,
+      offsetX: event.clientX - bounds.left,
+      offsetY: event.clientY - bounds.top,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -245,12 +248,12 @@ export function DesktopWindow({
             -Math.max(0, state.width - 120),
             Math.min(state.x, window.innerWidth - 120),
           ),
-          top: Math.max(8, Math.min(state.y, window.innerHeight - 56)),
           width: state.width,
           height: state.height,
           zIndex: state.zIndex,
           "--window-x": `${state.x}px`,
           "--window-y": `${state.y}px`,
+          "--window-height": `${state.height}px`,
         } as CSSProperties
       }
       onPointerDown={onFocus}

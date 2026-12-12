@@ -81,8 +81,8 @@ export function ControlsView({
   const lowBattery = hasBattery && batteryNum < 20;
 
   return (
-    <section className="space-y-4 p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6">
-      <section className="phone-section-card space-y-3.5 p-4">
+    <section className="device-controls">
+      <section className="space-y-3 border-b border-border pb-4">
         <div className="flex items-center gap-3">
           <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-primary/10 text-primary">
             <Icon aria-hidden="true" className="ui-icon text-xl" name="android" />
@@ -90,16 +90,18 @@ export function ControlsView({
           <div className="min-w-0 flex-1">
             <strong className="block truncate text-sm font-semibold">
               {snapshot.manufacturer !== "—" ? `${snapshot.manufacturer} ` : ""}
-              {snapshot.model}
+              {snapshot.model === "—" ? "Android 设备" : snapshot.model}
             </strong>
-            <span className="block truncate font-mono text-[11px] text-muted-foreground">
+            <span className="block text-xs break-all text-muted-foreground">
               {serial}
+              {snapshot.androidVersion !== "—" && ` · Android ${snapshot.androidVersion}`}
+              {snapshot.resolution !== "—" && ` · ${snapshot.resolution}`}
             </span>
           </div>
           <Button
             variant="outline"
             size="icon"
-            className="size-9 shrink-0 rounded-full"
+            className="size-10 shrink-0 rounded-xl"
             onClick={onRefresh}
             disabled={Boolean(pending)}
             loading={pending === "同步设备信息"}
@@ -133,30 +135,15 @@ export function ControlsView({
             </div>
           </div>
         ) : null}
-
-        <div className="grid grid-cols-2 gap-2 text-xs">
-          <div className="rounded-xl bg-muted/60 px-3 py-2">
-            <span className="block text-[10px] text-muted-foreground">系统版本</span>
-            <strong className="mt-0.5 block font-mono text-xs font-semibold">
-              Android {snapshot.androidVersion}
-            </strong>
-          </div>
-          <div className="rounded-xl bg-muted/60 px-3 py-2">
-            <span className="block text-[10px] text-muted-foreground">屏幕分辨率</span>
-            <strong className="mt-0.5 block font-mono text-xs font-semibold">
-              {snapshot.resolution}
-            </strong>
-          </div>
-        </div>
       </section>
 
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5">
         {CONTROL_GROUPS.map((group) => (
           <div
-            className="phone-section-card space-y-2.5 p-3.5"
+            className="space-y-2"
             key={group.title}
           >
-            <span className="block px-1 text-xs font-semibold text-muted-foreground">
+            <span className="block text-sm font-semibold">
               {group.title}
             </span>
             <div className="grid grid-cols-3 gap-2">
@@ -180,7 +167,7 @@ export function ControlsView({
         ))}
       </section>
 
-      <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+      <section className="control-shortcuts">
         <button
           className={`phone-cc-wide-tile ${recentAction === "展开通知栏" ? "is-triggered" : ""}`}
           onClick={() =>

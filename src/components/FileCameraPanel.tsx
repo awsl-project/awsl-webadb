@@ -192,11 +192,11 @@ export function FileCameraPanel({
       className="file-camera-panel flex min-h-0 flex-1 flex-col"
       aria-label="系统摄像头来源"
     >
-      <div className="camera-source-body grid min-h-0 flex-1 grid-cols-1 gap-6 overflow-y-auto overscroll-contain p-5 min-[650px]:grid-cols-[minmax(0,1fr)_220px] min-[901px]:p-6">
-        <div className="min-w-0 space-y-5">
+      <div className="camera-source-body grid min-h-0 flex-1 grid-cols-1 content-start gap-5 overflow-y-auto overscroll-contain px-[var(--gutter)] py-4 min-[650px]:grid-cols-[minmax(0,1fr)_220px]">
+        <div className="min-w-0 space-y-3">
           <div className="flex items-center justify-between gap-3 text-xs">
-            <strong className="font-medium">推流来源</strong>
-            <span className="text-muted-foreground">选择后手动开始</span>
+            <strong className="text-sm font-semibold">推流来源</strong>
+            <span className="text-muted-foreground">选择来源后开始推流</span>
           </div>
           <div>
             <Segments
@@ -307,7 +307,7 @@ export function FileCameraPanel({
                     variant="outline"
                     disabled={pending}
                     onClick={() => inputRef.current?.click()}
-                    className="h-auto min-h-36 w-full flex-col gap-3 rounded-2xl border-dashed p-5 whitespace-normal"
+                    className="h-auto min-h-28 w-full flex-col gap-2 rounded-xl border-dashed p-4 whitespace-normal"
                   >
                     <Upload className="size-6 text-primary" />
                     <span className="max-w-full text-center text-sm break-all">
@@ -349,12 +349,6 @@ export function FileCameraPanel({
               {enabled && " 下次推流时应用。"}
             </span>
           </label>
-          {!running && (
-            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              连接后即可开始推流
-              <Button variant="outline" size="sm" onClick={onConnect}>连接设备</Button>
-            </div>
-          )}
           {enabled && (
             <div className="space-y-2 rounded-lg border border-border bg-muted p-3">
               <p className="m-0 text-xs text-muted-foreground">
@@ -377,7 +371,7 @@ export function FileCameraPanel({
             </p>
           )}
         </div>
-        <div className="mx-auto w-full max-w-[220px] space-y-3 self-start">
+        <div className={`mx-auto w-full max-w-[220px] space-y-3 self-start ${!selectedFile && !enabled && !pending ? "max-[649px]:hidden" : ""}`}>
           <div className="flex items-center justify-between text-xs">
             <strong className="font-medium">
               {enabled ? "当前输出画面" : "画面预览"}
@@ -474,20 +468,24 @@ export function FileCameraPanel({
           </div>
         </div>
       </div>
-      <footer className="file-camera-actions flex shrink-0 items-center justify-end gap-2 border-t border-border bg-muted/50 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
+      <footer className="file-camera-actions flex shrink-0 items-center justify-end gap-2 border-t border-border px-[var(--gutter)] py-3">
         <span className="mr-auto hidden items-center gap-2 text-xs text-muted-foreground min-[700px]:flex">
           <Info className="size-4" />
           收起后继续推流
         </span>
-        <Button
-          disabled={!canStart}
-          loading={pending}
-          onClick={start}
-          className="flex-1 rounded-xl px-2 sm:min-w-32 sm:flex-none"
-        >
-          <Play className="size-4" />
-          {enabled ? "切换并推流" : "开始推流"}
-        </Button>
+        {!running ? (
+          <Button className="flex-1 sm:flex-none" onClick={onConnect}>连接设备</Button>
+        ) : (
+          <Button
+            disabled={!canStart}
+            loading={pending}
+            onClick={start}
+            className="flex-1 rounded-xl px-2 sm:min-w-32 sm:flex-none"
+          >
+            <Play className="size-4" />
+            {enabled ? "切换并推流" : "开始推流"}
+          </Button>
+        )}
         {enabled && camera?.managedBy === "server" && (
           <Button
             variant="outline"
@@ -503,14 +501,16 @@ export function FileCameraPanel({
             {camera?.paused ? "继续" : "暂停"}
           </Button>
         )}
-        <Button
-          variant="outline"
-          className="flex-1 rounded-xl px-2 text-destructive hover:text-destructive sm:min-w-32 sm:flex-none"
-          disabled={!onCancelWebcam && (!enabled || pending)}
-          onClick={onCancelWebcam ?? (() => void run(onStop))}
-        >
-          {onCancelWebcam ? "取消启动" : "停止推流"}
-        </Button>
+        {(enabled || onCancelWebcam) && (
+          <Button
+            variant="outline"
+            className="flex-1 rounded-xl px-2 text-destructive hover:text-destructive sm:min-w-32 sm:flex-none"
+            disabled={!onCancelWebcam && (!enabled || pending)}
+            onClick={onCancelWebcam ?? (() => void run(onStop))}
+          >
+            {onCancelWebcam ? "取消启动" : "停止推流"}
+          </Button>
+        )}
       </footer>
     </section>
   );

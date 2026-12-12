@@ -4,15 +4,6 @@
     position: relative;
   }
 
-  .screen-icon-button {
-    min-height: 44px;
-  }
-
-  .screen-sidebar-group + .screen-sidebar-group {
-    margin-top: 10px;
-    padding-top: 10px;
-  }
-
   .mirror-display {
     --screen-side-gutter: 0px;
     padding: 0;

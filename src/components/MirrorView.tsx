@@ -310,6 +310,7 @@ interface MirrorDisplayProps {
   onWheel?: (event: WheelEvent) => void;
   onKeyDown?: (event: ReactKeyboardEvent<HTMLCanvasElement>) => void;
   onPaste?: (event: ReactClipboardEvent<HTMLCanvasElement>) => void;
+  onStart?: () => void;
   onRetry?: () => void;
   onExitFullscreen?: () => void;
   pendingLabel?: string;
@@ -329,10 +330,11 @@ export function MirrorDisplay({
   onWheel,
   onKeyDown,
   onPaste,
+  onStart,
   onRetry,
   onExitFullscreen,
   pendingLabel = "正在启动手机镜像",
-  emptyLabel = "Screen Mirror 未启动",
+  emptyLabel = "镜像尚未启动",
   connectedMessage = "Screen Mirror 已连接。",
 }: MirrorDisplayProps) {
   const displayRef = useRef<HTMLDivElement | null>(null);
@@ -504,6 +506,11 @@ export function MirrorDisplay({
       {!mirrorRunning && !mirrorPending ? (
         <div className="mirror-empty">
           <strong>{emptyLabel}</strong>
+          {onStart && (
+            <Button onClick={onStart} type="button">
+              <Icon name="play_arrow" />启动手机镜像
+            </Button>
+          )}
           {onRetry ? (
             <Button variant="outline" onClick={onRetry} type="button">
               <Icon aria-hidden="true" className="ui-icon" name="refresh" />

@@ -1,11 +1,12 @@
-import { Suspense, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Camera, Folder, Grid2X2, MonitorSmartphone, Settings, SlidersHorizontal, Smartphone, X } from "lucide-react";
 import type { PanelView } from "../types";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
-import { Loading } from "./ui/loading";
 
 export type WorkspaceTool = PanelView | "camera";
 export type Panel = Exclude<WorkspaceTool, "mirror" | "files">;
+
+export const dockTools = ["apps", "mirror", "files", "controls", "camera"] as const;
 
 export const tools = {
   connect: { title: "设备连接", icon: MonitorSmartphone },
@@ -32,59 +33,61 @@ export function WorkspacePanel({ active, mobile, deviceName, onOpen, onClose, ch
     <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent
         showCloseButton={false}
+        onOpenAutoFocus={event => {
+          if (!mobile) return;
+          event.preventDefault();
+          (event.currentTarget as HTMLElement).focus();
+        }}
         style={mobile && offset ? { transform: `translateY(${offset}px)`, transition: "none" } : undefined}
         className={mobile ? "desk-panel phone-sheet-mobile" : "desk-panel"}
       >
-        {!mobile && (
-          <nav className="desk-navigation" aria-label="工作台导航">
-            <div><img src="/brand-mark.svg" width="28" height="28" alt="" />WebADB Desk</div>
-            {(Object.keys(tools) as WorkspaceTool[]).map(id => {
-              const { icon: ToolIcon, title } = tools[id];
-              return (
-                <button key={id} type="button" aria-current={id === active ? "page" : undefined}
-                  onClick={() => onOpen(id)}>
-                  <ToolIcon size={18} aria-hidden="true" />{title}
-                </button>
-              );
-            })}
-          </nav>
-        )}
-        <div className="desk-panel-main">
-          {mobile && (
-            <div className="phone-sheet-grabber-zone"
-              onPointerDown={event => {
-                if (!event.isPrimary) return;
-                start.current = event.clientY;
-                event.currentTarget.setPointerCapture(event.pointerId);
-              }}
-              onPointerMove={event => {
-                if (event.currentTarget.hasPointerCapture(event.pointerId))
-                  setOffset(Math.max(0, event.clientY - start.current));
-              }}
-              onPointerUp={event => {
-                if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-                if (event.clientY - start.current > 85) onClose();
-                setOffset(0);
-              }}
-              onLostPointerCapture={() => setOffset(0)}
-            >
-              <span className="phone-sheet-grabber" />
-            </div>
-          )}
-          <header className="phone-sheet-header">
-            {mobile && <PanelIcon size={20} aria-hidden="true" />}
-            <DialogTitle className="text-lg font-semibold">{title}</DialogTitle>
-            <DialogDescription className="ml-auto truncate text-xs">
-              {deviceName || "尚未连接设备"}
-            </DialogDescription>
-            <button className="phone-sheet-close" aria-label={`关闭${title}`} onClick={onClose}>
-              <X size={18} />
+        <header className="phone-sheet-header"
+          onPointerDown={event => {
+            if (!mobile || !event.isPrimary || (event.target as Element).closest("button")) return;
+            start.current = event.clientY;
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={event => {
+            if (mobile && event.currentTarget.hasPointerCapture(event.pointerId))
+              setOffset(Math.max(0, event.clientY - start.current));
+          }}
+          onPointerUp={event => {
+            if (!mobile || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+            if (event.clientY - start.current > 85) onClose();
+            setOffset(0);
+          }}
+          onLostPointerCapture={() => setOffset(0)}
+        >
+          <PanelIcon size={20} aria-hidden="true" />
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription className="sr-only">{deviceName || "尚未连接设备"}</DialogDescription>
+          <div className="panel-actions">
+            <button type="button" onClick={() => onOpen("connect")} aria-label="设备连接"
+              aria-current={active === "connect" ? "page" : undefined} title="设备连接">
+              <MonitorSmartphone size={17} />
+              <span>{deviceName || "未连接设备"}</span>
             </button>
-          </header>
-          <Suspense key={active} fallback={<Loading label={`正在打开${title}`} />}>
-            {children}
-          </Suspense>
-        </div>
+            <button type="button" aria-label="桌面设置" title="桌面设置"
+              aria-current={active === "settings" ? "page" : undefined} onClick={() => onOpen("settings")}>
+              <Settings size={18} />
+            </button>
+            <button type="button" aria-label={`关闭${title}`} onClick={onClose}>
+              <X size={19} />
+            </button>
+          </div>
+        </header>
+        <div key={active} className="desk-panel-main">{children}</div>
+        <nav className="desk-navigation" aria-label="工作台导航">
+          {dockTools.map(id => {
+            const { icon: ToolIcon, title } = tools[id];
+            return (
+              <button key={id} type="button" aria-current={id === active ? "page" : undefined}
+                onClick={() => onOpen(id)}>
+                <ToolIcon size={18} aria-hidden="true" />{id === "camera" ? "摄像头" : title}
+              </button>
+            );
+          })}
+        </nav>
       </DialogContent>
     </Dialog>
   );
