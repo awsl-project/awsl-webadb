@@ -289,9 +289,11 @@ export default function App() {
   const connectionError = devicesHook.connectionError;
   const filesVisible = fileWindow.open && !fileWindow.minimized;
   const mirrorVisible = mirrorWindow.open && !mirrorWindow.minimized;
-  const frontWindow = filesVisible && (!mirrorVisible || fileWindow.zIndex > mirrorWindow.zIndex)
-    ? "files"
-    : mirrorVisible ? "mirror" : undefined;
+  const filesLayer = filesVisible ? fileWindow.zIndex : 0;
+  const mirrorLayer = mirrorFullscreen.fullscreen
+    ? Infinity
+    : mirrorVisible ? mirrorWindow.zIndex : 0;
+  const frontWindow = filesLayer > mirrorLayer ? "files" : mirrorVisible ? "mirror" : undefined;
   const deviceKey = devicesHook.selectedTransportId ? `${selectedNodeId}:${devicesHook.selectedTransportId}` : "";
   const overwrite = useConfirmation(deviceKey);
   const files = useFiles(deviceKey, devicesHook.withDevice, showMessage, overwrite.ask);
@@ -313,7 +315,7 @@ export default function App() {
     nextZIndex,
     showMessage,
     apps.apps,
-    Math.max(filesVisible ? fileWindow.zIndex : 0, mirrorVisible ? mirrorWindow.zIndex : 0),
+    Math.max(filesLayer, mirrorLayer),
     selectedNodeId,
   );
   const mirror = useMirror(
