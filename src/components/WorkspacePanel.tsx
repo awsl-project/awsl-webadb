@@ -55,10 +55,15 @@ export function WorkspacePanel({ active, mobile, deviceName, onBack, onClose, ch
           }}
           onLostPointerCapture={() => setOffset(0)}
         >
-          {onBack && <button type="button" aria-label="返回上一级" onClick={onBack}><ArrowLeft size={20} /></button>}
+          {!drawer && (
+            <button type="button" aria-label={onBack ? "返回上一级" : `关闭${title}`}
+              title={onBack ? "返回上一级" : "返回桌面"} onClick={onBack ?? onClose}>
+              <ArrowLeft size={22} />
+            </button>
+          )}
           <DialogTitle className={drawer ? "sr-only" : undefined}>{title}</DialogTitle>
           <DialogDescription className="sr-only">{deviceName || "尚未连接设备"}</DialogDescription>
-          {!drawer && <button type="button" aria-label={`关闭${title}`} onClick={onClose}>
+          {!drawer && onBack && <button type="button" aria-label={`关闭${title}`} onClick={onClose}>
             <X size={19} />
           </button>}
         </header>

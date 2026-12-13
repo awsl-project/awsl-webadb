@@ -287,6 +287,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
+    document.documentElement.dataset.wallpaper = desktopPreferences.wallpaper;
     document.documentElement.style.colorScheme = resolvedTheme;
     document.documentElement.classList.toggle(
       "reduce-motion",
@@ -298,7 +299,7 @@ export default function App() {
         "content",
         resolvedTheme === "dark" ? "#0f172a" : "#eef6ff",
       );
-  }, [resolvedTheme, desktopPreferences.reduceMotion]);
+  }, [resolvedTheme, desktopPreferences.wallpaper, desktopPreferences.reduceMotion]);
 
   const { toasts, showToast, dismissToast } = useToast();
 

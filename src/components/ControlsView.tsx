@@ -82,7 +82,7 @@ export function ControlsView({
 
   return (
     <section className="device-controls">
-      <section className="space-y-3 border-b border-border pb-4">
+      <section className="control-device space-y-3">
         <div className="flex items-center gap-3">
           <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-primary/10 text-primary">
             <Icon aria-hidden="true" className="ui-icon text-xl" name="android" />
@@ -137,7 +137,7 @@ export function ControlsView({
         ) : null}
       </section>
 
-      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5">
+      <section className="control-sections">
         {CONTROL_GROUPS.map((group) => (
           <div
             className="space-y-2"
@@ -146,7 +146,7 @@ export function ControlsView({
             <span className="block text-sm font-semibold">
               {group.title}
             </span>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="control-keys">
               {group.actions.map((action) => (
                 <button
                   className={`phone-cc-tile ${recentAction === action.label ? "is-triggered" : ""}`}

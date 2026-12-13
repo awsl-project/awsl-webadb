@@ -99,6 +99,13 @@ export async function checkWorkspace(url) {
       assert.equal(await search.inputValue(), "");
       await click("打开推流");
       await page.getByRole("combobox", { name: "输出比例" }).click();
+      await page.getByRole("option", { name: /9:16/ }).click();
+      await page.getByRole("radio", { name: "本机摄像头" }).click();
+      const placeholder = page.locator(".camera-placeholder");
+      await page.getByText("开始推流后显示摄像头画面").waitFor();
+      assert(await placeholder.evaluate(el => el.clientHeight > 0 && el.scrollHeight <= el.clientHeight));
+      await page.getByRole("radio", { name: "图片" }).click();
+      await page.getByRole("combobox", { name: "输出比例" }).click();
       await page.getByRole("option", { name: /16:9/ }).click();
       await click("返回上一级");
       await click("打开推流");

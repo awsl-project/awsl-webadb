@@ -505,6 +505,7 @@ export function MirrorDisplay({
       ) : null}
       {!mirrorRunning && !mirrorPending ? (
         <div className="mirror-empty">
+          {onStart && <Icon aria-hidden="true" className="ui-icon mirror-symbol" name="phone_android" />}
           <strong>{emptyLabel}</strong>
           {onStart && (
             <Button onClick={onStart} type="button">

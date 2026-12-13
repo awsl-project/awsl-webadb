@@ -375,12 +375,6 @@ textarea:focus-visible {
   background: rgba(93, 220, 200, 0.13);
 }
 
-.mirror-empty button {
-  color: #69dbca !important;
-  border-color: rgba(93, 220, 200, 0.28) !important;
-  background: rgba(93, 220, 200, 0.12) !important;
-}
-
 .toast-card {
   color: var(--oh-text);
   border-color: var(--oh-line-strong);

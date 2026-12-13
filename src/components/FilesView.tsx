@@ -99,7 +99,7 @@ export function FilesView({
           <Icon aria-hidden="true" className="ui-icon" name="arrow_upward" />
         </Button>
         <form
-          className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-input bg-muted/60 pr-1 pl-3"
+          className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-muted pr-1 pl-3"
           onSubmit={(event) => {
             event.preventDefault();
             if (!busy) void onRefresh(pathInput);
@@ -198,7 +198,7 @@ export function FilesView({
             name="search"
           />
           <Input
-            className="h-10 rounded-xl bg-muted/50 pl-10 text-base sm:text-sm"
+            className="h-10 rounded-full border-0 bg-muted pl-10 text-base sm:text-sm"
             placeholder="搜索文件"
             aria-label="搜索当前目录"
             value={query}
