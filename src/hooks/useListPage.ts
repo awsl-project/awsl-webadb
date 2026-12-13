@@ -37,12 +37,16 @@ export function useListPage(memory: ListMemory | undefined, key: string, count: 
     if (!memory) return;
     const grid = list.querySelector<HTMLElement>(".drawer-grid");
     let gridWidth = 0;
+    let gridTop = 0;
+    let rowGap = 0;
     const restoreGrid = () => {
       if (!grid?.clientWidth || !grid.firstElementChild) return;
       gridWidth = grid.clientWidth;
+      gridTop = list.scrollTop + grid.getBoundingClientRect().top - list.getBoundingClientRect().top;
       const style = getComputedStyle(grid);
       const columns = style.gridTemplateColumns.split(" ").length;
-      const rowHeight = parseFloat(style.gridTemplateRows) + parseFloat(style.rowGap);
+      rowGap = parseFloat(style.rowGap);
+      const rowHeight = parseFloat(style.gridTemplateRows) + rowGap;
       if (!rowHeight) return;
       const prior = memory.grid;
       if (prior && (prior.columns !== columns || prior.rowHeight !== rowHeight)) {
@@ -58,7 +62,8 @@ export function useListPage(memory: ListMemory | undefined, key: string, count: 
       memory.scroll = target.scrollTop;
       if (memory.grid) {
         const { columns, rowHeight } = memory.grid;
-        memory.grid.anchor = Math.round(memory.scroll / rowHeight) * columns;
+        const firstRow = Math.floor(Math.max(0, memory.scroll - gridTop + rowGap) / rowHeight);
+        memory.grid.anchor = firstRow * columns;
       }
     };
     const resize = new ResizeObserver(() => {

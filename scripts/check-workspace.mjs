@@ -105,6 +105,23 @@ export async function checkWorkspace(url) {
         const columns = await list.locator(".drawer-grid").evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length);
         assert.equal(columns, 6);
         assert((await list.locator(".drawer-icon").first().boundingBox()).width >= 48);
+        const partialRow = await list.evaluate(async el => {
+          const items = el.querySelectorAll(".drawer-launch");
+          el.scrollTop = (items[6].offsetTop - items[0].offsetTop) * 1.75;
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const rect = items[6].getBoundingClientRect();
+          const top = el.getBoundingClientRect().top;
+          return rect.top < top && rect.bottom > top;
+        });
+        assert(partialRow);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.waitForFunction(() => {
+          const drawer = document.querySelector(".drawer-scroll");
+          const tile = drawer.querySelectorAll(".drawer-launch")[6];
+          const y = tile.getBoundingClientRect().top - drawer.getBoundingClientRect().top;
+          return y >= 0 && y < 24;
+        });
+        await page.setViewportSize({ width, height });
       }
       const search = page.getByLabel("搜索应用或包名");
       await search.fill("手机设置");
