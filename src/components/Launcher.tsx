@@ -21,7 +21,12 @@ export const internalApps = builtins.map(tool => ({
 }));
 export type LauncherApp = InstalledApp | (typeof internalApps)[number];
 export const launcherKey = (app: LauncherApp) => "tool" in app ? app.key : appKey(app);
-export const launcherLabel = (app: LauncherApp) => "tool" in app ? app.name : appLabel(app);
+const toolNames = new Set(internalApps.map(app => app.name));
+const phonePrefix = (app: LauncherApp) => !("tool" in app) && toolNames.has(app.name) ? "手机" : "";
+export const launcherLabel = (app: LauncherApp) => "tool" in app ? app.name : phonePrefix(app) + appLabel(app);
+export const launcherName = (app: LauncherApp) => "packageName" in app && app.name === app.packageName
+  ? app.name.split(".").at(-1) || app.name
+  : phonePrefix(app) + app.name;
 export const launcherDetail = (app: LauncherApp) => "tool" in app ? "WebADB" : app.packageName;
 
 export function LauncherIcon({ app, className, running, lazy }: {

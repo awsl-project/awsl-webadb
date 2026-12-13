@@ -14,7 +14,7 @@ export async function checkWorkspace(url) {
       page.setDefaultTimeout(6000);
       const apps = Array.from({ length: 600 }, (_, index) => ({
         packageName: "org.example.app" + index, userId: 0, system: index >= 12,
-        name: "应用 " + String(index).padStart(3, "0"), metadataReady: true,
+        name: index === 11 ? "设置" : "应用 " + String(index).padStart(3, "0"), metadataReady: true,
       }));
       await page.route("**/api/health?devices=1", route => route.fulfill({
         json: { status: "ok", devices: [{ serial: "demo", model: "Demo", transportId: "1", state: "device" }] },
@@ -36,7 +36,10 @@ export async function checkWorkspace(url) {
       assert.equal(await tiles.count(), 12);
       assert.deepEqual(await tiles.locator(".phone-app-label").allTextContents().then(names => names.slice(0, 6)),
         ["设备连接", "手机镜像", "文件管理", "设备控制", "推流", "设置"]);
-      assert.equal(await page.locator(".phone-dock button").count(), 1);
+      const trigger = page.locator(".phone-dock button");
+      assert.equal(await trigger.count(), 1);
+      assert.equal(await trigger.innerText(), "");
+      assert.equal(await trigger.evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
       await click("第 2 页");
       assert.equal(await tiles.count(), 6);
       await click("第 1 页");
@@ -84,6 +87,16 @@ export async function checkWorkspace(url) {
       const list = page.locator(".drawer-scroll");
       await list.locator(".drawer-launch").first().waitFor();
       assert(await list.locator(".drawer-launch").count() < 100);
+      const search = page.getByLabel("搜索应用或包名");
+      await search.fill("手机设置");
+      assert.equal(await list.locator(".drawer-launch").count(), 1);
+      assert(await list.getByRole("button", { name: "打开手机设置", exact: true }).isVisible());
+      await search.fill("推流");
+      await list.getByRole("button", { name: "打开推流" }).click({ button: "right" });
+      await page.getByRole("menuitem", { name: "从桌面移除" }).click();
+      await page.locator(".drawer-launch[data-pinned=false]").waitFor();
+      await search.press("Escape");
+      assert.equal(await search.inputValue(), "");
       await click("打开推流");
       await page.getByRole("combobox", { name: "输出比例" }).click();
       await page.getByRole("option", { name: /16:9/ }).click();
@@ -91,7 +104,8 @@ export async function checkWorkspace(url) {
       await click("打开推流");
       assert.match(await page.getByRole("combobox", { name: "输出比例" }).innerText(), /16:9/);
       await click("返回上一级");
-      await page.getByRole("radio", { name: "系统应用" }).click();
+      await click("抽屉选项");
+      await page.getByRole("menuitemradio", { name: "系统应用" }).click();
       await page.getByLabel("搜索应用或包名").fill("example");
       await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
       await list.locator(".drawer-launch").nth(80).waitFor({ state: "attached" });

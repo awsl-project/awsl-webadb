@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { Check, Minus, Pencil, Plus, Search, X } from "lucide-react";
-import { LauncherIcon, launcherKey, launcherLabel, launcherDetail, type LauncherApp } from "./Launcher";
+import { LauncherIcon, launcherKey, launcherLabel, launcherName, launcherDetail, type LauncherApp } from "./Launcher";
 import type { PanelView } from "../types";
 import { Loading } from "./ui/loading";
 import { Button } from "./ui/button";
@@ -110,8 +110,8 @@ export const WorkspaceHome = memo(function WorkspaceHome({
         `${launcherLabel(app)} ${launcherDetail(app)}`.toLocaleLowerCase().includes(q),
       )
       .sort((a, b) => {
-        const aStarts = a.name.toLocaleLowerCase().startsWith(q) ? 0 : 1;
-        const bStarts = b.name.toLocaleLowerCase().startsWith(q) ? 0 : 1;
+        const aStarts = launcherName(a).toLocaleLowerCase().startsWith(q) ? 0 : 1;
+        const bStarts = launcherName(b).toLocaleLowerCase().startsWith(q) ? 0 : 1;
         return aStarts - bStarts || a.name.localeCompare(b.name, "zh-CN");
       })
       .slice(0, 8);
@@ -423,10 +423,6 @@ export const WorkspaceHome = memo(function WorkspaceHome({
               {pageApps.map((app) => {
                 const key = launcherKey(app);
                 const isRunning = runningPackages.has(key);
-                const shortName =
-                  app.name === launcherDetail(app)
-                    ? launcherDetail(app).split(".").at(-1)
-                    : app.name;
                 return (
                   <div
                     key={key}
@@ -504,7 +500,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                       aria-label={`${editMode ? "排序" : "打开"}${launcherLabel(app)}`}
                     >
                       <LauncherIcon app={app} className={`phone-app-squircle ${size}`} running={isRunning} />
-                      <span className="phone-app-label">{shortName}</span>
+                      <span className="phone-app-label">{launcherName(app)}</span>
                     </button>
                   </div>
                 );

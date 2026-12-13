@@ -13,6 +13,8 @@ export function WorkspacePanel({ active, mobile, deviceName, onBack, onClose, ch
 }) {
   const [offset, setOffset] = useState(0);
   const start = useRef(0);
+  const pull = useRef<{ x: number; y: number } | null>(null);
+  const drawer = active === "apps";
   const { title } = tools[active];
   return (
     <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
@@ -20,6 +22,10 @@ export function WorkspacePanel({ active, mobile, deviceName, onBack, onClose, ch
         showCloseButton={false}
         data-app={active}
         onEscapeKeyDown={event => {
+          if (drawer && event.target instanceof HTMLInputElement && event.target.value) {
+            event.preventDefault();
+            return;
+          }
           if (!onBack || event.defaultPrevented) return;
           event.preventDefault();
           onBack();
@@ -32,7 +38,7 @@ export function WorkspacePanel({ active, mobile, deviceName, onBack, onClose, ch
         style={mobile && offset ? { transform: `translateY(${offset}px)`, transition: "none" } : undefined}
         className={mobile ? "desk-panel phone-sheet-mobile" : "desk-panel"}
       >
-        <header className="phone-sheet-header"
+        <header className={drawer ? "drawer-handle" : "phone-sheet-header"}
           onPointerDown={event => {
             if (!mobile || !event.isPrimary || (event.target as Element).closest("button")) return;
             start.current = event.clientY;
@@ -50,13 +56,47 @@ export function WorkspacePanel({ active, mobile, deviceName, onBack, onClose, ch
           onLostPointerCapture={() => setOffset(0)}
         >
           {onBack && <button type="button" aria-label="返回上一级" onClick={onBack}><ArrowLeft size={20} /></button>}
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle className={drawer ? "sr-only" : undefined}>{title}</DialogTitle>
           <DialogDescription className="sr-only">{deviceName || "尚未连接设备"}</DialogDescription>
-          <button type="button" aria-label={`关闭${title}`} onClick={onClose}>
+          {!drawer && <button type="button" aria-label={`关闭${title}`} onClick={onClose}>
             <X size={19} />
-          </button>
+          </button>}
         </header>
-        <div key={active} className="desk-panel-main">{children}</div>
+        <div key={active} className="desk-panel-main"
+          onTouchStart={event => {
+            if (!mobile || !drawer) return;
+            if (event.touches.length !== 1) {
+              pull.current = null;
+              setOffset(0);
+              return;
+            }
+            const list = (event.target as Element).closest(".drawer-scroll");
+            const touch = event.touches[0];
+            pull.current = list && list.scrollTop <= 0
+              ? { x: touch.clientX, y: touch.clientY } : null;
+          }}
+          onTouchMove={event => {
+            if (!pull.current) return;
+            const touch = event.touches[0];
+            const dy = touch.clientY - pull.current.y;
+            if (dy < 0 || Math.abs(touch.clientX - pull.current.x) > dy) {
+              pull.current = null;
+              setOffset(0);
+              return;
+            }
+            setOffset(dy);
+          }}
+          onTouchEnd={() => {
+            if (!pull.current) return;
+            pull.current = null;
+            if (offset > 85) onClose();
+            setOffset(0);
+          }}
+          onTouchCancel={() => {
+            pull.current = null;
+            setOffset(0);
+          }}
+        >{children}</div>
       </DialogContent>
     </Dialog>
   );

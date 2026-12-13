@@ -757,6 +757,7 @@ export default function App() {
         key={deviceKey}
         memory={session.drawer}
         startEditing={addingApps}
+        onDismiss={() => setPanels([])}
         savingFavorites={favoritesBusy}
         autoFocus={!isCompactViewport}
         apps={apps.apps}

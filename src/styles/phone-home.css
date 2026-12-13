@@ -712,6 +712,22 @@
   gap: 8px;
 }
 
+.drawer-trigger {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 44px;
+  color: var(--phone-home-ink);
+  background: transparent;
+  transition: transform 150ms ease;
+}
+.app-shell[data-wallpaper="ocean"] .drawer-trigger {
+  color: white;
+  filter: drop-shadow(0 1px 2px #06233080);
+}
+.drawer-trigger:hover { transform: translateY(-2px); }
+.drawer-trigger:active { transform: scale(.93); }
+
 .phone-dock-item {
   display: inline-flex;
   align-items: center;

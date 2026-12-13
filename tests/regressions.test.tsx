@@ -208,6 +208,7 @@ test("app list exposes distinct clone labels, running state and favorites", asyn
       onRefresh={() => {}}
       onLaunch={() => {}}
       onConnect={() => {}}
+      onDismiss={() => {}}
       onToggleDesktop={() => {}}
     />,
   );
@@ -296,6 +297,7 @@ test("phone desktop home renders status bar, widgets, unified app tiles and navi
     />,
   );
   expect(dockHtml).toContain('aria-label="桌面导航"');
-  expect(dockHtml).toContain("全部应用");
+  expect(dockHtml).toContain('aria-label="全部应用"');
+  expect(dockHtml).not.toContain(">全部应用<");
   for (const app of internalApps) expect(dockHtml).not.toContain(app.name);
 });
