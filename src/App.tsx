@@ -93,7 +93,7 @@ const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences = {
   wallpaper: "ocean",
   iconSize: "standard",
   reduceMotion: false,
-  shortcuts: [],
+  shortcuts: internalApps.map(({ key }, position) => ({ key, position })),
 };
 const DESKTOP_APP_PRIORITY = [
   /com\.tencent\.mm/i,
@@ -176,9 +176,21 @@ function readDesktopPreferences() {
   try {
     const stored = JSON.parse(
       localStorage.getItem(DESKTOP_SETTINGS_STORAGE) ?? "null",
-    ) as Partial<DesktopPreferences> | null;
+    ) as (Partial<DesktopPreferences> & { launcherVersion?: number }) | null;
     if (!stored) {
       return DEFAULT_DESKTOP_PREFERENCES;
+    }
+    const shortcuts = Array.isArray(stored.shortcuts)
+      ? stored.shortcuts.filter((item, index, all) =>
+        item && internalApps.some(app => app.key === item.key) &&
+        Number.isInteger(item.position) && item.position >= 0 &&
+        all.findIndex(other => other?.key === item.key) === index,
+      )
+      : [];
+    if (stored.launcherVersion !== 2) {
+      const missing = internalApps.filter(app => !shortcuts.some(pin => pin.key === app.key));
+      for (const pin of shortcuts) pin.position += missing.length;
+      shortcuts.unshift(...missing.map(({ key }, position) => ({ key, position })));
     }
     return {
       theme: ["system", "dark", "light"].includes(stored.theme ?? "")
@@ -193,11 +205,7 @@ function readDesktopPreferences() {
         ? (stored.iconSize as DesktopPreferences["iconSize"])
         : DEFAULT_DESKTOP_PREFERENCES.iconSize,
       reduceMotion: Boolean(stored.reduceMotion),
-      shortcuts: Array.isArray(stored.shortcuts) ? stored.shortcuts.filter((item, index, all) =>
-        item && internalApps.some(app => app.key === item.key) &&
-        Number.isInteger(item.position) && item.position >= 0 &&
-        all.findIndex(other => other?.key === item.key) === index,
-      ) : [],
+      shortcuts,
     };
   } catch {
     return DEFAULT_DESKTOP_PREFERENCES;
@@ -432,7 +440,7 @@ export default function App() {
     try {
       localStorage.setItem(
         DESKTOP_SETTINGS_STORAGE,
-        JSON.stringify(desktopPreferences),
+        JSON.stringify({ ...desktopPreferences, launcherVersion: 2 }),
       );
     } catch {}
   }, [desktopPreferences]);
@@ -465,17 +473,12 @@ export default function App() {
       setPanels([]);
       const setWindow = id === "files" ? setFileWindow : setMirrorWindow;
       const zIndex = nextZIndex();
-      setWindow(current =>
-        toggle && !appWindows.activeId && frontWindow === id
-          ? { ...current, minimized: true }
-          : { ...current, open: true, minimized: false, zIndex },
-      );
+      setWindow(current => ({ ...current, open: true, minimized: false, zIndex }));
     },
-    [appWindows.activeId, frontWindow, nextZIndex],
+    [nextZIndex],
   );
 
   const focusWindow = useCallback((id: PanelView) => openTool(id), [openTool]);
-  const toggleWindow = useCallback((id: WorkspaceTool) => openTool(id, true), [openTool]);
   const openSystemCamera = useCallback(() => openTool("camera", true), [openTool]);
 
   const handleSelectDevice = useCallback(
@@ -690,7 +693,7 @@ export default function App() {
         !current.includes(packageName) &&
         current.length >= MAX_DESKTOP_APPS
       ) {
-        showMessage(`桌面最多固定 ${MAX_DESKTOP_APPS} 个应用`);
+        showMessage(`桌面最多固定 ${MAX_DESKTOP_APPS} 个 Android 应用`);
         return;
       }
       const next = current.includes(packageName)
@@ -735,6 +738,15 @@ export default function App() {
   ]), [currentDesktopPackages, desktopPreferences.shortcuts]);
   const searchableApps = useMemo(() => [...internalApps, ...apps.apps], [apps.apps]);
 
+  const openTools = useMemo(() => internalApps.filter(({ tool }) =>
+    (tool === "mirror" && mirrorWindow.open) ||
+    (tool === "files" && fileWindow.open) ||
+    (tool === "camera" && appWindows.camera?.enabled),
+  ), [mirrorWindow.open, fileWindow.open, appWindows.camera?.enabled]);
+  const runningPackages = useMemo(() => new Set([
+    ...appWindows.runningPackages, ...openTools.map(app => app.key),
+  ]), [appWindows.runningPackages, openTools]);
+
   const contentByView: Record<PanelView, ReactNode> = {
     apps: (
       <AppsView
@@ -746,7 +758,7 @@ export default function App() {
         pending={apps.appsPending}
         error={apps.appsError}
         hasDevice={Boolean(devicesHook.selectedDevice)}
-        runningPackages={appWindows.runningPackages}
+        runningPackages={runningPackages}
         onRefresh={() => void apps.refreshApps()}
         onLaunch={handleLaunchApp}
         onConnect={() => focusWindow("connect")}
@@ -1119,7 +1131,7 @@ export default function App() {
     void controls.captureScreenshot();
   }, [controls.captureScreenshot]);
 
-  const activeDockView = activePanel ?? (appWindows.activeId ? undefined : frontWindow);
+  const activeTool = activePanel ?? (appWindows.activeId ? undefined : frontWindow);
 
   return (
     <main
@@ -1183,12 +1195,11 @@ export default function App() {
         ) : null}
 
         <WorkspaceHome
-          deviceName={selectedDeviceName ?? undefined}
           key={deviceKey}
           apps={homeApps}
           allApps={searchableApps}
           pending={apps.appsPending}
-          runningPackages={appWindows.runningPackages}
+          runningPackages={runningPackages}
           iconSize={desktopPreferences.iconSize}
           savingFavorites={favoritesBusy}
           onSearchActiveChange={setHomeSearchActive}
@@ -1203,11 +1214,10 @@ export default function App() {
         />
 
         <PhoneDock
-          activeView={activeDockView}
-          camera={appWindows.camera}
+          openTools={openTools}
           openApps={appWindows.windows}
           activeAppId={appWindows.activeId}
-          onOpen={toggleWindow}
+          onOpen={openTool}
           onFocusApp={(id) => {
             setPanels([]);
             const target = appWindows.windows.find((w) => w.id === id);
@@ -1223,7 +1233,7 @@ export default function App() {
           state={mirrorWindow}
           title="手机镜像"
           icon="phone_android"
-          active={activeDockView === "mirror"}
+          active={activeTool === "mirror"}
           className={`mirror-manager-window ${mirrorFullscreen.fullscreen ? "mirror-fullscreen" : ""}`}
           canMaximize={!isMobileLayout}
           onFocus={() => {
@@ -1263,7 +1273,7 @@ export default function App() {
           state={fileWindow}
           title="文件管理"
           icon="folder"
-          active={activeDockView === "files"}
+          active={activeTool === "files"}
           className="file-manager-window"
           canMaximize={!isMobileLayout}
           onFocus={() => {

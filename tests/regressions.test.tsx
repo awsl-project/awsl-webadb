@@ -219,7 +219,7 @@ test("app list exposes distinct clone labels, running state and favorites", asyn
   expect(html.match(/运行中/g)).toHaveLength(1);
 });
 
-test("phone desktop home renders status bar, widgets, app tiles and floating dock", async () => {
+test("phone desktop home renders status bar, widgets, unified app tiles and navigation", async () => {
   const { PhoneStatusBar } = await import("../src/components/PhoneStatusBar");
   const { PhoneDock } = await import("../src/components/PhoneDock");
   const { WorkspaceHome } = await import("../src/components/WorkspaceHome");
@@ -246,12 +246,13 @@ test("phone desktop home renders status bar, widgets, app tiles and floating doc
   expect(statusHtml).toContain("Pixel 9");
   expect(statusHtml).toContain("86%");
   expect(statusHtml).toContain('aria-label="设备状态与快捷控制"');
-  expect(statusHtml).toContain('aria-label="桌面设置"');
+  expect(statusHtml).not.toContain('aria-label="桌面设置"');
+  const { internalApps } = await import("../src/components/Launcher");
 
   const homeHtml = renderToStaticMarkup(
     <WorkspaceHome
-      deviceName="Pixel 9"
       apps={[
+        ...internalApps,
         {
           userId: 0,
           packageName: "com.android.chrome",
@@ -274,27 +275,27 @@ test("phone desktop home renders status bar, widgets, app tiles and floating doc
       pending=""
       runningPackages={new Set(["0:com.android.chrome"])}
       iconSize="standard"
+      onAddApp={() => {}}
       onOpen={() => {}}
       onLaunch={() => {}}
     />,
   );
   expect(homeHtml).toContain('aria-label="手机桌面"');
   expect(homeHtml).toContain('aria-label="打开Chrome"');
+  for (const app of internalApps) expect(homeHtml).toContain(`aria-label="打开${app.name}"`);
   expect(homeHtml).toContain('aria-label="整理"');
   expect(homeHtml).not.toContain("phone-device-card");
 
   const dockHtml = renderToStaticMarkup(
     <PhoneDock
-      activeView="apps"
-      cameraOpen={false}
+      openTools={[]}
       openApps={[]}
       activeAppId=""
       onOpen={() => {}}
-      onOpenCamera={() => {}}
       onFocusApp={() => {}}
     />,
   );
-  expect(dockHtml).toContain('aria-label="底部停靠栏"');
-  expect(dockHtml).toContain('aria-label="全部应用"');
-  expect(dockHtml).toContain('aria-label="推流"');
+  expect(dockHtml).toContain('aria-label="桌面导航"');
+  expect(dockHtml).toContain("全部应用");
+  for (const app of internalApps) expect(dockHtml).not.toContain(app.name);
 });

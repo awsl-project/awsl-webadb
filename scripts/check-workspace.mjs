@@ -20,24 +20,42 @@ export async function checkWorkspace(url) {
         json: { status: "ok", devices: [{ serial: "demo", model: "Demo", transportId: "1", state: "device" }] },
       }));
       await page.route("**/api/apps?*", route => route.fulfill({ json: { apps, locale: "zh-CN" } }));
+      if (width === 390) {
+        await page.addInitScript(() => {
+          const key = "webadb.desktop-settings.v1";
+          if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ shortcuts: [] }));
+        });
+      }
       await page.goto(url);
-      await page.locator(".phone-app-tile").last().waitFor();
+      await page.locator(".phone-app-tile").nth(11).waitFor();
       const dock = await page.locator(".phone-dock").boundingBox();
       const last = await page.locator(".phone-app-tile").last().boundingBox();
       assert(last.y + last.height <= dock.y, "Home icons must clear the dock");
-      assert(await page.locator(".phone-dock-label").evaluateAll(labels => labels.every(label => {
-        const range = document.createRange();
-        range.selectNodeContents(label);
-        return range.getBoundingClientRect().width <= label.getBoundingClientRect().width + 0.1;
-      })), "Dock labels must fit");
-
       const click = name => page.getByRole("button", { name, exact: true }).click();
+      const tiles = page.locator(".phone-app-tile");
+      assert.equal(await tiles.count(), 12);
+      assert.deepEqual(await tiles.locator(".phone-app-label").allTextContents().then(names => names.slice(0, 6)),
+        ["设备连接", "手机镜像", "文件管理", "设备控制", "推流", "设置"]);
+      assert.equal(await page.locator(".phone-dock button").count(), 1);
+      await click("第 2 页");
+      assert.equal(await tiles.count(), 6);
+      await click("第 1 页");
+      await click("整理");
+      await click("从桌面移除推流");
+      await page.reload();
+      await tiles.nth(11).waitFor();
+      assert.equal(await page.getByRole("button", { name: "打开推流", exact: true }).count(), 0);
       await click("整理");
       await click("添加应用到桌面");
       await click("固定到桌面推流");
       await click("关闭全部应用");
       await page.locator(".desk-panel").waitFor({ state: "hidden" });
+      await click("第 2 页");
+      await click("排序推流");
+      await click("第 1 页");
+      await click("排序设备连接");
       await click("完成");
+      assert.equal(await tiles.first().getAttribute("aria-label"), "打开推流");
       await click("打开推流");
       await click("关闭推流");
       await page.locator(".desk-panel").waitFor({ state: "hidden" });

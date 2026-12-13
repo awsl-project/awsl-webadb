@@ -6,14 +6,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowRight, Check, Minus, Pencil, Plus, Search, Smartphone, X } from "lucide-react";
+import { Check, Minus, Pencil, Plus, Search, X } from "lucide-react";
 import { LauncherIcon, launcherKey, launcherLabel, launcherDetail, type LauncherApp } from "./Launcher";
 import type { PanelView } from "../types";
 import { Loading } from "./ui/loading";
 import { Button } from "./ui/button";
 
+const PAGE_SIZE = 12;
+
 interface Props {
-  deviceName?: string;
   apps: LauncherApp[];
   allApps: LauncherApp[];
   pending: string;
@@ -60,7 +61,6 @@ const HomeClockWidget = memo(function HomeClockWidget() {
 });
 
 export const WorkspaceHome = memo(function WorkspaceHome({
-  deviceName,
   apps,
   allApps,
   pending,
@@ -88,7 +88,11 @@ export const WorkspaceHome = memo(function WorkspaceHome({
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
-  const swipe = useRef<number | null>(null);
+  const [page, setPage] = useState(0);
+  const pageCount = Math.max(1, Math.ceil(apps.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount - 1);
+  const pageApps = apps.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
+  const swipe = useRef<{ x: number; y: number; atBottom: boolean } | null>(null);
   const longPressTimer = useRef<number | null>(null);
 
   const size = {
@@ -199,19 +203,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
     [apps, onReorderApps, savingFavorites],
   );
 
-  if (!deviceName) {
-    return (
-      <section className="phone-home-scroll phone-welcome" aria-label="手机桌面">
-        <HomeClockWidget />
-        <Button variant="unstyled" size="unstyled" className="phone-start" onClick={() => onOpen("connect")}>
-          <Smartphone aria-hidden="true" />
-          连接设备
-          <ArrowRight aria-hidden="true" />
-        </Button>
-        <p>通过 USB 或无线调试连接 Android 设备</p>
-      </section>
-    );
-  }
+  useEffect(() => clearLongPress, [clearLongPress]);
 
   return (
     <section
@@ -219,15 +211,30 @@ export const WorkspaceHome = memo(function WorkspaceHome({
       aria-label="手机桌面"
       onTouchStart={event => {
         const el = event.currentTarget;
-        swipe.current = !editMode && !searchFocused && event.touches.length === 1 &&
-          el.scrollTop + el.clientHeight >= el.scrollHeight - 1 ? event.touches[0].clientY : null;
+        const touch = event.touches[0];
+        swipe.current = !searchFocused && event.touches.length === 1 ? {
+          x: touch.clientX,
+          y: touch.clientY,
+          atBottom: el.scrollTop + el.clientHeight >= el.scrollHeight - 1,
+        } : null;
+      }}
+      onTouchMove={event => {
+        const start = swipe.current;
+        if (!start) return;
+        const touch = event.touches[0];
+        if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) clearLongPress();
       }}
       onTouchEnd={event => {
-        if (!editMode && swipe.current !== null && swipe.current - event.changedTouches[0].clientY > 72) {
-          clearLongPress();
+        const start = swipe.current;
+        swipe.current = null;
+        if (!start) return;
+        const dx = start.x - event.changedTouches[0].clientX;
+        const dy = start.y - event.changedTouches[0].clientY;
+        if (Math.abs(dx) > Math.max(52, Math.abs(dy))) {
+          setPage(Math.max(0, Math.min(pageCount - 1, currentPage + Math.sign(dx))));
+        } else if (!editMode && start.atBottom && dy > Math.max(72, Math.abs(dx))) {
           onOpen("apps");
         }
-        swipe.current = null;
       }}
       onClick={(event) => {
         if (editMode && event.target === event.currentTarget) {
@@ -412,8 +419,8 @@ export const WorkspaceHome = memo(function WorkspaceHome({
           ) : null}
 
           {apps.length ? (
-            <div className="phone-app-grid">
-              {apps.map((app) => {
+            <div className="phone-app-grid" key={currentPage} data-paged={pageCount > 1}>
+              {pageApps.map((app) => {
                 const key = launcherKey(app);
                 const isRunning = runningPackages.has(key);
                 const shortName =
@@ -524,6 +531,19 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                 打开全部应用
               </Button>
             </div>
+          )}
+          {pageCount > 1 && (
+            <nav className="home-pages" aria-label="桌面分页">
+              {Array.from({ length: pageCount }, (_, index) => (
+                <button
+                  key={index}
+                  type="button"
+                  aria-label={`第 ${index + 1} 页`}
+                  aria-current={index === currentPage ? "page" : undefined}
+                  onClick={() => setPage(index)}
+                />
+              ))}
+            </nav>
           )}
         </section>
       </div>

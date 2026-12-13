@@ -9,7 +9,6 @@ import {
   ChevronRight,
   Link2,
   Power,
-  Settings,
   Usb,
   Volume2,
   Wifi,
@@ -179,19 +178,6 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
               {snapshot.batteryLevel}
             </span>
           ) : null}
-        </button>
-
-        <button
-          type="button"
-          className="phone-status-icon-btn"
-          onClick={() => {
-            setPopoverOpen(false);
-            onOpen("settings");
-          }}
-          aria-label="桌面设置"
-          title="桌面设置"
-        >
-          <Settings className="size-4" aria-hidden="true" />
         </button>
 
         {popoverOpen && online ? (

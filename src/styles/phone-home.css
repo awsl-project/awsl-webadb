@@ -2,7 +2,7 @@
 
 :root {
   --phone-statusbar-height: calc(44px + env(safe-area-inset-top, 0px));
-  --phone-dock-clearance: calc(68px + env(safe-area-inset-bottom, 0px));
+  --phone-dock-clearance: calc(54px + env(safe-area-inset-bottom, 0px));
   --phone-glass-bg: rgba(15, 23, 42, 0.42);
   --phone-glass-bg-hover: rgba(30, 41, 59, 0.56);
   --phone-glass-border: rgba(255, 255, 255, 0.14);
@@ -247,24 +247,6 @@
   background: var(--phone-glass-bg-hover);
 }
 
-.phone-status-icon-btn {
-  display: inline-grid;
-  place-items: center;
-  min-width: 44px;
-  min-height: 44px;
-  border-radius: 999px;
-  color: inherit;
-  background: transparent;
-  border: 0;
-
-  cursor: pointer;
-  transition: background-color 150ms ease, transform 150ms ease;
-}
-
-.phone-status-icon-btn:hover {
-  background: var(--phone-glass-bg-hover);
-}
-
 .phone-status-popover {
   position: absolute;
   top: calc(100% + 10px);
@@ -377,64 +359,6 @@
   gap: 8px;
   font-size: 13px;
   color: var(--phone-home-ink-muted);
-}
-
-.phone-welcome {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding-top: clamp(10px, 11dvh - 48px, 110px);
-}
-
-.phone-welcome .phone-clock-time {
-  font: 400 clamp(4.8rem, min(21vw, 13dvh), 8.5rem)/1 "Avenir Next", "Helvetica Neue", sans-serif;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -.055em;
-  padding-right: .055em;
-  text-shadow: none;
-}
-
-.phone-welcome .phone-clock-meta {
-  font-size: 15px;
-  letter-spacing: .1em;
-}
-
-.phone-start {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: clamp(18px, 3.5dvh, 44px);
-  padding: 0 24px;
-  min-height: 50px;
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: .05em;
-  border-radius: 26px;
-  background: #075f5e;
-  color: #fff;
-  box-shadow: inset 0 1px #ffffff38, 0 8px 24px #133c5226;
-}
-
-.app-shell[data-theme="dark"] .phone-start {
-  background: #deefff;
-  color: #132b4c;
-}
-
-.phone-start:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 26px #133c523b;
-}
-
-.phone-welcome p {
-  margin-top: 14px;
-  font-size: 13px;
-  color: var(--phone-home-ink-muted);
-}
-
-@media (max-height: 650px) {
-  .phone-welcome .phone-clock-time { font-size: 3.5rem; }
-  .phone-welcome .phone-clock-hero { padding: 0; }
-  .phone-welcome p { display: none; }
 }
 
 .phone-connect-cta {
@@ -663,20 +587,44 @@
   gap: 6px;
 }
 
+.phone-app-grid[data-paged="true"] { grid-template-rows: repeat(3, 1fr); }
+
 @container (min-width: 520px) {
   .phone-app-grid {
     grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 16px 10px;
   }
 
-  .phone-app-grid:has(> :nth-child(7)):not(:has(> :nth-child(9))) {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .phone-app-grid:has(> :nth-child(9)):not(:has(> :nth-child(11))) {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
+  .phone-app-grid[data-paged="true"] { grid-template-rows: repeat(2, 1fr); }
 }
+
+.home-pages {
+  display: flex;
+  justify-content: center;
+  margin-top: 6px;
+}
+
+.home-pages button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 40px;
+  color: inherit;
+  cursor: pointer;
+}
+
+.home-pages button::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .35;
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+
+.home-pages button[aria-current]::before { opacity: 1; transform: scale(1.25); }
+.home-pages button:hover::before { opacity: .85; }
 
 .phone-app-tile {
   display: flex;
@@ -746,7 +694,7 @@
   flex: 1 1 220px;
 }
 
-/* ===== Floating Glass Dock ===== */
+/* ===== Launcher navigation ===== */
 
 .phone-dock-anchor {
   position: fixed;
@@ -761,103 +709,29 @@
 .phone-dock {
   pointer-events: auto;
   display: flex;
-  align-items: center;
-  gap: 2px;
-  max-width: 100%;
-  padding: 4px;
-  border-radius: 20px;
-  background: color-mix(in srgb, var(--oh-panel) 91%, transparent);
-  border: 1px solid var(--phone-glass-border);
-  box-shadow: 0 8px 26px #05193524, inset 0 1px 0 var(--phone-glass-highlight);
-  backdrop-filter: blur(28px) saturate(165%);
+  gap: 8px;
 }
 
 .phone-dock-item {
-  position: relative;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-width: 0;
+  gap: 6px;
   height: 44px;
-  padding-inline: 11px;
-  border-radius: 15px;
-  background: transparent;
+  padding-inline: 16px;
+  border-radius: 999px;
   color: var(--phone-home-ink);
+  font-size: 14px;
+  font-weight: 500;
+  background: var(--phone-dock-bg);
+  border: 1px solid var(--phone-glass-border);
+  box-shadow: inset 0 1px var(--phone-glass-highlight);
+  backdrop-filter: blur(24px) saturate(165%);
   cursor: pointer;
   transition: transform 160ms ease;
 }
 
-.phone-dock-item:hover {
-  background: var(--oh-hover);
-  transform: translateY(-2px);
-}
-
-.phone-dock-item:active {
-  transform: scale(0.93);
-}
-
-.phone-dock-squircle {
-  display: inline-grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  color: var(--oh-text);
-}
-
-.phone-dock-squircle > svg { width: 20px; height: 20px; stroke-width: 1.8; }
-.phone-dock-squircle.tool-icon > svg { color: white; }
-.phone-dock-item.is-active, .phone-dock-item.is-active .phone-dock-squircle {
-  color: var(--oh-accent-text);
-}
-
-.phone-dock-app-icon {
-  position: relative;
-  overflow: hidden;
-  background: rgba(148, 163, 184, 0.25);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-}
-
-.phone-dock-app-icon img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.phone-dock-label {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.2;
-  opacity: 0.88;
-}
-
-.phone-dock-dot {
-  position: absolute;
-  bottom: 1px;
-  width: 4px;
-  height: 4px;
-  border-radius: 999px;
-  background: transparent;
-  transition: background-color 150ms ease, transform 150ms ease;
-}
-
-.phone-dock-item.is-running .phone-dock-dot {
-  background: var(--phone-home-ink-muted);
-}
-
-.phone-dock-item.is-active .phone-dock-dot {
-  position: absolute;
-  bottom: 1px;
-  width: 12px;
-  background: var(--oh-blue);
-}
+.phone-dock-item:hover { background: var(--phone-glass-bg-hover); }
+.phone-dock-item:active { transform: scale(.95); }
 
 .running-picker {
   z-index: 13000;
@@ -874,7 +748,6 @@
 .running-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border-radius: 12px; }
 .running-item:hover { background: var(--oh-hover); }
 .running-item small { margin-left: auto; white-space: nowrap; color: var(--oh-muted); }
-.running-item .phone-dock-squircle { flex-shrink: 0; }
 
 .app-shell .desktop-window,
 .app-shell .desktop-window.active {
@@ -895,16 +768,7 @@
     display: none;
   }
 
-  .phone-dock { width: 100%; gap: 0; padding: 3px; }
-  .phone-dock-label { font-size: 12px; }
   .phone-app-squircle { max-width: 100%; height: auto; aspect-ratio: 1; }
-  .phone-dock-item { flex: 1; flex-direction: column; gap: 2px; padding: 0; }
-  .phone-dock-item .phone-dock-squircle { width: 26px; height: 26px; border-radius: 8px; }
-  .phone-dock-squircle > svg { width: 17px; height: 17px; }
-  .phone-dock-dot { bottom: 0; height: 3px; }
-}
-@media (max-width: 349px) {
-  .phone-dock:has(> :nth-child(6)) .phone-dock-label { font-size: 11px; }
 }
 
 @media (max-height: 680px) {
@@ -923,7 +787,8 @@
 }
 
 @media (min-width: 560px) and (max-height: 480px) {
-  .phone-home-stage { gap: 12px 18px; margin-top: clamp(0px, 20vh - 62px, 34px); }
+  .phone-home-stage { gap: 8px 18px; }
+  .home-pages { margin-top: 0; }
   .phone-app-section { padding-block: 0 4px; }
 
   .phone-app-grid { gap: 10px 6px; }
@@ -932,7 +797,8 @@
   .phone-app-squircle { width: 40px; height: 40px; }
 }
 @media (min-width: 560px) and (max-height: 350px) {
-  .phone-home-stage { gap: 8px 16px; }
+  .phone-home-stage { gap: 4px 16px; }
+  .home-pages button { height: 30px; }
   .phone-app-grid { row-gap: 6px; }
   .phone-app-squircle { width: 34px; height: 34px; }
   .phone-app-label { font-size: 12px; }

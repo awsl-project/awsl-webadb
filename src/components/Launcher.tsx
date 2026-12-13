@@ -5,7 +5,6 @@ import { AppIcon } from "./AppIconImage";
 
 export type WorkspaceTool = PanelView | "camera";
 export type Panel = Exclude<WorkspaceTool, "mirror" | "files">;
-export const dockTools = ["apps", "mirror", "files", "controls", "camera"] as const;
 export const tools = {
   apps: { title: "全部应用", icon: Grid2X2, color: "#526674" },
   connect: { title: "设备连接", icon: MonitorSmartphone, color: "#087f82" },
@@ -37,8 +36,9 @@ export function LauncherIcon({ app, className, running, lazy }: {
   );
   const { icon: Icon, color } = tools[app.tool];
   return (
-    <span className={`builtin-icon ${className}`} style={{ backgroundColor: color }}>
+    <span className={`builtin-icon relative ${className}`} style={{ backgroundColor: color }}>
       <Icon aria-hidden="true" strokeWidth={1.8} />
+      {running && <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-emerald-400 ring-2 ring-background" aria-label="运行中" />}
     </span>
   );
 }
