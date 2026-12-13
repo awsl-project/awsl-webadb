@@ -37,12 +37,11 @@ export function useListPage(memory: ListMemory | undefined, key: string, count: 
     if (!memory) return;
     const grid = list.querySelector<HTMLElement>(".drawer-grid");
     let gridWidth = 0;
-    let gridTop = 0;
     let rowGap = 0;
+    const gridOffset = (el: HTMLElement) => list.getBoundingClientRect().top - el.getBoundingClientRect().top;
     const restoreGrid = () => {
       if (!grid?.clientWidth || !grid.firstElementChild) return;
       gridWidth = grid.clientWidth;
-      gridTop = list.scrollTop + grid.getBoundingClientRect().top - list.getBoundingClientRect().top;
       const style = getComputedStyle(grid);
       const columns = style.gridTemplateColumns.split(" ").length;
       rowGap = parseFloat(style.rowGap);
@@ -50,7 +49,9 @@ export function useListPage(memory: ListMemory | undefined, key: string, count: 
       if (!rowHeight) return;
       const prior = memory.grid;
       if (prior && (prior.columns !== columns || prior.rowHeight !== rowHeight)) {
-        list.scrollTop = Math.floor(prior.anchor / columns) * rowHeight;
+        const row = Math.floor(prior.anchor / columns);
+        const beforeGrid = list.scrollTop - gridOffset(grid) - parseFloat(getComputedStyle(list).paddingTop);
+        list.scrollTop = row ? beforeGrid + row * rowHeight : 0;
         memory.scroll = list.scrollTop;
       }
       memory.grid = { columns, rowHeight, anchor: prior?.anchor ?? 0 };
@@ -60,9 +61,9 @@ export function useListPage(memory: ListMemory | undefined, key: string, count: 
       if (target !== scroller() || !target.clientHeight || memory.scroll === target.scrollTop) return;
       if (grid && grid.clientWidth !== gridWidth) return;
       memory.scroll = target.scrollTop;
-      if (memory.grid) {
+      if (grid && memory.grid) {
         const { columns, rowHeight } = memory.grid;
-        const firstRow = Math.floor(Math.max(0, memory.scroll - gridTop + rowGap) / rowHeight);
+        const firstRow = Math.floor(Math.max(0, gridOffset(grid) + rowGap) / rowHeight);
         memory.grid.anchor = firstRow * columns;
       }
     };
