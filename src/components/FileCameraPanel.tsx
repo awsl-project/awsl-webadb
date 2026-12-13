@@ -351,7 +351,7 @@ export function FileCameraPanel({
                 />
                 <p className="m-0 leading-relaxed text-muted-foreground">
                   {webcamAvailable
-                    ? "开始后请求摄像头权限。推流期间请保持此网页打开。"
+                    ? "授权后请保持此页打开。"
                     : "请通过 HTTPS 或本机 localhost 打开支持摄像头的浏览器。"}
                 </p>
               </div>
@@ -400,7 +400,7 @@ export function FileCameraPanel({
                         ? "https://…/image.jpg"
                         : urlKind === "video"
                           ? "https://…/video.mp4"
-                          : "rtsp://… 或 https://…/live.m3u8"
+                          : "粘贴视频流地址"
                     }
                     value={url}
                     disabled={pending}

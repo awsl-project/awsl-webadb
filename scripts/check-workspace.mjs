@@ -87,6 +87,11 @@ export async function checkWorkspace(url) {
       const list = page.locator(".drawer-scroll");
       await list.locator(".drawer-launch").first().waitFor();
       assert(await list.locator(".drawer-launch").count() < 100);
+      if (width === 812) {
+        const columns = await list.locator(".drawer-grid").evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length);
+        assert.equal(columns, 6);
+        assert((await list.locator(".drawer-icon").first().boundingBox()).width >= 48);
+      }
       const search = page.getByLabel("搜索应用或包名");
       await search.fill("手机设置");
       assert.equal(await list.locator(".drawer-launch").count(), 1);
@@ -104,6 +109,15 @@ export async function checkWorkspace(url) {
       const placeholder = page.locator(".camera-placeholder");
       await page.getByText("开始推流后显示摄像头画面").waitFor();
       assert(await placeholder.evaluate(el => el.clientHeight > 0 && el.scrollHeight <= el.clientHeight));
+      if (width === 812) {
+        await page.setViewportSize({ width: 568, height: 320 });
+        await page.waitForFunction(() => document.querySelector(".camera-options")?.clientHeight <= 224);
+        const options = page.locator(".camera-options");
+        assert(await options.evaluate(el => el.scrollHeight <= el.clientHeight), "Webcam controls must fit in landscape");
+        await page.getByRole("radio", { name: "媒体链接" }).click();
+        assert(await options.evaluate(el => el.scrollHeight <= el.clientHeight), "Media URL controls must fit in landscape");
+        await page.setViewportSize({ width, height });
+      }
       await page.getByRole("radio", { name: "图片" }).click();
       await page.getByRole("combobox", { name: "输出比例" }).click();
       await page.getByRole("option", { name: /16:9/ }).click();

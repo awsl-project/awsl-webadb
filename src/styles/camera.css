@@ -169,11 +169,35 @@
   .file-camera-actions { padding-block: 4px; }
   .file-camera-actions [data-slot="button"] { min-height: 44px; }
 }
-@media (min-width: 540px) and (max-width: 679px) and (max-height: 500px) {
-  .camera-source-body { grid-template-columns: minmax(0, 1fr) minmax(278px, 1.15fr); gap: 12px; }
-  .camera-monitor { position: sticky; top: 0; padding: 10px; }
+@media (min-width: 540px) and (max-height: 500px) {
+  .desk-panel[data-app="camera"]:not(.phone-sheet-mobile) { height: var(--panel-height); }
+  .camera-source-body {
+    flex: 1;
+    grid-template-columns: minmax(0, 1.1fr) minmax(278px, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .camera-monitor { position: static; height: auto; align-self: stretch; padding: 10px; }
   .camera-stage { min-height: 0; }
-  .camera-monitor-label { font-size: 11px; }
+  .camera-monitor-label { flex-wrap: wrap; gap: 4px; }
+  .camera-monitor-label .truncate { flex: 1; }
+  .camera-options { overflow-y: auto; overscroll-behavior: contain; gap: 3px; }
+  .camera-options .segments { margin-bottom: 5px; }
+  .camera-source-fields > .grid { gap: 3px; }
+  .camera-field {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    padding: 2px 8px 2px 16px;
+    gap: 0 8px;
+  }
+  .camera-field > .text-muted-foreground { grid-column: 1 / -1; padding: 0 4px 6px 0; }
+  .camera-field .choice-trigger { justify-content: flex-end; background: transparent; color: var(--oh-accent-text); padding-inline: 8px; }
+  .camera-field .choice-trigger:hover { background: var(--oh-hover); }
+  .camera-aspect > .text-muted-foreground, .camera-field:has(input) > .text-muted-foreground { display: none; }
+  .camera-field input { height: 44px; border: 0; background: transparent; }
+  .camera-source-fields .camera-field { border-radius: 22px 22px 6px 6px; }
+  .camera-source-fields .camera-field + .camera-field { border-radius: 6px; }
+  .camera-source-fields:has(.camera-field) + .camera-aspect { border-radius: 6px 6px 22px 22px; }
 }
 @media (max-height: 650px) and (max-width: 539px) {
   .camera-source-body { gap: 12px; }
