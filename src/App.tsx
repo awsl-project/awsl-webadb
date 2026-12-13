@@ -229,7 +229,7 @@ export default function App() {
     packages: string[] | null;
   }>({ deviceId: "", packages: null });
   const favoritesVersion = useRef(0);
-  const favoritesSaving = useRef(false);
+  const favoritesSaving = useRef("");
   const [favoritesBusy, setFavoritesBusy] = useState(false);
   const [homeSearchActive, setHomeSearchActive] = useState(false);
   const [desktopPreferences, setDesktopPreferences] = useState(
@@ -400,6 +400,7 @@ export default function App() {
     if (!desktopDeviceId || !selectedRawSerial) return;
     const favPath = `/api/favorites?device=${encodeURIComponent(selectedRawSerial)}`;
     const sync = async () => {
+      if (favoritesSaving.current === desktopDeviceId) return;
       const version = favoritesVersion.current;
       try {
         const response = await nodeFetch(selectedNodeId, favPath, {
@@ -623,13 +624,12 @@ export default function App() {
 
   const persistDesktopPackages = useCallback(
     async (next: string[], toastText?: string) => {
-      if (favoritesSaving.current) return;
       if (!desktopDeviceId) {
         showMessage("请先连接 Android 设备");
         return;
       }
       favoritesVersion.current++;
-      favoritesSaving.current = true;
+      favoritesSaving.current = desktopDeviceId;
       setFavoritesBusy(true);
       try {
         const response = await nodeFetch(
@@ -643,13 +643,15 @@ export default function App() {
         );
         if (!response.ok) throw new Error("保存收藏失败");
         writeDesktopPackages(desktopDeviceId, next);
-        setDesktopPreference({ deviceId: desktopDeviceId, packages: next });
+        setDesktopPreference(current => current.deviceId === desktopDeviceId
+          ? { deviceId: desktopDeviceId, packages: next }
+          : current);
         if (toastText) showMessage(toastText);
         return true;
       } catch (error) {
         showMessage(formatError(error));
       } finally {
-        favoritesSaving.current = false;
+        favoritesSaving.current = "";
         setFavoritesBusy(false);
       }
     },
@@ -679,6 +681,7 @@ export default function App() {
 
   const handleToggleDesktop = useCallback(
     async (packageName: string) => {
+      if (favoritesSaving.current) return;
       const visible = homeApps.map(launcherKey);
       const without = visible.filter(key => key !== packageName);
       if (internalApps.some(app => app.key === packageName)) {
@@ -712,6 +715,7 @@ export default function App() {
 
   const handleReorderDesktop = useCallback(
     async (orderedVisibleKeys: string[]) => {
+      if (favoritesSaving.current) return;
       const current = desktopPackages ?? defaultDesktopApps.map(appKey);
       const shortcuts = shortcutPositions(orderedVisibleKeys);
       const androidKeys = orderedVisibleKeys.filter(key => !shortcuts.some(pin => pin.key === key));
@@ -753,6 +757,7 @@ export default function App() {
         key={deviceKey}
         memory={session.drawer}
         startEditing={addingApps}
+        savingFavorites={favoritesBusy}
         autoFocus={!isCompactViewport}
         apps={apps.apps}
         pending={apps.appsPending}

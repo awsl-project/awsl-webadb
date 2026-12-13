@@ -24,6 +24,7 @@ interface AppsViewProps {
   onRefresh: () => void;
   memory?: ListMemory;
   startEditing?: boolean;
+  savingFavorites?: boolean;
   onLaunch: (app: LauncherApp) => void;
   onConnect: () => void;
   desktopPackages: Set<string>;
@@ -40,6 +41,7 @@ export function AppsView({
   onRefresh,
   memory,
   startEditing = false,
+  savingFavorites = false,
   onLaunch,
   onConnect,
   desktopPackages,
@@ -82,6 +84,7 @@ export function AppsView({
                 const firstVisible = groups.find((group) => group.apps.length)
                   ?.apps[0];
                 if (event.key === "Enter" && firstVisible) {
+                  if (editing && savingFavorites) return;
                   event.preventDefault();
                   if (editing) onToggleDesktop(launcherKey(firstVisible));
                   else onLaunch(firstVisible);
@@ -156,7 +159,7 @@ export function AppsView({
       </div>
 
       <div ref={root} className="drawer-scroll min-h-0 flex-auto overflow-y-auto overscroll-contain px-[var(--gutter)] pb-4">
-        {editing && <p role="status" className="mb-3 text-sm text-muted-foreground">点选应用以固定到桌面或移除</p>}
+        {editing && <p role="status" className="mb-3 text-sm text-muted-foreground">{savingFavorites ? "正在保存桌面布局…" : "点选应用以固定到桌面或移除"}</p>}
         {groups.map(group => {
           if (remaining <= 0) return null;
           const items = group.apps.slice(0, remaining);
@@ -171,7 +174,8 @@ export function AppsView({
                   const label = launcherLabel(app);
                   return (
                     <article key={key} className="phone-drawer-tile">
-                      <button type="button" className="drawer-launch" onClick={() => editing ? onToggleDesktop(key) : onLaunch(app)}
+                      <button type="button" className="drawer-launch disabled:cursor-wait disabled:opacity-60" disabled={editing && savingFavorites}
+                        onClick={() => editing ? onToggleDesktop(key) : onLaunch(app)}
                         aria-pressed={editing ? pinned : undefined}
                         onContextMenu={event => { event.preventDefault(); setEditing(true); }}
                         aria-label={editing ? `${pinned ? "从桌面移除" : "固定到桌面"}${label}` : `打开${label}`} title={`${label} · ${launcherDetail(app)}`}>

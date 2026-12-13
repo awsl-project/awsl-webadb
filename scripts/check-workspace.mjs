@@ -47,6 +47,27 @@ export async function checkWorkspace(url) {
       assert.equal(await page.getByRole("button", { name: "打开推流", exact: true }).count(), 0);
       await click("整理");
       await click("添加应用到桌面");
+      if (width === 390) {
+        let release;
+        const saving = new Promise(resolve => { release = resolve; });
+        await page.route("**/api/favorites?*", async route => {
+          if (route.request().method() !== "PUT") return route.continue();
+          await saving;
+          await route.fulfill({ json: { ok: true } });
+        });
+        await click("从桌面移除应用 000");
+        const query = page.getByLabel("搜索应用或包名");
+        await query.fill("设置");
+        const settings = page.getByRole("button", { name: "从桌面移除设置" });
+        assert(await settings.isDisabled());
+        await query.press("Enter");
+        assert(await settings.isDisabled());
+        release();
+        await settings.click();
+        await query.fill("");
+        await page.getByRole("button", { name: "固定到桌面应用 000" }).waitFor();
+        await page.getByRole("button", { name: "固定到桌面设置" }).waitFor();
+      }
       await click("固定到桌面推流");
       await click("关闭全部应用");
       await page.locator(".desk-panel").waitFor({ state: "hidden" });
