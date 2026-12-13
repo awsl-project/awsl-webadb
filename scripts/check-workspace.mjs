@@ -116,6 +116,26 @@ export async function checkWorkspace(url) {
       await click("全部应用");
       assert.equal(await page.getByLabel("搜索应用或包名").inputValue(), "example");
       assert.equal(await list.evaluate(el => el.scrollTop), position);
+      if (width === 1360) {
+        const pair = ["Alpha", "Beta"].map((name, index) => ({ ...apps[index], name, metadataReady: index !== 0 }));
+        await page.route("**/api/apps?*", route => route.fulfill({ json: { apps: pair, locale: "zh-CN" } }));
+        let loadName;
+        const pendingName = new Promise(resolve => { loadName = resolve; });
+        await page.route("**/api/app-metadata?*", async route => {
+          await pendingName;
+          await route.fulfill({ json: { name: "Zebra", hasIcon: false, version: 1 } });
+        });
+        await page.reload();
+        await click("全部应用");
+        await search.fill("org.example");
+        const first = list.locator(".drawer-launch").first();
+        await first.focus();
+        assert.equal(await first.getAttribute("aria-label"), "打开Alpha");
+        loadName();
+        await list.getByRole("button", { name: "打开Zebra" }).waitFor();
+        assert.equal(await first.getAttribute("aria-label"), "打开Zebra");
+        await list.locator('.drawer-launch:first-child[aria-label="打开Beta"]').waitFor();
+      }
       assert.deepEqual(errors, []);
       await page.close();
       console.log(`Workspace ${width}×${height} passed`);

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, EllipsisVertical, LoaderCircle, Pencil, Pin, PinOff, RefreshCw, X } from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import { internalApps, launcherKey, launcherLabel, launcherName, launcherDetail, LauncherIcon, type LauncherApp } from "./Launcher";
@@ -68,11 +68,6 @@ export function AppsView({
     return list.sort((a, b) => position(a) - position(b));
   }, [apps, hasDevice, order]);
 
-  const keepOrder = () => {
-    if (order || !apps.some(app => !app.metadataReady)) return;
-    setOrder(new Map(sorted.map((app, index) => [launcherKey(app), index])));
-  };
-
   const visible = useMemo(() => {
     const search = query.trim().toLocaleLowerCase();
     const matches = sorted.filter(app => {
@@ -91,6 +86,28 @@ export function AppsView({
   }, [sorted, query, filter, desktopPackages]);
 
   const { root, more, limit, loadMore } = useListPage(memory, filter + query, visible.length, !hasDevice || apps.length > 0);
+  const idleTimer = useRef(0);
+  const restoreOrder = useCallback(function schedule() {
+    window.clearTimeout(idleTimer.current);
+    idleTimer.current = window.setTimeout(() => {
+      if (root.current?.querySelector('.drawer-launch:active, .drawer-launch[data-state="open"]')) return schedule();
+      setOrder(undefined);
+    }, 700);
+  }, [root]);
+
+  useEffect(() => {
+    if (!order) return;
+    restoreOrder();
+    return () => window.clearTimeout(idleTimer.current);
+  }, [apps, order, restoreOrder]);
+
+  const keepOrder = () => {
+    if (order) return restoreOrder();
+    if (apps.some(app => !app.metadataReady)) {
+      setOrder(new Map(sorted.map((app, index) => [launcherKey(app), index])));
+    }
+  };
+
   const activate = (app: LauncherApp) => {
     if (!editing) return onLaunch(app);
     if (!savingFavorites) onToggleDesktop(launcherKey(app));
@@ -170,7 +187,7 @@ export function AppsView({
           {editing && <span role="status">{savingFavorites ? "正在保存…" : "点选图标添加到桌面或移除"}</span>}
         </div>
       )}
-      <div ref={root} className="drawer-scroll" onPointerDownCapture={keepOrder} onWheel={keepOrder} onFocus={keepOrder}>
+      <div ref={root} className="drawer-scroll" onPointerDownCapture={keepOrder} onScroll={keepOrder} onWheel={keepOrder} onFocus={keepOrder}>
         {error && (
           <div role="alert" className="mb-2 flex items-center gap-2 text-sm text-destructive">
             <span className="flex-1">{error}</span>
