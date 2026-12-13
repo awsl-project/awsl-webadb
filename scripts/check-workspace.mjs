@@ -29,10 +29,12 @@ export async function checkWorkspace(url) {
       await page.goto(url);
       await page.locator(".phone-app-tile").nth(11).waitFor();
       const dock = await page.locator(".phone-dock").boundingBox();
-      const last = await page.locator(".phone-app-tile").last().boundingBox();
-      assert(last.y + last.height <= dock.y, "Home icons must clear the dock");
-      const click = name => page.getByRole("button", { name, exact: true }).click();
       const tiles = page.locator(".phone-app-tile");
+      assert(await tiles.evaluateAll((buttons, dock) => buttons.every(button => {
+        const rect = button.getBoundingClientRect();
+        return rect.bottom <= dock.y || rect.left >= dock.x + dock.width;
+      }), dock), "Home icons must clear the dock");
+      const click = name => page.getByRole("button", { name, exact: true }).click();
       assert.equal(await tiles.count(), 12);
       assert.deepEqual(await tiles.locator(".phone-app-label").allTextContents().then(names => names.slice(0, 6)),
         ["设备连接", "手机镜像", "文件管理", "设备控制", "推流", "设置"]);
@@ -40,6 +42,23 @@ export async function checkWorkspace(url) {
       assert.equal(await trigger.count(), 1);
       assert.equal(await trigger.innerText(), "");
       assert.equal(await trigger.evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
+      if (width === 812) {
+        for (const size of [{ width: 568, height: 320 }, { width, height }]) {
+          await page.setViewportSize(size);
+          const grid = await page.locator(".phone-app-grid").boundingBox();
+          const searchBox = await page.locator(".home-search").boundingBox();
+          const drawerButton = await trigger.boundingBox();
+          assert(searchBox.x + searchBox.width <= drawerButton.x);
+          assert(drawerButton.x + drawerButton.width <= grid.x);
+          assert.equal((await tiles.nth(4).boundingBox()).x, (await tiles.first().boundingBox()).x);
+          assert(await page.locator(".phone-home-scroll").evaluate(el => el.scrollHeight <= el.clientHeight));
+          const input = page.getByRole("combobox", { name: "搜索或打开全部应用" });
+          await input.fill("设");
+          const results = await page.locator(".phone-search-results").boundingBox();
+          assert(results.x + results.width <= grid.x, "Landscape search must leave the app grid visible");
+          await input.press("Escape");
+        }
+      }
       await click("第 2 页");
       assert.equal(await tiles.count(), 6);
       await click("第 1 页");

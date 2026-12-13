@@ -1,5 +1,8 @@
 import { cn } from "@/lib/utils";
-import { Copy } from "lucide-react";
+import {
+  Calculator, CalendarDays, Camera, Clock, CloudSun, Copy, Earth, Folder,
+  Image, Mail, Mic, NotebookPen, Settings,
+} from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 
 import { nodeFetch } from "../lib/node-transport";
@@ -161,6 +164,21 @@ export const AppIconImage = memo(function AppIconImage({
   );
 });
 
+const utilityIcons = [
+  [/^(日历|calendar)$/i, CalendarDays, 210],
+  [/^(录音机?|recorder)$/i, Mic, 350],
+  [/^(文件管理器?|文件|files)$/i, Folder, 42],
+  [/^(相机|camera)$/i, Camera, 265],
+  [/^(天气|weather)$/i, CloudSun, 200],
+  [/^(计算器|calculator)$/i, Calculator, 164],
+  [/^(时钟|clock)$/i, Clock, 230],
+  [/^(图库|相册|gallery|photos)$/i, Image, 300],
+  [/^(浏览器|browser)$/i, Earth, 218],
+  [/^(备忘录|笔记|便签|notes)$/i, NotebookPen, 40],
+  [/^(设置|settings)$/i, Settings, 205],
+  [/^(电子邮件|邮件|邮箱|e?mail)$/i, Mail, 12],
+] as const;
+
 export const AppIcon = memo(function AppIcon({
   name,
   src,
@@ -174,6 +192,9 @@ export const AppIcon = memo(function AppIcon({
   userId?: number;
   running?: boolean;
 }) {
+  const fallback = utilityIcons.find(([pattern]) => pattern.test(name));
+  const Glyph = fallback?.[1];
+  const hue = fallback?.[2] ?? ((name.codePointAt(0) ?? 0) * 137) % 360;
   return (
     <span
       className={cn(
@@ -182,7 +203,10 @@ export const AppIcon = memo(function AppIcon({
       )}
     >
       <span className="relative grid size-full place-items-center overflow-hidden rounded-[inherit] bg-primary/10 text-primary [&:has(img)]:bg-transparent [&>img]:absolute [&>img]:inset-0 [&>img]:size-full [&>img]:object-cover [&:has(img)>span]:invisible">
-        <span>{name.trim().slice(0, 1)}</span>
+        <span aria-hidden="true" className="grid size-full place-items-center"
+          style={{ background: `hsl(${hue} 80% 86%)`, color: `hsl(${hue} 67% 27%)` }}>
+          {Glyph ? <Glyph size="54%" strokeWidth={1.9} /> : name.trim().slice(0, 1)}
+        </span>
         <AppIconImage src={src} loading={loading} />
       </span>
       {userId !== 0 && (

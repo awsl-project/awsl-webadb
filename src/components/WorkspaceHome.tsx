@@ -45,7 +45,6 @@ const HomeClockWidget = memo(function HomeClockWidget() {
   const dateText = now.toLocaleDateString("zh-CN", {
     month: "long",
     day: "numeric",
-    weekday: "long",
   });
 
   return (
@@ -55,6 +54,7 @@ const HomeClockWidget = memo(function HomeClockWidget() {
       </time>
       <div className="phone-clock-meta">
         <span>{dateText}</span>
+        <span>{now.toLocaleDateString("zh-CN", { weekday: "long" })}</span>
       </div>
     </div>
   );
@@ -301,7 +301,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                   }
                 }
               }}
-              placeholder="搜索应用或分身"
+              placeholder="搜索应用"
               aria-label="搜索或打开全部应用"
               className="min-w-0 flex-1 border-0 bg-transparent text-base text-inherit outline-none placeholder:text-current/60 [&::-webkit-search-cancel-button]:hidden"
             />
