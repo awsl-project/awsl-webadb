@@ -7,6 +7,7 @@ export interface ListMemory {
   showHidden?: boolean;
   limit?: number;
   scroll?: number;
+  grid?: { columns: number; rowHeight: number; anchor: number };
 }
 
 const batch = 72;
@@ -25,16 +26,43 @@ export function useListPage(memory: ListMemory | undefined, key: string, count: 
     let target = scroller();
     if (previous.current !== key) {
       previous.current = key;
-      if (memory) memory.scroll = 0;
+      if (memory) {
+        memory.scroll = 0;
+        memory.grid = undefined;
+      }
       setLimit(batch);
     }
     if (!ready) return;
     target.scrollTop = memory?.scroll ?? 0;
     if (!memory) return;
+    const grid = list.querySelector<HTMLElement>(".drawer-grid");
+    let gridWidth = 0;
+    const restoreGrid = () => {
+      if (!grid?.clientWidth || !grid.firstElementChild) return;
+      gridWidth = grid.clientWidth;
+      const style = getComputedStyle(grid);
+      const columns = style.gridTemplateColumns.split(" ").length;
+      const rowHeight = parseFloat(style.gridTemplateRows) + parseFloat(style.rowGap);
+      if (!rowHeight) return;
+      const prior = memory.grid;
+      if (prior && (prior.columns !== columns || prior.rowHeight !== rowHeight)) {
+        list.scrollTop = Math.floor(prior.anchor / columns) * rowHeight;
+        memory.scroll = list.scrollTop;
+      }
+      memory.grid = { columns, rowHeight, anchor: prior?.anchor ?? 0 };
+    };
+    restoreGrid();
     const save = () => {
-      if (target === scroller() && target.clientHeight) memory.scroll = target.scrollTop;
+      if (target !== scroller() || !target.clientHeight || memory.scroll === target.scrollTop) return;
+      if (grid && grid.clientWidth !== gridWidth) return;
+      memory.scroll = target.scrollTop;
+      if (memory.grid) {
+        const { columns, rowHeight } = memory.grid;
+        memory.grid.anchor = Math.round(memory.scroll / rowHeight) * columns;
+      }
     };
     const resize = new ResizeObserver(() => {
+      if (grid) return restoreGrid();
       const next = scroller();
       if (next === target) return;
       target.removeEventListener("scroll", save);
@@ -44,6 +72,7 @@ export function useListPage(memory: ListMemory | undefined, key: string, count: 
     });
     target.addEventListener("scroll", save);
     if (page) resize.observe(page);
+    if (grid) resize.observe(grid);
     return () => {
       save();
       target.removeEventListener("scroll", save);

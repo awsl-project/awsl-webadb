@@ -87,6 +87,20 @@ export async function checkWorkspace(url) {
       const list = page.locator(".drawer-scroll");
       await list.locator(".drawer-launch").first().waitFor();
       assert(await list.locator(".drawer-launch").count() < 100);
+      if (width === 390) {
+        const items = list.locator(".drawer-launch");
+        await items.nth(40).evaluate(el => el.scrollIntoView({ block: "start" }));
+        await items.nth(80).waitFor({ state: "attached" });
+        for (const size of [{ width: 812, height: 375 }, { width: 1360, height: 850 }, { width, height }]) {
+          await page.setViewportSize(size);
+          await page.waitForFunction(mobile => {
+            const drawer = document.querySelector(".drawer-scroll");
+            if (Boolean(drawer.closest(".phone-sheet-mobile")) !== mobile) return false;
+            const tile = drawer.querySelectorAll(".drawer-launch")[40];
+            return Math.abs(tile.getBoundingClientRect().top - drawer.getBoundingClientRect().top) < 24;
+          }, size.width <= 900);
+        }
+      }
       if (width === 812) {
         const columns = await list.locator(".drawer-grid").evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length);
         assert.equal(columns, 6);
@@ -114,8 +128,19 @@ export async function checkWorkspace(url) {
         await page.waitForFunction(() => document.querySelector(".camera-options")?.clientHeight <= 224);
         const options = page.locator(".camera-options");
         assert(await options.evaluate(el => el.scrollHeight <= el.clientHeight), "Webcam controls must fit in landscape");
+        const facing = page.getByRole("combobox", { name: "摄像头", exact: true });
+        await facing.click();
+        await page.getByRole("option", { name: "优先后置" }).click();
         await page.getByRole("radio", { name: "媒体链接" }).click();
         assert(await options.evaluate(el => el.scrollHeight <= el.clientHeight), "Media URL controls must fit in landscape");
+        const media = page.getByRole("combobox", { name: "链接类型" });
+        await media.click();
+        await page.getByRole("option", { name: /图片直链/ }).click();
+        await click("返回上一级");
+        await click("打开推流");
+        assert.match(await media.innerText(), /图片直链/);
+        await page.getByRole("radio", { name: "本机摄像头" }).click();
+        assert.match(await facing.innerText(), /优先后置/);
         await page.setViewportSize({ width, height });
       }
       await page.getByRole("radio", { name: "图片" }).click();

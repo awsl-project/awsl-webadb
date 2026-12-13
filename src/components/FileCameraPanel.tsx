@@ -26,6 +26,8 @@ import { ChoiceMenu, Segments } from "./ui/choice";
 export interface CameraPreferences {
   kind?: SourceKind;
   aspect?: CameraAspect;
+  facingMode?: string;
+  urlKind?: "" | MediaKind;
 }
 
 interface Props {
@@ -86,9 +88,9 @@ export function FileCameraPanel({
     width?: number;
     height?: number;
   } | null>(null);
-  const [facingMode, setFacingMode] = useState("default");
+  const [facingMode, setFacingMode] = useState(memory?.facingMode ?? "default");
   const webcamAvailable = Boolean(navigator.mediaDevices?.getUserMedia);
-  const [urlKind, setUrlKind] = useState<"" | MediaKind>("");
+  const [urlKind, setUrlKind] = useState<"" | MediaKind>(memory?.urlKind ?? "");
   const [url, setUrl] = useState("");
   const outputAspect = enabled ? camera?.aspect : undefined;
   const [aspect, setAspect] = useState<CameraAspect>(
@@ -98,8 +100,8 @@ export function FileCameraPanel({
     if (outputAspect) setAspect(outputAspect);
   }, [outputAspect, camera?.producerId]);
   useEffect(() => {
-    if (memory) Object.assign(memory, { kind, aspect });
-  }, [memory, kind, aspect]);
+    if (memory) Object.assign(memory, { kind, aspect, facingMode, urlKind });
+  }, [memory, kind, aspect, facingMode, urlKind]);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const previewUrl = source?.url;
