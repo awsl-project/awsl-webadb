@@ -38,10 +38,10 @@ test("restore waits for ADB, isolates retries and persists pause and removal", a
     },
   };
   let service = rememberedDevices(client, 10);
-  async function waitFor(check: () => boolean) {
+  async function waitFor(check: () => boolean | Promise<boolean>) {
     const until = Date.now() + 2000;
-    while (!check() && Date.now() < until) await Bun.sleep(5);
-    expect(check()).toBe(true);
+    while (!(await check()) && Date.now() < until) await Bun.sleep(5);
+    expect(await check()).toBe(true);
   }
   try {
     for (const address of [a, b]) await service.change("remember", address);
@@ -81,8 +81,7 @@ test("restore waits for ADB, isolates retries and persists pause and removal", a
     expect((await service.list())[0]?.state).toBe("paused");
     // An external adb connect gives this device a new transport.
     transportId = 3n;
-    await Bun.sleep(50);
-    expect((await service.list())[0]?.state).toBe("online");
+    await waitFor(async () => (await service.list())[0]?.state === "online");
   } finally {
     service.close();
     if (previous === undefined) delete process.env.WEBADB_DATA_DIR;

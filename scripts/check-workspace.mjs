@@ -1,0 +1,228 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+
+export async function checkWorkspace(url) {
+  const browser = await chromium.launch({ channel: "chrome" });
+  try {
+    for (const [width, height] of [[1360, 850], [390, 844], [320, 590], [812, 375]]) {
+      const page = await browser.newPage({
+        viewport: { width, height }, hasTouch: width < 900, serviceWorkers: "block",
+        colorScheme: width === 320 ? "dark" : "light",
+      });
+      const errors = [];
+      page.on("pageerror", error => errors.push(error.message));
+      page.setDefaultTimeout(6000);
+      const apps = Array.from({ length: 600 }, (_, index) => ({
+        packageName: "org.example.app" + index, userId: 0, system: index >= 12,
+        name: index === 11 ? "设置" : "应用 " + String(index).padStart(3, "0"), metadataReady: true,
+      }));
+      await page.route("**/api/health?devices=1", route => route.fulfill({
+        json: { status: "ok", devices: [{ serial: "demo", model: "Demo", transportId: "1", state: "device" }] },
+      }));
+      await page.route("**/api/apps?*", route => route.fulfill({ json: { apps, locale: "zh-CN" } }));
+      if (width === 390) {
+        await page.addInitScript(() => {
+          const key = "webadb.desktop-settings.v1";
+          if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ shortcuts: [] }));
+        });
+      }
+      await page.goto(url);
+      await page.locator(".phone-app-tile").nth(11).waitFor();
+      const dock = await page.locator(".phone-dock").boundingBox();
+      const tiles = page.locator(".phone-app-tile");
+      assert(await tiles.evaluateAll((buttons, dock) => buttons.every(button => {
+        const rect = button.getBoundingClientRect();
+        return rect.bottom <= dock.y || rect.left >= dock.x + dock.width;
+      }), dock), "Home icons must clear the dock");
+      const click = name => page.getByRole("button", { name, exact: true }).click();
+      assert.equal(await tiles.count(), 12);
+      assert.deepEqual(await tiles.locator(".phone-app-label").allTextContents().then(names => names.slice(0, 6)),
+        ["设备连接", "手机镜像", "文件管理", "设备控制", "推流", "设置"]);
+      const trigger = page.locator(".phone-dock button");
+      assert.equal(await trigger.count(), 1);
+      assert.equal(await trigger.innerText(), "");
+      assert.equal(await trigger.evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
+      if (width === 812) {
+        for (const size of [{ width: 568, height: 320 }, { width, height }]) {
+          await page.setViewportSize(size);
+          const grid = await page.locator(".phone-app-grid").boundingBox();
+          const searchBox = await page.locator(".home-search").boundingBox();
+          const drawerButton = await trigger.boundingBox();
+          assert(searchBox.x + searchBox.width <= drawerButton.x);
+          assert(drawerButton.x + drawerButton.width <= grid.x);
+          assert.equal((await tiles.nth(4).boundingBox()).x, (await tiles.first().boundingBox()).x);
+          assert(await page.locator(".phone-home-scroll").evaluate(el => el.scrollHeight <= el.clientHeight));
+          const input = page.getByRole("combobox", { name: "搜索或打开全部应用" });
+          await input.fill("设");
+          const results = await page.locator(".phone-search-results").boundingBox();
+          assert(results.x + results.width <= grid.x, "Landscape search must leave the app grid visible");
+          await input.press("Escape");
+        }
+      }
+      await click("第 2 页");
+      assert.equal(await tiles.count(), 6);
+      await click("第 1 页");
+      await click("整理");
+      await click("从桌面移除推流");
+      await page.reload();
+      await tiles.nth(11).waitFor();
+      assert.equal(await page.getByRole("button", { name: "打开推流", exact: true }).count(), 0);
+      await click("整理");
+      await click("添加应用到桌面");
+      if (width === 390) {
+        let release;
+        const saving = new Promise(resolve => { release = resolve; });
+        await page.route("**/api/favorites?*", async route => {
+          if (route.request().method() !== "PUT") return route.continue();
+          await saving;
+          await route.fulfill({ json: { ok: true } });
+        });
+        await click("从桌面移除应用 000");
+        const query = page.getByLabel("搜索应用或包名");
+        await query.fill("设置");
+        const settings = page.getByRole("button", { name: "从桌面移除设置" });
+        assert(await settings.isDisabled());
+        await query.press("Enter");
+        assert(await settings.isDisabled());
+        release();
+        await settings.click();
+        await query.fill("");
+        await page.getByRole("button", { name: "固定到桌面应用 000" }).waitFor();
+        await page.getByRole("button", { name: "固定到桌面设置" }).waitFor();
+      }
+      await click("固定到桌面推流");
+      await click("关闭全部应用");
+      await page.locator(".desk-panel").waitFor({ state: "hidden" });
+      await click("第 2 页");
+      await click("排序推流");
+      await click("第 1 页");
+      await click("排序设备连接");
+      await click("完成");
+      assert.equal(await tiles.first().getAttribute("aria-label"), "打开推流");
+      await click("打开推流");
+      await click("关闭推流");
+      await page.locator(".desk-panel").waitFor({ state: "hidden" });
+      await click("全部应用");
+      const list = page.locator(".drawer-scroll");
+      await list.locator(".drawer-launch").first().waitFor();
+      assert(await list.locator(".drawer-launch").count() < 100);
+      if (width === 390) {
+        const items = list.locator(".drawer-launch");
+        await items.nth(40).evaluate(el => el.scrollIntoView({ block: "start" }));
+        await items.nth(80).waitFor({ state: "attached" });
+        for (const size of [{ width: 812, height: 375 }, { width: 1360, height: 850 }, { width, height }]) {
+          await page.setViewportSize(size);
+          await page.waitForFunction(mobile => {
+            const drawer = document.querySelector(".drawer-scroll");
+            if (Boolean(drawer.closest(".phone-sheet-mobile")) !== mobile) return false;
+            const tile = drawer.querySelectorAll(".drawer-launch")[40];
+            return Math.abs(tile.getBoundingClientRect().top - drawer.getBoundingClientRect().top) < 24;
+          }, size.width <= 900);
+        }
+      }
+      if (width === 812) {
+        const columns = await list.locator(".drawer-grid").evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length);
+        assert.equal(columns, 6);
+        assert((await list.locator(".drawer-icon").first().boundingBox()).width >= 48);
+        const partialRow = await list.evaluate(async el => {
+          const items = el.querySelectorAll(".drawer-launch");
+          el.scrollTop = (items[6].offsetTop - items[0].offsetTop) * 1.75;
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const rect = items[6].getBoundingClientRect();
+          const top = el.getBoundingClientRect().top;
+          return rect.top < top && rect.bottom > top;
+        });
+        assert(partialRow);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.waitForFunction(() => {
+          const drawer = document.querySelector(".drawer-scroll");
+          const tile = drawer.querySelectorAll(".drawer-launch")[6];
+          const y = tile.getBoundingClientRect().top - drawer.getBoundingClientRect().top;
+          return y >= 0 && y < 24;
+        });
+        await page.setViewportSize({ width, height });
+      }
+      const search = page.getByLabel("搜索应用或包名");
+      await search.fill("手机设置");
+      assert.equal(await list.locator(".drawer-launch").count(), 1);
+      assert(await list.getByRole("button", { name: "打开手机设置", exact: true }).isVisible());
+      await search.fill("推流");
+      await list.getByRole("button", { name: "打开推流" }).click({ button: "right" });
+      await page.getByRole("menuitem", { name: "从桌面移除" }).click();
+      await page.locator(".drawer-launch[data-pinned=false]").waitFor();
+      await search.press("Escape");
+      assert.equal(await search.inputValue(), "");
+      await click("打开推流");
+      await page.getByRole("combobox", { name: "输出比例" }).click();
+      await page.getByRole("option", { name: /9:16/ }).click();
+      await page.getByRole("radio", { name: "本机摄像头" }).click();
+      const placeholder = page.locator(".camera-placeholder");
+      await page.getByText("开始推流后显示摄像头画面").waitFor();
+      assert(await placeholder.evaluate(el => el.clientHeight > 0 && el.scrollHeight <= el.clientHeight));
+      if (width === 812) {
+        await page.setViewportSize({ width: 568, height: 320 });
+        await page.waitForFunction(() => document.querySelector(".camera-options")?.clientHeight <= 224);
+        const options = page.locator(".camera-options");
+        assert(await options.evaluate(el => el.scrollHeight <= el.clientHeight), "Webcam controls must fit in landscape");
+        const facing = page.getByRole("combobox", { name: "摄像头", exact: true });
+        await facing.click();
+        await page.getByRole("option", { name: "优先后置" }).click();
+        await page.getByRole("radio", { name: "媒体链接" }).click();
+        assert(await options.evaluate(el => el.scrollHeight <= el.clientHeight), "Media URL controls must fit in landscape");
+        const media = page.getByRole("combobox", { name: "链接类型" });
+        await media.click();
+        await page.getByRole("option", { name: /图片直链/ }).click();
+        await click("返回上一级");
+        await click("打开推流");
+        assert.match(await media.innerText(), /图片直链/);
+        await page.getByRole("radio", { name: "本机摄像头" }).click();
+        assert.match(await facing.innerText(), /优先后置/);
+        await page.setViewportSize({ width, height });
+      }
+      await page.getByRole("radio", { name: "图片" }).click();
+      await page.getByRole("combobox", { name: "输出比例" }).click();
+      await page.getByRole("option", { name: /16:9/ }).click();
+      await click("返回上一级");
+      await click("打开推流");
+      assert.match(await page.getByRole("combobox", { name: "输出比例" }).innerText(), /16:9/);
+      await click("返回上一级");
+      await click("抽屉选项");
+      await page.getByRole("menuitemradio", { name: "系统应用" }).click();
+      await page.getByLabel("搜索应用或包名").fill("example");
+      await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      await list.locator(".drawer-launch").nth(80).waitFor({ state: "attached" });
+      const position = await list.evaluate(el => el.scrollTop);
+      assert(position > 0);
+      await click("关闭全部应用");
+      await page.locator(".desk-panel").waitFor({ state: "hidden" });
+      await click("全部应用");
+      assert.equal(await page.getByLabel("搜索应用或包名").inputValue(), "example");
+      assert.equal(await list.evaluate(el => el.scrollTop), position);
+      if (width === 1360) {
+        const pair = ["Alpha", "Beta"].map((name, index) => ({ ...apps[index], name, metadataReady: index !== 0 }));
+        await page.route("**/api/apps?*", route => route.fulfill({ json: { apps: pair, locale: "zh-CN" } }));
+        let loadName;
+        const pendingName = new Promise(resolve => { loadName = resolve; });
+        await page.route("**/api/app-metadata?*", async route => {
+          await pendingName;
+          await route.fulfill({ json: { name: "Zebra", hasIcon: false, version: 1 } });
+        });
+        await page.reload();
+        await click("全部应用");
+        await search.fill("org.example");
+        const first = list.locator(".drawer-launch").first();
+        await first.focus();
+        assert.equal(await first.getAttribute("aria-label"), "打开Alpha");
+        loadName();
+        await list.getByRole("button", { name: "打开Zebra" }).waitFor();
+        assert.equal(await first.getAttribute("aria-label"), "打开Zebra");
+        await list.locator('.drawer-launch:first-child[aria-label="打开Beta"]').waitFor();
+      }
+      assert.deepEqual(errors, []);
+      await page.close();
+      console.log(`Workspace ${width}×${height} passed`);
+    }
+  } finally {
+    await browser.close();
+  }
+}

@@ -5,26 +5,26 @@ import {
   useMemo,
   useRef,
   useState,
-  type DragEvent,
 } from "react";
-import { ArrowRight, Check, Grid2X2, Smartphone, Minus, Plus, Search, X } from "lucide-react";
-import { appKey, appLabel } from "../../shared/apps";
-import type { InstalledApp, PanelView } from "../types";
-import { AppIcon } from "./AppIconImage";
+import { Check, Minus, Pencil, Plus, Search, X } from "lucide-react";
+import { LauncherIcon, launcherKey, launcherLabel, launcherName, launcherDetail, type LauncherApp } from "./Launcher";
+import type { PanelView } from "../types";
 import { Loading } from "./ui/loading";
 import { Button } from "./ui/button";
 
+const PAGE_SIZE = 12;
+
 interface Props {
-  deviceName?: string;
-  apps: InstalledApp[];
-  allApps: InstalledApp[];
+  apps: LauncherApp[];
+  allApps: LauncherApp[];
   pending: string;
   runningPackages: Set<string>;
   iconSize: "compact" | "standard" | "large";
   savingFavorites?: boolean;
   onSearchActiveChange?: (active: boolean) => void;
   onOpen: (view: PanelView) => void;
-  onLaunch: (app: InstalledApp) => void;
+  onLaunch: (app: LauncherApp) => void;
+  onAddApp: () => void;
   onRemoveApp?: (packageKey: string) => void;
   onReorderApps?: (orderedKeys: string[]) => void;
 }
@@ -45,7 +45,6 @@ const HomeClockWidget = memo(function HomeClockWidget() {
   const dateText = now.toLocaleDateString("zh-CN", {
     month: "long",
     day: "numeric",
-    weekday: "long",
   });
 
   return (
@@ -55,13 +54,13 @@ const HomeClockWidget = memo(function HomeClockWidget() {
       </time>
       <div className="phone-clock-meta">
         <span>{dateText}</span>
+        <span>{now.toLocaleDateString("zh-CN", { weekday: "long" })}</span>
       </div>
     </div>
   );
 });
 
 export const WorkspaceHome = memo(function WorkspaceHome({
-  deviceName,
   apps,
   allApps,
   pending,
@@ -71,18 +70,29 @@ export const WorkspaceHome = memo(function WorkspaceHome({
   onSearchActiveChange,
   onOpen,
   onLaunch,
+  onAddApp,
   onRemoveApp,
   onReorderApps,
 }: Props) {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [editMode, setEditMode] = useState(false);
+  const [editMode, setEditing] = useState(false);
+  const [moveFrom, setMoveFrom] = useState<string | null>(null);
+  const setEditMode = useCallback((editing: boolean) => {
+    setEditing(editing);
+    setMoveFrom(null);
+  }, []);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const [page, setPage] = useState(0);
+  const pageCount = Math.max(1, Math.ceil(apps.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount - 1);
+  const pageApps = apps.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
+  const swipe = useRef<{ x: number; y: number; atBottom: boolean } | null>(null);
   const longPressTimer = useRef<number | null>(null);
 
   const size = {
@@ -97,19 +107,20 @@ export const WorkspaceHome = memo(function WorkspaceHome({
     const source = allApps.length ? allApps : apps;
     return source
       .filter((app) =>
-        `${appLabel(app)} ${app.packageName}`.toLocaleLowerCase().includes(q),
+        `${launcherLabel(app)} ${launcherDetail(app)}`.toLocaleLowerCase().includes(q),
       )
       .sort((a, b) => {
-        const aStarts = a.name.toLocaleLowerCase().startsWith(q) ? 0 : 1;
-        const bStarts = b.name.toLocaleLowerCase().startsWith(q) ? 0 : 1;
+        const aStarts = launcherName(a).toLocaleLowerCase().startsWith(q) ? 0 : 1;
+        const bStarts = launcherName(b).toLocaleLowerCase().startsWith(q) ? 0 : 1;
         return aStarts - bStarts || a.name.localeCompare(b.name, "zh-CN");
       })
       .slice(0, 8);
   }, [searchQuery, allApps, apps]);
 
+  const showResults = searchFocused && searchQuery.trim().length > 0;
   useEffect(() => {
-    onSearchActiveChange?.(searchFocused || searchQuery.trim().length > 0);
-  }, [onSearchActiveChange, searchFocused, searchQuery]);
+    onSearchActiveChange?.(showResults);
+  }, [onSearchActiveChange, showResults]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -125,6 +136,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target;
+      if (event.defaultPrevented || event.isComposing || target instanceof HTMLCanvasElement) return;
       const inEditable =
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
@@ -144,7 +156,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editMode]);
+  }, [editMode, setEditMode]);
 
   useEffect(() => {
     if (!searchFocused) return;
@@ -168,21 +180,18 @@ export const WorkspaceHome = memo(function WorkspaceHome({
   }, []);
 
   const handleTilePointerDown = useCallback(() => {
-    if (!onRemoveApp && !onReorderApps) return;
+    if (editMode || (!onRemoveApp && !onReorderApps)) return;
     clearLongPress();
     longPressTimer.current = window.setTimeout(() => {
       setEditMode(true);
     }, 520);
-  }, [clearLongPress, onRemoveApp, onReorderApps]);
+  }, [clearLongPress, editMode, onRemoveApp, onReorderApps, setEditMode]);
 
-  const handleDrop = useCallback(
-    (targetKey: string, event: DragEvent) => {
-      event.preventDefault();
-      const sourceKey = dragKey || event.dataTransfer.getData("text/plain");
-      setDragKey(null);
-      setDragOverKey(null);
-      if (!sourceKey || sourceKey === targetKey || !onReorderApps) return;
-      const keys = apps.map(appKey);
+  const moveApp = useCallback(
+    (sourceKey: string, targetKey: string) => {
+      setMoveFrom(null);
+      if (savingFavorites || sourceKey === targetKey || !onReorderApps) return;
+      const keys = apps.map(launcherKey);
       const from = keys.indexOf(sourceKey);
       const to = keys.indexOf(targetKey);
       if (from === -1 || to === -1) return;
@@ -191,29 +200,42 @@ export const WorkspaceHome = memo(function WorkspaceHome({
       next.splice(to, 0, moved!);
       onReorderApps(next);
     },
-    [apps, dragKey, onReorderApps],
+    [apps, onReorderApps, savingFavorites],
   );
 
-  if (!deviceName) {
-    return (
-      <section className="phone-home-scroll phone-welcome" aria-label="手机桌面">
-        <HomeClockWidget />
-        <Button variant="unstyled" size="unstyled" className="phone-start" onClick={() => onOpen("connect")}>
-          <Smartphone aria-hidden="true" />
-          连接设备
-          <ArrowRight aria-hidden="true" />
-        </Button>
-        <p>通过 USB 或无线调试连接 Android 设备</p>
-      </section>
-    );
-  }
-
-  const showResults = searchFocused && searchQuery.trim().length > 0;
+  useEffect(() => clearLongPress, [clearLongPress]);
 
   return (
     <section
       className="phone-home-scroll"
       aria-label="手机桌面"
+      onTouchStart={event => {
+        const el = event.currentTarget;
+        const touch = event.touches[0];
+        swipe.current = !searchFocused && event.touches.length === 1 ? {
+          x: touch.clientX,
+          y: touch.clientY,
+          atBottom: el.scrollTop + el.clientHeight >= el.scrollHeight - 1,
+        } : null;
+      }}
+      onTouchMove={event => {
+        const start = swipe.current;
+        if (!start) return;
+        const touch = event.touches[0];
+        if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) clearLongPress();
+      }}
+      onTouchEnd={event => {
+        const start = swipe.current;
+        swipe.current = null;
+        if (!start) return;
+        const dx = start.x - event.changedTouches[0].clientX;
+        const dy = start.y - event.changedTouches[0].clientY;
+        if (Math.abs(dx) > Math.max(52, Math.abs(dy))) {
+          setPage(Math.max(0, Math.min(pageCount - 1, currentPage + Math.sign(dx))));
+        } else if (!editMode && start.atBottom && dy > Math.max(72, Math.abs(dx))) {
+          onOpen("apps");
+        }
+      }}
       onClick={(event) => {
         if (editMode && event.target === event.currentTarget) {
           setEditMode(false);
@@ -223,7 +245,13 @@ export const WorkspaceHome = memo(function WorkspaceHome({
       <div className="phone-home-stage">
         <HomeClockWidget />
 
-        <div ref={searchBoxRef} className="relative z-10">
+        <div
+          ref={searchBoxRef}
+          className="home-search relative z-10"
+          onBlur={event => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setSearchFocused(false);
+          }}
+        >
           <div className="phone-search-pill-box">
             <Search
               className="size-4 shrink-0 opacity-70"
@@ -273,14 +301,14 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                   }
                 }
               }}
-              placeholder="搜索应用或分身"
+              placeholder="搜索应用"
               aria-label="搜索或打开全部应用"
               className="min-w-0 flex-1 border-0 bg-transparent text-base text-inherit outline-none placeholder:text-current/60 [&::-webkit-search-cancel-button]:hidden"
             />
             {searchQuery ? (
               <button
                 type="button"
-                className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full border-0 bg-current/10 text-inherit hover:bg-current/20"
+                className="-mr-3 grid size-11 shrink-0 cursor-pointer place-items-center rounded-full border-0 bg-current/10 text-inherit hover:bg-current/20"
                 aria-label="清除搜索"
                 onClick={() => {
                   setSearchQuery("");
@@ -290,15 +318,21 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                 <X className="size-3.5" aria-hidden="true" />
               </button>
             ) : (
-              <button
-                type="button"
-                className="hidden shrink-0 cursor-pointer items-center gap-1 rounded-full border border-current/15 bg-current/5 px-2 py-0.5 font-mono text-[10px] text-inherit opacity-75 hover:opacity-100 sm:inline-flex"
-                onClick={() => onOpen("apps")}
-                title="打开全部应用抽屉"
-              >
-                <Grid2X2 className="size-3" aria-hidden="true" />
-                <span>/</span>
-              </button>
+              <>
+                <kbd className="hidden rounded-md border border-current/20 px-2 text-xs opacity-75 sm:block"
+                  aria-hidden="true">/</kbd>
+                {apps.length > 0 && !editMode && (
+                  <button
+                    type="button"
+                    className="-mr-3 grid size-11 shrink-0 place-items-center rounded-full text-current/70 hover:bg-current/10"
+                    onClick={() => setEditMode(true)}
+                    aria-label="整理"
+                    title="整理桌面"
+                  >
+                    <Pencil size={16} aria-hidden="true" />
+                  </button>
+                )}
+              </>
             )}
           </div>
 
@@ -307,11 +341,12 @@ export const WorkspaceHome = memo(function WorkspaceHome({
               id="home-results"
               className="phone-search-results"
               role="listbox"
+              tabIndex={-1}
               aria-label="搜索结果"
             >
               {searchResults.length ? (
                 searchResults.map((app, index) => {
-                  const key = appKey(app);
+                  const key = launcherKey(app);
                   const isActive = index === activeIndex;
                   return (
                     <button
@@ -329,19 +364,13 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                         onLaunch(app);
                       }}
                     >
-                      <AppIcon
-                        name={app.name}
-                        src={app.iconUrl}
-                        className="size-9"
-                        userId={app.userId}
-                        running={runningPackages.has(key)}
-                      />
+                      <LauncherIcon app={app} className="size-9" running={runningPackages.has(key)} />
                       <span className="min-w-0 flex-1 text-left">
                         <strong className="block truncate text-xs font-semibold">
-                          {appLabel(app)}
+                          {launcherLabel(app)}
                         </strong>
                         <span className="block truncate font-mono text-[10px] opacity-65">
-                          {app.packageName}
+                          {launcherDetail(app)}
                         </span>
                       </span>
                       <span className="shrink-0 rounded-full bg-current/10 px-2 py-0.5 text-[10px] opacity-75">
@@ -370,20 +399,14 @@ export const WorkspaceHome = memo(function WorkspaceHome({
         </div>
 
         <section aria-label="桌面应用" className="phone-app-section">
-          {apps.length > 0 && !editMode && (
-            <div className="home-app-heading">
-              <h2>桌面应用</h2>
-              <button type="button" onClick={() => setEditMode(true)}>整理</button>
-              <button type="button" onClick={() => onOpen("apps")} aria-label="添加应用到桌面">
-                <Plus size={15} />添加应用
-              </button>
-            </div>
-          )}
           {editMode ? (
             <div className="home-app-heading">
-              <span className="opacity-85">
-                拖动排序，点击减号移除
+              <span role="status">
+                {moveFrom ? "点选目标位置，再点原图标取消" : "点选或拖动排序，点减号移除"}
               </span>
+              <button type="button" onClick={onAddApp} aria-label="添加应用到桌面" title="添加应用">
+                <Plus size={18} />
+              </button>
               <button
                 type="button"
                 className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground"
@@ -396,18 +419,14 @@ export const WorkspaceHome = memo(function WorkspaceHome({
           ) : null}
 
           {apps.length ? (
-            <div className="phone-app-grid">
-              {apps.map((app) => {
-                const key = appKey(app);
+            <div className="phone-app-grid" key={currentPage} data-paged={pageCount > 1}>
+              {pageApps.map((app) => {
+                const key = launcherKey(app);
                 const isRunning = runningPackages.has(key);
-                const shortName =
-                  app.name === app.packageName
-                    ? app.packageName.split(".").at(-1)
-                    : app.name;
                 return (
                   <div
                     key={key}
-                    className={`phone-app-tile-wrap ${editMode ? "is-editing" : ""} ${
+                    className={`phone-app-tile-wrap ${
                       dragOverKey === key ? "is-drag-over" : ""
                     }`}
                     draggable={Boolean(onReorderApps) && !savingFavorites}
@@ -430,7 +449,12 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                     onDragLeave={() => {
                       if (dragOverKey === key) setDragOverKey(null);
                     }}
-                    onDrop={(event) => handleDrop(key, event)}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      if (dragKey) moveApp(dragKey, key);
+                      setDragKey(null);
+                      setDragOverKey(null);
+                    }}
                     onDragEnd={() => {
                       setDragKey(null);
                       setDragOverKey(null);
@@ -438,7 +462,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                     onContextMenu={(event) => {
                       if (!onRemoveApp && !onReorderApps) return;
                       event.preventDefault();
-                      setEditMode((v) => !v);
+                      setEditMode(true);
                     }}
                   >
                     {editMode && onRemoveApp ? (
@@ -448,9 +472,10 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                         disabled={savingFavorites}
                         onClick={(event) => {
                           event.stopPropagation();
+                          if (key === moveFrom) setMoveFrom(null);
                           onRemoveApp(key);
                         }}
-                        aria-label={`从桌面移除${appLabel(app)}`}
+                        aria-label={`从桌面移除${launcherLabel(app)}`}
                         title="从桌面移除"
                       >
                         <Minus className="size-3" strokeWidth={3} aria-hidden="true" />
@@ -465,20 +490,17 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                       onPointerLeave={clearLongPress}
                       onPointerCancel={clearLongPress}
                       onClick={() => {
-                        if (editMode) return;
-                        onLaunch(app);
+                        if (!editMode) return onLaunch(app);
+                        if (savingFavorites || !onReorderApps) return;
+                        if (moveFrom) moveApp(moveFrom, key);
+                        else setMoveFrom(key);
                       }}
-                      title={`${app.packageName} · 用户 ${app.userId}（右键或长按整理桌面）`}
-                      aria-label={`打开${appLabel(app)}`}
+                      title={`${launcherDetail(app)}（右键或长按整理桌面）`}
+                      aria-pressed={editMode ? moveFrom === key : undefined}
+                      aria-label={`${editMode ? "排序" : "打开"}${launcherLabel(app)}`}
                     >
-                      <AppIcon
-                        name={app.name}
-                        src={app.iconUrl}
-                        className={`phone-app-squircle ${size}`}
-                        userId={app.userId}
-                        running={isRunning}
-                      />
-                      <span className="phone-app-label">{shortName}</span>
+                      <LauncherIcon app={app} className={`phone-app-squircle ${size}`} running={isRunning} />
+                      <span className="phone-app-label">{launcherName(app)}</span>
                     </button>
                   </div>
                 );
@@ -505,6 +527,19 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                 打开全部应用
               </Button>
             </div>
+          )}
+          {pageCount > 1 && (
+            <nav className="home-pages" aria-label="桌面分页">
+              {Array.from({ length: pageCount }, (_, index) => (
+                <button
+                  key={index}
+                  type="button"
+                  aria-label={`第 ${index + 1} 页`}
+                  aria-current={index === currentPage ? "page" : undefined}
+                  onClick={() => setPage(index)}
+                />
+              ))}
+            </nav>
           )}
         </section>
       </div>

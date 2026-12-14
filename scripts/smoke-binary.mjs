@@ -55,6 +55,10 @@ try {
     await delay(100);
   }
   assert.ok(ready, `standalone server failed to start: ${output}`);
+  if (process.env.CHECK_WORKSPACE === "1") {
+    const { checkWorkspace } = await import("./check-workspace.mjs");
+    await checkWorkspace(url);
+  }
   const sessions = run("sessions", "--url", url);
   assert.equal(sessions.status, 0, sessions.stderr);
   assert.deepEqual(JSON.parse(sessions.stdout), []);
@@ -89,6 +93,16 @@ try {
     const response = await fetch(url + encodeURI(relative));
     assert.equal(response.status, 200, relative + (response.ok ? "" : await response.text()));
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), await readFile(path), relative);
+    if (/^\/assets\/.*\.(js|css)\.gz$/.test(relative)) {
+      const asset = url + relative.slice(0, -3);
+      const gzip = await fetch(asset, { headers: { "accept-encoding": "gzip" } });
+      assert.equal(gzip.headers.get("content-encoding"), "gzip", relative);
+      assert.match(gzip.headers.get("vary"), /Accept-Encoding/i);
+      assert.match(gzip.headers.get("cache-control"), /immutable/);
+      const raw = await fetch(asset, { headers: { "accept-encoding": "gzip;q=0, identity" } });
+      assert.equal(raw.headers.get("content-encoding"), null);
+      assert.deepEqual(await gzip.arrayBuffer(), await raw.arrayBuffer());
+    }
     count++;
   }
   console.log(`Standalone ${version}: server, client, arguments, origin check and ${count} embedded files passed from an empty directory.`);

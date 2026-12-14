@@ -55,6 +55,7 @@ export function useAppWindows(
   onMessage: (message: string) => void,
   apps: InstalledApp[],
   frontToolZIndex: number,
+  previewFloor: number,
   nodeId = LOCAL_NODE_ID,
 ) {
   const appSessions = useMemo(() => createAppSessionsClient(nodeId), [nodeId]);
@@ -63,6 +64,7 @@ export function useAppWindows(
   const activeId = windows
     .filter(item => item.open && !item.minimized && item.zIndex > frontToolZIndex)
     .sort((a, b) => b.zIndex - a.zIndex)[0]?.id ?? "";
+  const previewScope = compact ? activeId : undefined;
   const [camera, setCamera] = useState<CameraState>();
   const [cameraPending, setCameraPending] = useState(false);
   const [microphone, setMicrophone] = useState<{
@@ -316,8 +318,10 @@ export function useAppWindows(
     const requests = previews.current;
     let active = true;
     const tick = () => {
-      const visible = windowsRef.current.filter(
-        (item) => !item.minimized && item.open && !document.hidden,
+      const visible = document.hidden ? [] : windowsRef.current.filter(
+        item => !item.minimized && item.open &&
+          (previewScope === undefined || previewScope === item.id) &&
+          item.zIndex > previewFloor,
       );
       for (const [id, controller] of requests)
         if (!visible.some((item) => item.id === id)) {
@@ -377,7 +381,7 @@ export function useAppWindows(
       for (const controller of requests.values()) controller.abort();
       requests.clear();
     };
-  }, [nodeId, transportId, patchWindow]);
+  }, [nodeId, transportId, patchWindow, previewScope, previewFloor]);
   useEffect(
     () => () => {
       for (const timer of resizeTimers.current.values()) clearTimeout(timer);

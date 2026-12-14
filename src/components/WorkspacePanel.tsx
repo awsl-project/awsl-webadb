@@ -1,38 +1,35 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Camera, Folder, Grid2X2, MonitorSmartphone, Settings, SlidersHorizontal, Smartphone, X } from "lucide-react";
-import type { PanelView } from "../types";
+import { ArrowLeft, X } from "lucide-react";
+import { tools, type Panel } from "./Launcher";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 
-export type WorkspaceTool = PanelView | "camera";
-export type Panel = Exclude<WorkspaceTool, "mirror" | "files">;
-
-export const dockTools = ["apps", "mirror", "files", "controls", "camera"] as const;
-
-export const tools = {
-  connect: { title: "设备连接", icon: MonitorSmartphone },
-  apps: { title: "全部应用", icon: Grid2X2 },
-  mirror: { title: "手机镜像", icon: Smartphone },
-  files: { title: "文件管理", icon: Folder },
-  controls: { title: "设备控制", icon: SlidersHorizontal },
-  camera: { title: "系统摄像头", icon: Camera },
-  settings: { title: "桌面设置", icon: Settings },
-};
-
-export function WorkspacePanel({ active, mobile, deviceName, onOpen, onClose, children }: {
+export function WorkspacePanel({ active, mobile, deviceName, onBack, onClose, children }: {
   active: Panel;
   mobile: boolean;
   deviceName?: string;
-  onOpen: (tool: WorkspaceTool) => void;
+  onBack?: () => void;
   onClose: () => void;
   children: ReactNode;
 }) {
   const [offset, setOffset] = useState(0);
   const start = useRef(0);
-  const { title, icon: PanelIcon } = tools[active];
+  const pull = useRef<{ x: number; y: number } | null>(null);
+  const drawer = active === "apps";
+  const { title } = tools[active];
   return (
     <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent
         showCloseButton={false}
+        data-app={active}
+        onEscapeKeyDown={event => {
+          if (drawer && event.target instanceof HTMLInputElement && event.target.value) {
+            event.preventDefault();
+            return;
+          }
+          if (!onBack || event.defaultPrevented) return;
+          event.preventDefault();
+          onBack();
+        }}
         onOpenAutoFocus={event => {
           if (!mobile) return;
           event.preventDefault();
@@ -41,7 +38,7 @@ export function WorkspacePanel({ active, mobile, deviceName, onOpen, onClose, ch
         style={mobile && offset ? { transform: `translateY(${offset}px)`, transition: "none" } : undefined}
         className={mobile ? "desk-panel phone-sheet-mobile" : "desk-panel"}
       >
-        <header className="phone-sheet-header"
+        <header className={drawer ? "drawer-handle" : "phone-sheet-header"}
           onPointerDown={event => {
             if (!mobile || !event.isPrimary || (event.target as Element).closest("button")) return;
             start.current = event.clientY;
@@ -58,36 +55,53 @@ export function WorkspacePanel({ active, mobile, deviceName, onOpen, onClose, ch
           }}
           onLostPointerCapture={() => setOffset(0)}
         >
-          <PanelIcon size={20} aria-hidden="true" />
-          <DialogTitle>{title}</DialogTitle>
+          {!drawer && (
+            <button type="button" aria-label={onBack ? "返回上一级" : `关闭${title}`}
+              title={onBack ? "返回上一级" : "返回桌面"} onClick={onBack ?? onClose}>
+              <ArrowLeft size={22} />
+            </button>
+          )}
+          <DialogTitle className={drawer ? "sr-only" : undefined}>{title}</DialogTitle>
           <DialogDescription className="sr-only">{deviceName || "尚未连接设备"}</DialogDescription>
-          <div className="panel-actions">
-            <button type="button" onClick={() => onOpen("connect")} aria-label="设备连接"
-              aria-current={active === "connect" ? "page" : undefined} title="设备连接">
-              <MonitorSmartphone size={17} />
-              <span>{deviceName || "未连接设备"}</span>
-            </button>
-            <button type="button" aria-label="桌面设置" title="桌面设置"
-              aria-current={active === "settings" ? "page" : undefined} onClick={() => onOpen("settings")}>
-              <Settings size={18} />
-            </button>
-            <button type="button" aria-label={`关闭${title}`} onClick={onClose}>
-              <X size={19} />
-            </button>
-          </div>
+          {!drawer && onBack && <button type="button" aria-label={`关闭${title}`} onClick={onClose}>
+            <X size={19} />
+          </button>}
         </header>
-        <div key={active} className="desk-panel-main">{children}</div>
-        <nav className="desk-navigation" aria-label="工作台导航">
-          {dockTools.map(id => {
-            const { icon: ToolIcon, title } = tools[id];
-            return (
-              <button key={id} type="button" aria-current={id === active ? "page" : undefined}
-                onClick={() => onOpen(id)}>
-                <ToolIcon size={18} aria-hidden="true" />{id === "camera" ? "摄像头" : title}
-              </button>
-            );
-          })}
-        </nav>
+        <div key={active} className="desk-panel-main"
+          onTouchStart={event => {
+            if (!mobile || !drawer) return;
+            if (event.touches.length !== 1) {
+              pull.current = null;
+              setOffset(0);
+              return;
+            }
+            const list = (event.target as Element).closest(".drawer-scroll");
+            const touch = event.touches[0];
+            pull.current = list && list.scrollTop <= 0
+              ? { x: touch.clientX, y: touch.clientY } : null;
+          }}
+          onTouchMove={event => {
+            if (!pull.current) return;
+            const touch = event.touches[0];
+            const dy = touch.clientY - pull.current.y;
+            if (dy < 0 || Math.abs(touch.clientX - pull.current.x) > dy) {
+              pull.current = null;
+              setOffset(0);
+              return;
+            }
+            setOffset(dy);
+          }}
+          onTouchEnd={() => {
+            if (!pull.current) return;
+            pull.current = null;
+            if (offset > 85) onClose();
+            setOffset(0);
+          }}
+          onTouchCancel={() => {
+            pull.current = null;
+            setOffset(0);
+          }}
+        >{children}</div>
       </DialogContent>
     </Dialog>
   );

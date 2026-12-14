@@ -1,3 +1,4 @@
+import { serveVersionedAssets } from "./static-assets";
 import { existsSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import { isIP } from "node:net";
@@ -352,6 +353,7 @@ export function createRelayServer(options: RelayServerOptions = {}) {
 
   if (options.staticDir && existsSync(options.staticDir)) {
     const dir = resolve(options.staticDir);
+    serveVersionedAssets(app, dir);
     app.use(express.static(dir));
     app.get(/^(?!\/ws|\/reach|\/healthz|\/auth|\/nearby).*/, (_req, res) => {
       res.sendFile(resolve(dir, "index.html"));

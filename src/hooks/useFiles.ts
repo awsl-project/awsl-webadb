@@ -15,9 +15,15 @@ export function useFiles(
   withDevice: <T>(action: (adb: AdbConnection) => Promise<T>) => Promise<T>,
   onMessage: (msg: string) => void,
   confirmOverwrite: (action: string, message: string) => Promise<boolean>,
+  rememberedPath = DEFAULT_FILES_PATH,
 ) {
-  const [filesPath, setFilesPath] = useState(DEFAULT_FILES_PATH);
-  const [filesEntries, setFilesEntries] = useState<AdbSync.OpenDir.Entry[]>([]);
+  const [directory, setDirectory] = useState<{
+    deviceKey: string;
+    path: string;
+    entries: AdbSync.OpenDir.Entry[];
+  }>();
+  const currentDirectory = directory?.deviceKey === deviceKey ? directory : undefined;
+  const filesPath = currentDirectory?.path ?? rememberedPath;
   const [filesPending, setFilesPending] = useState("");
   const [filesError, setFilesError] = useState("");
   const [transferProgress, setTransferProgress] = useState<number | null>(null);
@@ -45,17 +51,11 @@ export function useFiles(
           return adb.sync.readdir(normalizedPath);
         });
         if (!current()) return;
-        setFilesPath(normalizedPath);
-        setFilesEntries(
-          entries
-            .filter((entry) => entry.name !== "." && entry.name !== "..")
-            .sort(
-              (left, right) =>
-                Number(right.type === LinuxFileType.Directory) -
-                  Number(left.type === LinuxFileType.Directory) ||
-                left.name.localeCompare(right.name, "zh-CN", { numeric: true }),
-            ),
-        );
+        setDirectory({
+          deviceKey,
+          path: normalizedPath,
+          entries: entries.filter(entry => entry.name !== "." && entry.name !== ".."),
+        });
         if (!silent) onMessage(`已读取 ${normalizedPath}`);
       } catch (error) {
         if (!current()) return;
@@ -121,7 +121,7 @@ export function useFiles(
             }
             setTransferProgress(
               entry.size > 0n
-                ? Math.min(100, (received / Number(entry.size)) * 100)
+                ? Math.min(100, Math.floor((received / Number(entry.size)) * 100))
                 : 0,
             );
           }
@@ -240,7 +240,7 @@ export function useFiles(
                 transform(chunk, controller) {
                   if (!current()) throw new Error("设备已切换，上传已停止");
                   sent += chunk.byteLength;
-                  setTransferProgress(total ? (sent / total) * 100 : 0);
+                  setTransferProgress(total ? Math.floor((sent / total) * 100) : 0);
                   controller.enqueue(chunk);
                 },
               }),
@@ -280,8 +280,7 @@ export function useFiles(
   useEffect(() => {
     operationRef.current += 1;
     busyRef.current = false;
-    setFilesPath(DEFAULT_FILES_PATH);
-    setFilesEntries([]);
+    setDirectory(undefined);
     setFilesError("");
     setFilesPending("");
     setTransferProgress(null);
@@ -293,7 +292,7 @@ export function useFiles(
 
   return {
     filesPath,
-    filesEntries,
+    filesEntries: currentDirectory?.entries ?? [],
     filesPending,
     filesError,
     transferProgress,

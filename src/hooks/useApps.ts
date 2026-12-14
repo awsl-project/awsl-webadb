@@ -18,6 +18,7 @@ export function useApps(
   const requestRef = useRef<AbortController | null>(null);
   const actionRef = useRef(false);
   const metadataRequests = useRef(new Map<string, number>());
+  const metadataWanted = useRef(new Set<string>());
   const localeRef = useRef("zh-CN");
   const appsRef = useRef(apps);
   appsRef.current = apps;
@@ -79,6 +80,7 @@ export function useApps(
         return;
       const requests = metadataRequests.current;
       const requested = new Set(packages);
+      metadataWanted.current = requested;
       const pending = appsRef.current.filter(
         (app) =>
           requested.has(appKey(app)) &&
@@ -106,6 +108,10 @@ export function useApps(
         Array.from({ length: Math.min(3, pending.length) }, async () => {
           while (index < pending.length && current()) {
             const app = pending[index++];
+            if (!metadataWanted.current.has(appKey(app))) {
+              requests.delete(appKey(app));
+              continue;
+            }
             const params = new URLSearchParams({
               transportId: selectedTransportId,
               package: app.packageName,

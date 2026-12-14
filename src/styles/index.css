@@ -15,6 +15,7 @@
 @import "./phone-home.css";
 @import "./phone-sheets.css";
 @import "./controls-ui.css";
+@import "./camera.css";
 
 .ios-pwa-status-strip {
   display: none;
