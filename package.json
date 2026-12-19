@@ -2,6 +2,7 @@
   "name": "awsl-webadb",
   "version": "0.8.0",
   "private": true,
+  "packageManager": "bun@1.5.0",
   "type": "module",
   "scripts": {
     "icons:generate": "node scripts/generate-icons.mjs",
@@ -18,7 +19,10 @@
     "cli": "bun cli/index.ts",
     "serve": "bun cli/index.ts serve",
     "build:cli": "bun run build:binary",
-    "build:binary": "bun run build && bun build --compile --minify --asset ./dist cli/index.ts --outfile bin/awsl-webadb"
+    "build:binary": "bun run build && bun run compile:aot --outfile bin/awsl-webadb",
+    "build:binary:compat": "bun run build && bun run compile:compat --outfile bin/awsl-webadb-compat",
+    "compile:aot": "bun compile --trim --minify --sourcemap=external --compile-autoload-dotenv --asset ./dist cli/index.ts",
+    "compile:compat": "bun build --compile --trim --minify --bytecode --bytecode-depth=0 --format=esm --asset ./dist cli/index.ts"
   },
   "dependencies": {
     "@yume-chan/adb": "3.0.0-beta.1",

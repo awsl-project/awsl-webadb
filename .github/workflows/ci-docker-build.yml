@@ -21,25 +21,25 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
-  build-and-push-image:
+  prepare:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - name: Set image name
-        id: image
+      - name: Verify release tag
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          echo "name=${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-          TAG="${{ inputs.tag || github.ref_name }}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          node -e 'const {version} = require("./package.json"); if (process.env.RELEASE_TAG !== "v" + version) throw new Error("Release tag does not match package version");'
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
-
         with:
-          bun-version: 1.4.3
+          bun-version-file: package.json
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -51,7 +51,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Run regression tests
-        run: bun test
+        run: |
+          bun test
+          bun test --aot
 
       - uses: ./.github/actions/build-camera
 
@@ -64,22 +66,89 @@ jobs:
       - name: Verify PWA manifest, icons and offline assets
         run: bun run pwa:check
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: frontend
+          path: dist/
+          if-no-files-found: error
+
+  binaries:
+    needs: prepare
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-amd64
+            target: bun-linux-x64-baseline
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
+            target: bun-linux-arm64
+          - runner: macos-15-intel
+            platform: macos-amd64
+            target: bun-darwin-x64-baseline
+          - runner: macos-15
+            platform: macos-arm64
+            target: bun-darwin-arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend
+          path: dist
+      - name: Build and verify native and compatibility binaries
+        run: |
+          binary=awsl-webadb-${{ matrix.platform }}
+          bun run compile:aot --outfile "bin/$binary"
+          bun run compile:compat --target=${{ matrix.target }} --outfile "bin/$binary-compat"
+          mkdir release
+          mv "bin/$binary" "bin/$binary-compat" release/
+          node scripts/smoke-binary.mjs "release/$binary"
+          node scripts/smoke-binary.mjs "release/$binary-compat"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binaries-${{ matrix.platform }}
+          path: release/
+          if-no-files-found: error
+
+  build-and-push-image:
+    needs: binaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: binaries-*
+          path: .release
+          merge-multiple: true
+
+      - name: Set image name
+        id: image
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          echo "name=${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
       - name: Prepare release artifacts
         env:
           RELEASE_TAG: ${{ steps.image.outputs.tag }}
         run: |
-          node -e 'const {version} = require("./package.json"); if (process.env.RELEASE_TAG !== `v${version}`) throw new Error("Release tag does not match package version");'
-          mkdir -p .release
-          bun build --compile --minify --asset ./dist --target=bun-linux-x64-baseline ./cli/index.ts --outfile .release/awsl-webadb-linux-amd64
-          bun build --compile --minify --asset ./dist --target=bun-linux-arm64 ./cli/index.ts --outfile .release/awsl-webadb-linux-arm64
-          bun build --compile --minify --asset ./dist --target=bun-darwin-x64-baseline ./cli/index.ts --outfile .release/awsl-webadb-macos-amd64
-          bun build --compile --minify --asset ./dist --target=bun-darwin-arm64 ./cli/index.ts --outfile .release/awsl-webadb-macos-arm64
-          (cd .release && sha256sum awsl-webadb-* > SHA256SUMS)
-          node scripts/homebrew-formula.mjs "$RELEASE_TAG" .release/SHA256SUMS > .release/awsl-webadb.rb
-          ruby -c .release/awsl-webadb.rb
-
-      - name: Verify standalone server and client
-        run: node scripts/smoke-binary.mjs .release/awsl-webadb-linux-amd64
+          cd .release
+          sha256sum awsl-webadb-{linux,macos}-{amd64,arm64} > SHA256SUMS
+          sha256sum awsl-webadb-{linux,macos}-{amd64,arm64}-compat > SHA256SUMS.compat
+          node ../scripts/homebrew-formula.mjs "$RELEASE_TAG" SHA256SUMS > awsl-webadb.rb
+          ruby -c awsl-webadb.rb
 
       - name: Log in to the Container registry
         uses: docker/login-action@v3
@@ -112,9 +181,9 @@ jobs:
           RELEASE_TAG: ${{ steps.image.outputs.tag }}
         run: |
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" .release/awsl-webadb-* .release/SHA256SUMS .release/awsl-webadb.rb --clobber
+            gh release upload "$RELEASE_TAG" .release/awsl-webadb-* .release/SHA256SUMS* .release/awsl-webadb.rb --clobber
           else
-            gh release create "$RELEASE_TAG" .release/awsl-webadb-* .release/SHA256SUMS .release/awsl-webadb.rb --title "$RELEASE_TAG" --generate-notes
+            gh release create "$RELEASE_TAG" .release/awsl-webadb-* .release/SHA256SUMS* .release/awsl-webadb.rb --title "$RELEASE_TAG" --generate-notes
           fi
 
   update-homebrew:

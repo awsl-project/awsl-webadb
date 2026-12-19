@@ -108,6 +108,8 @@ Download the matching asset from [GitHub Releases](https://github.com/awsl-proje
 | macOS | Intel | `awsl-webadb-macos-amd64` |
 | macOS | Apple Silicon | `awsl-webadb-macos-arm64` |
 
+The default binaries use Bun ahead-of-time (AOT) compilation. If the program fails to start or you encounter a runtime compatibility issue, download the matching `-compat` bytecode binary and verify it against `SHA256SUMS.compat`.
+
 For example, on macOS Apple Silicon, run from your download directory:
 
 ```bash
@@ -153,7 +155,7 @@ Only the web service is published by default. To connect a host ADB client direc
 
 ### 4. Run from source
 
-Requires Bun 1.4.3 or later and ADB; file and URL streaming requires FFmpeg.
+Use Bun 1.5.0 and ADB. File and URL streaming requires FFmpeg.
 
 ```bash
 git clone https://github.com/awsl-project/awsl-webadb.git
@@ -164,6 +166,8 @@ bun run dev
 ```
 
 The development UI runs at http://127.0.0.1:5173 and the backend at http://127.0.0.1:3000. Use `bun run cli …` for CLI commands. See the [development guide](docs/development.md) for builds and configuration.
+
+Run `bun run build:binary` to build the native AOT executable at `bin/awsl-webadb`. Use `bun run build:binary:compat` for the bytecode fallback at `bin/awsl-webadb-compat`.
 
 ### Automatic wireless reconnection
 

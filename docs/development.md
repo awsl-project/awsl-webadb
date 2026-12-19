@@ -4,7 +4,7 @@
 
 ## 源码运行
 
-需要 Bun 1.4.3 或更新版本、Android Platform Tools，以及已允许 USB 调试的手机。文件摄像头还需要后端安装 FFmpeg（可用 `FFMPEG_PATH` 指定可执行文件）；容器已包含 FFmpeg：
+使用 Bun 1.5.0、Android Platform Tools 和已允许 USB 调试的手机。CI 从 `package.json` 的 `packageManager` 读取 Bun 版本。文件摄像头还需要后端安装 FFmpeg（可用 `FFMPEG_PATH` 指定可执行文件），容器已包含 FFmpeg。
 
 ```bash
 bun install
@@ -33,12 +33,32 @@ WebADB 创建的虚拟屏在支持 `setDisplayCutout()` 的 ROM 上统一声明 
 
 ## 构建独立程序
 
+默认使用 Bun 1.5.0 的 AOT 编译器为当前系统和 CPU 架构生成机器码。`build:cli` 保留为 `build:binary` 的别名。
+
 ```bash
 bun run build:binary
 node scripts/smoke-binary.mjs bin/awsl-webadb
 ```
 
-输出 `bin/awsl-webadb`，`build:cli` 为兼容别名。冒烟检查从空目录核对服务、客户端、参数、来源限制及内置资源。Release 提供 Linux / macOS 的 x64 / arm64 二进制和 `SHA256SUMS`。
+AOT 和 `--trim` 在 Bun 1.5.0 中仍为实验功能。AOT 构建使用 `--sourcemap=external`，生成的 `.map` 和 `.map.js` 仅用于调试。分发时只需要可执行文件。
+
+如果 AOT 编译失败或运行异常，可显式切换到字节码兼容版。两个构建命令都会先构建前端，输出文件互不覆盖。
+
+```bash
+bun run build:binary:compat
+node scripts/smoke-binary.mjs bin/awsl-webadb-compat
+```
+
+兼容版使用 `--trim --bytecode --bytecode-depth=0 --format=esm`，保留 CLI 的顶层 `await`。需要交叉编译时，先运行 `bun run build`，再指定目标平台，例如 `bun run compile:compat --target=bun-linux-x64-baseline --outfile bin/awsl-webadb-linux-amd64-compat`。
+
+从源码构建 Docker 镜像时，默认使用 AOT。需要回退时传入 `BUILD_MODE=compat`。
+
+```bash
+docker build -t awsl-webadb .
+docker build --build-arg BUILD_MODE=compat -t awsl-webadb:compat .
+```
+
+CI 运行 `bun test` 和 `bun test --aot`。发布时先构建一次前端，再在 Linux 和 macOS 的 x64、arm64 原生运行器上分别编译两个版本。每个程序都从空目录验证服务、客户端、参数、来源限制和内置资源。任一构建或检查失败都会停止发布。
 
 ## 配置与数据
 
@@ -151,7 +171,9 @@ awsl-webadb devices
 
 Formula 选择 Linux / macOS 的 x64 / arm64 二进制，依赖 FFmpeg，并提供 `brew services` 定义；ADB 单独安装。运行服务前应先启动 ADB server。
 
-推送版本 tag 后，发布流程生成四份二进制、`SHA256SUMS` 和 `awsl-webadb.rb`，再由 **Update Homebrew Formula** 使用内置 `GITHUB_TOKEN` 创建 PR 并启用自动 Squash 合并。只修改 `Formula/awsl-webadb.rb` 时，必需的 `check` 会读取当前版本 Release 的 `SHA256SUMS`，重新生成 Formula、逐字节比对并检查 Ruby 语法。涉及其他文件时运行完整 CI。
+推送版本 tag 后，发布流程为四份 AOT 程序生成 `SHA256SUMS` 和 `awsl-webadb.rb`，为四份 `-compat` 程序单独生成 `SHA256SUMS.compat`。Homebrew 和官方 Docker 镜像使用 AOT 程序。
+
+**Update Homebrew Formula** 使用内置 `GITHUB_TOKEN` 创建 PR 并启用自动 Squash 合并。只修改 `Formula/awsl-webadb.rb` 时，必需的 `check` 会读取当前版本 Release 的 `SHA256SUMS`，重新生成 Formula、逐字节比对并检查 Ruby 语法。涉及其他文件时运行完整 CI。
 
 也可手动运行该 workflow，传入已发布的 `vX.Y.Z`；版本必须匹配默认分支 `package.json`，避免旧发布覆盖当前 Formula。没有变更时不创建提交。发布工作流由 tag 触发，机器人更新 Formula 的普通提交不会重复发版。
 
