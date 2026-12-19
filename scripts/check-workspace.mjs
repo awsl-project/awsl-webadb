@@ -238,15 +238,24 @@ export async function checkWorkspace(url) {
           const canvas = document.querySelector(".maximized canvas.live");
           return canvas && Math.abs(canvas.clientWidth - canvas.parentElement.clientWidth) <= 1;
         });
-        const response = page.waitForResponse("**/api/app-sessions/scroll/action");
-        await canvas.evaluate(el => {
+        const gesture = deltaY => canvas.evaluate(async (el, deltaY) => {
           const { x, y, width, height } = el.getBoundingClientRect();
-          for (let i = 0; i < 100; i++)
-            el.dispatchEvent(new WheelEvent("wheel", { deltaY: 20, clientX: x + width / 2, clientY: y + height / 2 }));
-        });
-        await response;
+          for (let i = 0; i < 40; i++) {
+            el.dispatchEvent(new WheelEvent("wheel", {
+              deltaY: deltaY * (1 - i / 40), clientX: x + width / 2, clientY: y + height / 2,
+            }));
+            await new Promise(resolve => setTimeout(resolve, 16));
+          }
+        }, deltaY);
+        await gesture(20);
+        assert.equal(actions.length, 1, "Momentum after a fast response must not start another swipe");
+        await gesture(-20);
+        assert.equal(actions.length, 2);
+        assert(actions[0].endY < actions[0].y && actions[1].endY > actions[1].y);
+        await page.waitForTimeout(300);
+        await gesture(-20);
+        assert.equal(actions.length, 3, "A new gesture in the same direction must work after idle");
         await click("还原Beta");
-        assert.equal(actions.length, 1, "A wheel burst must not queue swipes");
         assert.equal(actions[0].fling, false);
       }
       assert.deepEqual(errors, []);

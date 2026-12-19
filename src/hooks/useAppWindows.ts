@@ -106,7 +106,7 @@ export function useAppWindows(
   const previews = useRef(new Map<string, AbortController>());
   const pendingChanges = useRef(new Map<string, number>());
   const resizeTimers = useRef(new Map<string, number>());
-  const scroll = useRef({ id: "", time: 0, delta: 0, busy: false });
+  const scroll = useRef({ id: "", time: 0, delta: 0, direction: 0, busy: false });
   const pointers = useRef(
     new Map<string, { pointerId: number; lastMove: number }>(),
   );
@@ -389,7 +389,7 @@ export function useAppWindows(
     () => () => {
       for (const timer of resizeTimers.current.values()) clearTimeout(timer);
       resizeTimers.current.clear();
-      scroll.current = { id: "", time: 0, delta: 0, busy: false };
+      scroll.current = { id: "", time: 0, delta: 0, direction: 0, busy: false };
       pointers.current.clear();
       canvases.current.clear();
     },
@@ -587,7 +587,7 @@ export function useAppWindows(
     event.preventDefault();
     event.currentTarget.focus();
     event.currentTarget.setPointerCapture(event.pointerId);
-    scroll.current.delta = 0;
+    scroll.current.id = "";
     pointers.current.set(id, { pointerId: event.pointerId, lastMove: 0 });
     focusWindow(id);
     void action(id, {
@@ -699,12 +699,19 @@ export function useAppWindows(
     const canvas = canvases.current.get(id)?.current;
     if (!canvas || !event.deltaY || pointers.current.has(id)) return;
     const state = scroll.current;
-    const now = performance.now();
     const { scrollY } = wheelScroll(event);
-    if (state.id !== id || now - state.time > 100 || state.delta * scrollY < 0)
+    const direction = Math.sign(scrollY);
+    if (state.id !== id || event.timeStamp - state.time > 240) {
       state.delta = 0;
+      state.direction = 0;
+    }
     state.id = id;
-    state.time = now;
+    state.time = event.timeStamp;
+    if (state.direction === direction) {
+      state.delta = 0;
+      return;
+    }
+    if (state.delta * scrollY < 0) state.delta = 0;
     state.delta = Math.max(-1, Math.min(1, state.delta + scrollY));
     if (state.busy || Math.abs(state.delta) < 0.12) return;
     const position = point(id, {
@@ -714,10 +721,11 @@ export function useAppWindows(
     });
     if (!position) return;
     const { pointerX: x, pointerY: y, videoHeight } = position;
-    const offset = state.delta * Math.min(videoHeight / 3, 300);
+    const offset = direction * Math.max(0.5, Math.abs(state.delta)) * Math.min(videoHeight / 3, 300);
     state.delta = 0;
     const endY = Math.round(Math.max(0, Math.min(videoHeight - 1, y + offset)));
     if (Math.abs(endY - y) < 24) return;
+    state.direction = direction;
     state.busy = true;
     try {
       await action(id, {
