@@ -32,7 +32,7 @@
 }
 
 :root {
-  --ui-on-primary: #0c2626;
+  --ui-on-primary: #21252b;
 }
 :root[data-theme="light"] {
   --ui-on-primary: #ffffff;

@@ -26,6 +26,7 @@ export interface DesktopPreferences {
 
 interface DesktopSettingsViewProps {
   preferences: DesktopPreferences;
+  resolvedTheme: "dark" | "light";
   onChange: (preferences: DesktopPreferences) => void;
   onReset: () => void;
   onConnect: () => void;
@@ -71,6 +72,7 @@ const WALLPAPERS: ReadonlyArray<{
 
 export function DesktopSettingsView({
   preferences,
+  resolvedTheme,
   onChange,
   onReset,
   onConnect,
@@ -96,6 +98,7 @@ export function DesktopSettingsView({
           <h3>
             <Contrast />
             外观主题
+            <span>One Half {resolvedTheme === "dark" ? "Dark" : "Light"}</span>
           </h3>
           <Segments<DesktopPreferences["theme"]>
             label="外观主题"

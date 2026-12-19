@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getAdbClient } from "../lib/adb-client";
+import { randomSessionId } from "../utils";
 import { LOCAL_NODE_ID } from "../../shared/nodes";
 import { nodeFetch } from "../lib/node-transport";
 import type { DeviceAudioPlayer } from "../lib/device-audio";
@@ -69,13 +70,13 @@ export function useDeviceAudio(
       return;
     }
     if (pending.current || !transportId) return;
+    const leaseId = randomSessionId();
     pending.current = true;
     const token = ++generation.current;
     const key =
       deviceId.match(/^adb-(.+)-[^-]+\._adb-tls-connect\._tcp$/)?.[1] ||
       deviceId ||
       transportId;
-    const leaseId = crypto.randomUUID();
     let adb: AdbConnection | undefined;
     let client: MirrorSession["client"] | undefined;
     let player: DeviceAudioPlayer | undefined;
@@ -154,6 +155,6 @@ export function useDeviceAudio(
     } finally {
       pending.current = false;
     }
-  }, [deviceId, onError, stop, transportId]);
+  }, [deviceId, lease, nodeId, onError, stop, transportId]);
   return { playing, toggle, stop };
 }

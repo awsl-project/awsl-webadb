@@ -1,6 +1,13 @@
 import type { ToastState } from "./types";
 import { DEFAULT_FILES_PATH } from "./types";
 
+export function randomSessionId() {
+  return crypto.randomUUID?.() ?? Array.from(
+    crypto.getRandomValues(new Uint8Array(18)),
+    (byte) => byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
 export function formatError(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   if (/permission denied|EACCES/i.test(message))

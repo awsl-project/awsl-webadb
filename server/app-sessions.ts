@@ -381,6 +381,7 @@ export function installAppSessions(
       [
         "am",
         "start",
+        "-W",
         "--user",
         String(session.userId),
         "--display",
@@ -392,6 +393,19 @@ export function installAppSessions(
     );
     if (/Error:|Exception|Permission Denial/.test(launched))
       throw new Error(launched.trim());
+    const activities = await run(
+      ["dumpsys", "activity", "activities", session.packageName],
+      current.adb,
+    ).catch(() => "");
+    const display = activities.split(/^Display #/m)
+      .find((part) => part.startsWith(session.displayId + " "));
+    const orientation = display?.match(/requestedOrientation=SCREEN_ORIENTATION_(\w+)/)?.[1];
+    const portrait = orientation?.endsWith("PORTRAIT");
+    const landscape = orientation?.endsWith("LANDSCAPE");
+    session.fixedAspect = Boolean(portrait || landscape || orientation === "LOCKED" ||
+      display?.includes("resizeMode=RESIZE_MODE_UNRESIZEABLE"));
+    if ((portrait && session.width > session.height) || (landscape && session.height > session.width))
+      await resizeSession(session, session.height, session.width);
     if (session.cameraTest) {
       if (cameraFor(session.transportId).enabled)
         await current.helper.request({
@@ -1135,20 +1149,21 @@ export function installAppSessions(
           const [x, y] = point(action.x, action.y);
           const [endX, endY] = point(action.endX, action.endY);
           const duration = integer(action.duration ?? 300, 50, 3000);
+          const steps = action.fling === false ? 5 : 12;
           await touch(0, x, y);
           try {
-            for (let step = 1; step <= 12; step++) {
+            for (let step = 1; step <= steps; step++) {
               await new Promise((resolve) =>
-                setTimeout(resolve, duration / 12),
+                setTimeout(resolve, duration / steps),
               );
               await touch(
                 2,
-                x + ((endX - x) * step) / 12,
-                y + ((endY - y) * step) / 12,
+                x + ((endX - x) * step) / steps,
+                y + ((endY - y) * step) / steps,
               );
             }
           } finally {
-            await touch(1, endX, endY);
+            await touch(action.fling === false ? 3 : 1, endX, endY);
           }
         } else if (action.type === "key") {
           await dispatch((current) =>

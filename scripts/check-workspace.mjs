@@ -217,6 +217,37 @@ export async function checkWorkspace(url) {
         await list.getByRole("button", { name: "打开Zebra" }).waitFor();
         assert.equal(await first.getAttribute("aria-label"), "打开Zebra");
         await list.locator('.drawer-launch:first-child[aria-label="打开Beta"]').waitFor();
+
+        const session = { ...pair[1], id: "scroll", transportId: "1", width: 1080, height: 1920, revision: 1, focusedAt: 1 };
+        await page.route("**/api/app-events", route => route.fulfill({
+          contentType: "text/event-stream",
+          body: `data: ${JSON.stringify({ sessions: [session], cameras: [] })}\n\n`,
+        }));
+        await page.route("**/api/app-sessions/scroll/screenshot?*", route =>
+          route.fulfill({ path: "public/favicon-32.png" }));
+        const actions = [];
+        await page.route("**/api/app-sessions/scroll/action", route => {
+          actions.push(route.request().postDataJSON());
+          return route.fulfill({ json: { ok: true } });
+        });
+        await page.reload();
+        const canvas = page.locator(".app-stream-layout canvas.live");
+        await canvas.waitFor();
+        await click("最大化Beta");
+        await page.waitForFunction(() => {
+          const canvas = document.querySelector(".maximized canvas.live");
+          return canvas && Math.abs(canvas.clientWidth - canvas.parentElement.clientWidth) <= 1;
+        });
+        const response = page.waitForResponse("**/api/app-sessions/scroll/action");
+        await canvas.evaluate(el => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          for (let i = 0; i < 100; i++)
+            el.dispatchEvent(new WheelEvent("wheel", { deltaY: 20, clientX: x + width / 2, clientY: y + height / 2 }));
+        });
+        await response;
+        await click("还原Beta");
+        assert.equal(actions.length, 1, "A wheel burst must not queue swipes");
+        assert.equal(actions[0].fling, false);
       }
       assert.deepEqual(errors, []);
       await page.close();

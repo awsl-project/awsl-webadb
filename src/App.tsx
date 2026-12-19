@@ -212,12 +212,14 @@ function readDesktopPreferences() {
   }
 }
 
+const mobileLayoutQuery = "(max-width: 560px), (max-width: 900px) and (pointer: coarse)";
+
 export default function App() {
   const [isCompactViewport, setIsCompactViewport] = useState(
     () => window.matchMedia("(max-width: 900px), (pointer: coarse)").matches,
   );
   const [isMobileLayout, setIsMobileLayout] = useState(
-    () => window.matchMedia("(max-width: 900px)").matches,
+    () => window.matchMedia(mobileLayoutQuery).matches,
   );
   const [message, setMessage] = useState("正在连接后端 bridge。");
   const [panels, setPanels] = useState<Panel[]>([]);
@@ -375,7 +377,7 @@ export default function App() {
     const compactQuery = window.matchMedia(
       "(max-width: 900px), (pointer: coarse)",
     );
-    const mobileQuery = window.matchMedia("(max-width: 900px)");
+    const mobileQuery = window.matchMedia(mobileLayoutQuery);
     const update = () => {
       setIsCompactViewport(compactQuery.matches);
       setIsMobileLayout(mobileQuery.matches);
@@ -867,6 +869,7 @@ export default function App() {
     settings: (
       <DesktopSettingsView
         preferences={desktopPreferences}
+        resolvedTheme={resolvedTheme}
         onChange={setDesktopPreferences}
         onConnect={() => openTool("connect")}
         deviceName={selectedDeviceName}
@@ -914,6 +917,7 @@ export default function App() {
     <DesktopWindow
       key={appWindow.id}
       state={appWindow}
+      contentAspect={appWindow.contentAspect}
       title={appLabel(appWindow.app)}
       icon={appWindow.app.icon}
       active={appWindows.activeId === appWindow.id}

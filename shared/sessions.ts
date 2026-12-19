@@ -11,6 +11,7 @@ export interface AppSessionState {
   displayId: number;
   width: number;
   height: number;
+  fixedAspect?: boolean;
   revision: number;
   focusedAt: number;
   minimized: boolean;
