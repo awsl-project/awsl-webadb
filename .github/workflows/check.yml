@@ -52,8 +52,3 @@ jobs:
         if: steps.formula.outputs.formula_only != 'true'
       - run: node scripts/smoke-binary.mjs bin/awsl-webadb
         if: steps.formula.outputs.formula_only != 'true'
-      - name: Verify compatibility binary
-        if: steps.formula.outputs.formula_only != 'true'
-        run: |
-          bun run compile:compat --target=bun-linux-x64-baseline --outfile bin/awsl-webadb-compat
-          node scripts/smoke-binary.mjs bin/awsl-webadb-compat

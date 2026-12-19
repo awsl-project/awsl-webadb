@@ -42,7 +42,7 @@ node scripts/smoke-binary.mjs bin/awsl-webadb
 
 AOT 和 `--trim` 在 Bun 1.5.0 中仍为实验功能。AOT 构建使用 `--sourcemap=external`，生成的 `.map` 和 `.map.js` 仅用于调试。分发时只需要可执行文件。
 
-如果 AOT 编译失败或运行异常，可显式切换到字节码兼容版。两个构建命令都会先构建前端，输出文件互不覆盖。
+如果 AOT 编译失败或运行异常，可从源码自行构建字节码兼容版。两个构建命令都会先构建前端，输出文件互不覆盖。
 
 ```bash
 bun run build:binary:compat
@@ -58,7 +58,7 @@ docker build -t awsl-webadb .
 docker build --build-arg BUILD_MODE=compat -t awsl-webadb:compat .
 ```
 
-CI 运行 `bun test` 和 `bun test --aot`。发布时先构建一次前端，再在 Linux 和 macOS 的 x64、arm64 原生运行器上分别编译两个版本。每个程序都从空目录验证服务、客户端、参数、来源限制和内置资源。任一构建或检查失败都会停止发布。
+CI 运行 `bun test` 和 `bun test --aot`。发布时先构建一次前端，再在 Linux 和 macOS 的 x64、arm64 原生运行器上各编译一份 AOT 程序。每个程序都从空目录验证服务、客户端、参数、来源限制和内置资源。任一构建或检查失败都会停止发布。
 
 ## 配置与数据
 
@@ -171,7 +171,7 @@ awsl-webadb devices
 
 Formula 选择 Linux / macOS 的 x64 / arm64 二进制，依赖 FFmpeg，并提供 `brew services` 定义；ADB 单独安装。运行服务前应先启动 ADB server。
 
-推送版本 tag 后，发布流程为四份 AOT 程序生成 `SHA256SUMS` 和 `awsl-webadb.rb`，为四份 `-compat` 程序单独生成 `SHA256SUMS.compat`。Homebrew 和官方 Docker 镜像使用 AOT 程序。
+推送版本 tag 后，GitHub Release 只发布四份 AOT 程序、校验清单 `SHA256SUMS` 和 Homebrew 配方 `awsl-webadb.rb`。Homebrew 和官方 Docker 镜像使用同一批 AOT 程序。
 
 **Update Homebrew Formula** 使用内置 `GITHUB_TOKEN` 创建 PR 并启用自动 Squash 合并。只修改 `Formula/awsl-webadb.rb` 时，必需的 `check` 会读取当前版本 Release 的 `SHA256SUMS`，重新生成 Formula、逐字节比对并检查 Ruby 语法。涉及其他文件时运行完整 CI。
 

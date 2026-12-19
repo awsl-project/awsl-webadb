@@ -1,7 +1,7 @@
 # v0.8.1
 
 - 独立程序和 Docker 镜像默认使用 Bun 1.5.0 AOT 编译，缩短服务和 CLI 的启动时间。
-- Linux 和 macOS 的 x64、arm64 平台均提供字节码兼容版。默认版无法启动或运行异常时，可下载同平台带 `-compat` 后缀的文件，用 `SHA256SUMS.compat` 校验。
+- Linux 和 macOS 的 x64、arm64 平台各发布一份 AOT 程序。如遇兼容性问题，可在源码目录运行 `bun run build:binary:compat` 构建字节码版。
 - 更新 Vite 和 semver，修复依赖审计发现的安全问题。
 
 # v0.8.0
