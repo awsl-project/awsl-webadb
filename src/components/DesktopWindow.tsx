@@ -35,6 +35,7 @@ interface DesktopWindowProps {
   onClose: () => void;
   className?: string;
   canMaximize?: boolean;
+  contentAspect?: number;
   iconUrl?: string;
   onResize?: (width: number, height: number) => void;
   onRotate?: () => void;
@@ -60,6 +61,7 @@ export function DesktopWindow({
   onClose,
   className = "",
   canMaximize = true,
+  contentAspect,
   iconUrl,
   onResize,
   onRotate,
@@ -72,7 +74,7 @@ export function DesktopWindow({
   onStopApp,
 }: DesktopWindowProps) {
   const windowRef = useRef<HTMLElement | null>(null);
-  const resizable = Boolean(onResize);
+  const observeResize = Boolean(onResize && !contentAspect);
   const resizeRef = useRef(onResize);
   resizeRef.current = onResize;
   const resizeDragRef = useRef<{
@@ -90,7 +92,7 @@ export function DesktopWindow({
 
   useEffect(() => {
     const element = windowRef.current;
-    if (!element || !resizable) {
+    if (!element || !observeResize) {
       return;
     }
     const observer = new ResizeObserver(([entry]) => {
@@ -102,7 +104,7 @@ export function DesktopWindow({
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [state.open, state.minimized, resizable]);
+  }, [state.open, state.minimized, observeResize]);
 
   if (!state.open) {
     return null;
@@ -244,13 +246,16 @@ export function DesktopWindow({
       style={
         {
           display: state.minimized ? "none" : undefined,
-          left: Math.max(
-            -Math.max(0, state.width - 120),
-            Math.min(state.x, window.innerWidth - 120),
-          ),
-          width: state.width,
-          height: state.height,
+          left: contentAspect
+            ? `clamp(0px, ${state.x}px, 100% - var(--fitted-width))`
+            : Math.max(
+                -Math.max(0, state.width - 120),
+                Math.min(state.x, window.innerWidth - 120),
+              ),
+          width: contentAspect ? undefined : state.width,
+          height: contentAspect ? undefined : state.height,
           zIndex: state.zIndex,
+          "--content-aspect": contentAspect,
           "--window-y": `${state.y}px`,
           "--window-height": `${state.height}px`,
         } as CSSProperties

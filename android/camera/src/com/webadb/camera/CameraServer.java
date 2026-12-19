@@ -17,6 +17,9 @@ import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.hardware.camera2.CameraMetadata;
 import android.hardware.display.DisplayManager;
+import android.hardware.input.VirtualTouchEvent;
+import android.media.Image;
+import android.media.ImageReader;
 import android.hardware.display.VirtualDisplay;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
@@ -37,14 +40,13 @@ public final class CameraServer implements AutoCloseable {
     private final Map<String, Surface> surfaces = new HashMap<>();
     private final Map<Integer, android.hardware.input.VirtualTouchscreen> touchscreens = new HashMap<>();
     private final Map<Integer, VirtualDisplay> displays = new HashMap<>();
-    private final Map<Integer, android.media.ImageReader> displayReaders = new HashMap<>();
+    private final Map<Integer, ImageReader> displayReaders = new HashMap<>();
     private static final class DisplayFrame {
-        final Bitmap bitmap;
+        final Image image;
         String preview;
-        DisplayFrame(Bitmap bitmap) { this.bitmap = bitmap; }
+        DisplayFrame(Image image) { this.image = image; }
     }
-    private final Map<android.media.ImageReader, DisplayFrame> displayFrames = new HashMap<>();
-    private final Map<android.media.ImageReader, Long> displayTimes = new HashMap<>();
+    private final Map<ImageReader, DisplayFrame> displayFrames = new HashMap<>();
     private final android.os.HandlerThread displayThread = new android.os.HandlerThread("webadb-display");
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private Bitmap frame;
@@ -165,7 +167,7 @@ public final class CameraServer implements AutoCloseable {
                 | DisplayManager.VIRTUAL_DISPLAY_FLAG_TRUSTED
                 | DisplayManager.VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH
                 | DisplayManager.VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL;
-        android.media.ImageReader reader = createReader(width, height);
+        ImageReader reader = createReader(width, height);
         VirtualDisplay result;
         try {
             result = createVirtualDisplay(width, height, reader.getSurface(), flags);
@@ -193,48 +195,37 @@ public final class CameraServer implements AutoCloseable {
         }
     }
 
-    private android.media.ImageReader createReader(int width, int height) {
-        android.media.ImageReader reader = android.media.ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
-        synchronized (displayFrames) { displayTimes.put(reader, 0L); }
+    private ImageReader createReader(int width, int height) {
+        ImageReader reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
         reader.setOnImageAvailableListener(source -> {
-            try (android.media.Image image = source.acquireLatestImage()) {
+            synchronized (displayFrames) {
+                Image image;
+                try { image = source.acquireLatestImage(); }
+                catch (IllegalStateException closed) { return; }
                 if (image == null) return;
-                synchronized (displayFrames) {
-                    long now = android.os.SystemClock.elapsedRealtime();
-                    Long previous = displayTimes.get(source);
-                    if (previous == null || now - previous < 100) return;
-                    displayTimes.put(source, now);
-                }
-                android.media.Image.Plane plane = image.getPlanes()[0];
-                int paddedWidth = plane.getRowStride() / plane.getPixelStride();
-                Bitmap pixels = Bitmap.createBitmap(paddedWidth, image.getHeight(), Bitmap.Config.ARGB_8888);
-                pixels.copyPixelsFromBuffer(plane.getBuffer());
-                Bitmap cropped = Bitmap.createBitmap(pixels, 0, 0, image.getWidth(), image.getHeight());
-                if (pixels != cropped) pixels.recycle();
-                synchronized (displayFrames) {
-                    if (!displayTimes.containsKey(source)) {
-                        cropped.recycle();
-                        return;
-                    }
-                    DisplayFrame old = displayFrames.put(source, new DisplayFrame(cropped));
-                    if (old != null) old.bitmap.recycle();
-                }
-            } catch (IllegalStateException ignored) {}
+                DisplayFrame old = displayFrames.put(source, new DisplayFrame(image));
+                if (old != null) old.image.close();
+            }
         }, new android.os.Handler(displayThread.getLooper()));
         return reader;
     }
 
-    private String encodeFrame(android.media.ImageReader reader, boolean original) {
+    private String encodeFrame(ImageReader reader, boolean original) {
         DisplayFrame current;
+        Bitmap pixels;
         synchronized (displayFrames) {
-            // Borrow the frame so the capture thread cannot recycle it during compression.
-            current = displayFrames.remove(reader);
+            current = displayFrames.get(reader);
+            if (current == null) return "";
+            if (!original && current.preview != null) return current.preview;
+            Image.Plane plane = current.image.getPlanes()[0];
+            int paddedWidth = plane.getRowStride() / plane.getPixelStride();
+            pixels = Bitmap.createBitmap(paddedWidth, reader.getHeight(), Bitmap.Config.ARGB_8888);
+            pixels.copyPixelsFromBuffer(plane.getBuffer().rewind());
         }
-        if (current == null) return "";
-        Bitmap bitmap = current.bitmap;
+        Bitmap bitmap = Bitmap.createBitmap(pixels, 0, 0, reader.getWidth(), reader.getHeight());
+        if (pixels != bitmap) pixels.recycle();
         Bitmap output = bitmap;
         try {
-            if (!original && current.preview != null) return current.preview;
             if (!original && bitmap.getWidth() > 720) {
                 output = Bitmap.createScaledBitmap(bitmap, 720,
                         bitmap.getHeight() * 720 / bitmap.getWidth(), true);
@@ -246,20 +237,16 @@ public final class CameraServer implements AutoCloseable {
             return encoded;
         } finally {
             if (output != bitmap) output.recycle();
-            synchronized (displayFrames) {
-                if (!displayTimes.containsKey(reader) || displayFrames.putIfAbsent(reader, current) != null)
-                    bitmap.recycle();
-            }
+            bitmap.recycle();
         }
     }
 
-    private void discardReader(android.media.ImageReader reader) {
+    private void discardReader(ImageReader reader) {
         if (reader == null) return;
-        reader.close();
         synchronized (displayFrames) {
             DisplayFrame old = displayFrames.remove(reader);
-            if (old != null) old.bitmap.recycle();
-            displayTimes.remove(reader);
+            if (old != null) old.image.close();
+            reader.close();
         }
     }
 
@@ -267,9 +254,9 @@ public final class CameraServer implements AutoCloseable {
         if (width < 320 || height < 320 || width > 2560 || height > 2560)
             throw new IllegalArgumentException("应用显示尺寸无效");
         VirtualDisplay target = displays.get(id);
-        android.media.ImageReader previous = displayReaders.get(id);
+        ImageReader previous = displayReaders.get(id);
         if (target == null || previous == null) throw new IllegalArgumentException("应用显示已关闭");
-        android.media.ImageReader replacement = createReader(width, height);
+        ImageReader replacement = createReader(width, height);
         android.hardware.input.VirtualTouchscreen oldTouch = touchscreens.remove(id);
         if (oldTouch != null) oldTouch.close();
         try {
@@ -452,13 +439,15 @@ public final class CameraServer implements AutoCloseable {
                     } else if (request.getString("type").equals("touch")) {
                         android.hardware.input.VirtualTouchscreen touchscreen = touchscreens.get(request.getInt("displayId"));
                         if (touchscreen == null) throw new IllegalArgumentException("应用触控已关闭");
-                        touchscreen.sendTouchEvent(new android.hardware.input.VirtualTouchEvent.Builder()
-                                .setPointerId(0).setToolType(android.hardware.input.VirtualTouchEvent.TOOL_TYPE_FINGER)
-                                .setAction(request.getInt("action")).setX((float) request.getDouble("x"))
-                                .setY((float) request.getDouble("y")).setPressure(request.getInt("action") == 1 ? 0 : 1).build());
+                        int action = request.getInt("action");
+                        boolean cancel = action == VirtualTouchEvent.ACTION_CANCEL;
+                        touchscreen.sendTouchEvent(new VirtualTouchEvent.Builder()
+                                .setPointerId(0).setToolType(cancel ? VirtualTouchEvent.TOOL_TYPE_PALM : VirtualTouchEvent.TOOL_TYPE_FINGER)
+                                .setAction(action).setX((float) request.getDouble("x"))
+                                .setY((float) request.getDouble("y")).setPressure(cancel || action == VirtualTouchEvent.ACTION_UP ? 0 : 1).build());
                         send(output, new JSONObject().put("type", "touch"));
                     } else if (request.getString("type").equals("displayFrame")) {
-                        android.media.ImageReader reader = displayReaders.get(request.getInt("displayId"));
+                        ImageReader reader = displayReaders.get(request.getInt("displayId"));
                         if (reader == null) throw new IllegalArgumentException("应用显示已关闭");
                         String encoded = encodeFrame(reader, request.optBoolean("native"));
                         send(output, new JSONObject().put("type", "displayFrame").put("jpeg", encoded));
@@ -577,14 +566,9 @@ public final class CameraServer implements AutoCloseable {
             try { current.release(); } catch (RuntimeException ignored) {}
         }
         displays.clear();
-        for (android.media.ImageReader reader : displayReaders.values()) reader.close();
+        for (ImageReader reader : displayReaders.values()) discardReader(reader);
         displayReaders.clear();
         displayThread.quitSafely();
-        synchronized (displayFrames) {
-            for (DisplayFrame old : displayFrames.values()) old.bitmap.recycle();
-            displayFrames.clear();
-            displayTimes.clear();
-        }
         if (front != null) { try { front.close(); } catch (RuntimeException ignored) {} }
         if (back != null) { try { back.close(); } catch (RuntimeException ignored) {} }
         if (device != null) { try { device.close(); } catch (RuntimeException ignored) {} }

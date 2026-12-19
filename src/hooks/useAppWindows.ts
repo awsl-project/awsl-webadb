@@ -11,7 +11,7 @@ import {
 } from "react";
 import type { DesktopWindowState } from "../components/DesktopWindow";
 import type { InstalledApp, MirrorViewport } from "../types";
-import { ANDROID_KEYS, videoPoint } from "../lib/android-input";
+import { ANDROID_KEYS, videoPoint, wheelScroll } from "../lib/android-input";
 import { cameraStopRequested, startBrowserCamera } from "../lib/browser-camera";
 import { streamBrowserMicrophone } from "../lib/browser-microphone";
 import { createAppSessionsClient, sessionRequest } from "../lib/app-sessions";
@@ -26,6 +26,9 @@ import { formatError } from "../utils";
 import { appKey, appLabel } from "../../shared/apps";
 import type { CameraAspect } from "../../shared/camera-formats";
 import { useDeviceAudio } from "./useDeviceAudio";
+
+const windowBorder = 2;
+const windowChrome = 42 + 48 + windowBorder;
 
 export interface AppWindow extends DesktopWindowState {
   app: InstalledApp;
@@ -103,6 +106,7 @@ export function useAppWindows(
   const previews = useRef(new Map<string, AbortController>());
   const pendingChanges = useRef(new Map<string, number>());
   const resizeTimers = useRef(new Map<string, number>());
+  const scroll = useRef({ id: "", time: 0, delta: 0, direction: 0, busy: false });
   const pointers = useRef(
     new Map<string, { pointerId: number; lastMove: number }>(),
   );
@@ -202,23 +206,22 @@ export function useAppWindows(
               hue: 150,
               system: false,
             };
-          const maxHeight = Math.min(740, window.innerHeight - 130);
+          const maxHeight = Math.max(220, Math.min(740, window.innerHeight - 130));
+          const aspect = session.width / session.height;
           const width = Math.min(
             session.width > session.height ? 960 : 440,
             window.innerWidth - 32,
-            ((maxHeight - 88) * session.width) / session.height,
+            (maxHeight - windowChrome) * aspect + windowBorder,
           );
-          const height = Math.min(
-            maxHeight,
-            (width * session.height) / session.width + 88,
-          );
+          const height = (width - windowBorder) / aspect + windowChrome;
+          const x = Math.max(16, (window.innerWidth - width) / 2 + index * 24);
           const rotated =
             previous && previous.landscape !== session.width > session.height;
           return {
             id: session.id,
             open: true,
             maximized: false,
-            x: Math.max(16, (window.innerWidth - width) / 2 + index * 24),
+            x,
             y: 76 + index * 20,
             width,
             height,
@@ -226,7 +229,7 @@ export function useAppWindows(
             textInput: "",
             inputPending: false,
             ...previous,
-            ...(rotated ? { width, height } : {}),
+            ...(rotated ? { x, width, height } : {}),
             app,
             viewport: { width: session.width, height: session.height },
             revision: session.revision,
@@ -237,7 +240,7 @@ export function useAppWindows(
             pending: "",
             error:
               previous && previous.revision === session.revision ? previous.error : "",
-            wideCapable: true,
+            wideCapable: !session.fixedAspect,
             landscape: session.width > session.height,
             cameraTest: session.cameraTest,
             audioAvailable: true,
@@ -386,6 +389,7 @@ export function useAppWindows(
     () => () => {
       for (const timer of resizeTimers.current.values()) clearTimeout(timer);
       resizeTimers.current.clear();
+      scroll.current = { id: "", time: 0, delta: 0, direction: 0, busy: false };
       pointers.current.clear();
       canvases.current.clear();
     },
@@ -503,21 +507,29 @@ export function useAppWindows(
   const resizeDisplay = useCallback(
     (id: string, width: number, height: number) => {
       const item = windowsRef.current.find((item) => item.id === id);
-      if (!item) return;
+      if (!item || item.maximized || compact) return;
+      width = Math.min(width, window.innerWidth);
+      height = Math.min(height, window.innerHeight - 98);
+      if (!item.wideCapable) {
+        const aspect = item.viewport.width / item.viewport.height;
+        if (Math.abs(width - item.width) > Math.abs(height - item.height))
+          height = (width - windowBorder) / aspect + windowChrome;
+        width = (height - windowChrome) * aspect + windowBorder;
+      }
       if (
         Math.abs(item.width - width) >= 1 ||
         Math.abs(item.height - height) >= 1
       )
         patchWindow(id, { width, height });
       clearTimeout(resizeTimers.current.get(id));
-      if (compact) return;
+      if (!item.wideCapable) return;
       resizeTimers.current.set(
         id,
         window.setTimeout(() => {
           resizeTimers.current.delete(id);
           const current = windowsRef.current.find((item) => item.id === id);
-          if (!current) return;
-          const aspect = width / Math.max(160, height - 88);
+          if (!current || current.maximized) return;
+          const aspect = (width - windowBorder) / Math.max(160, height - windowChrome);
           if (
             Math.abs(
               aspect - current.viewport.width / current.viewport.height,
@@ -575,6 +587,7 @@ export function useAppWindows(
     event.preventDefault();
     event.currentTarget.focus();
     event.currentTarget.setPointerCapture(event.pointerId);
+    scroll.current.id = "";
     pointers.current.set(id, { pointerId: event.pointerId, lastMove: 0 });
     focusWindow(id);
     void action(id, {
@@ -682,32 +695,45 @@ export function useAppWindows(
       value: event.clipboardData.getData("text").slice(0, 4096),
     });
   };
-  const wheel = (id: string, event: WheelEvent) => {
+  const wheel = async (id: string, event: WheelEvent) => {
     const canvas = canvases.current.get(id)?.current;
-    if (!canvas) return;
+    if (!canvas || !event.deltaY || pointers.current.has(id)) return;
+    const state = scroll.current;
+    const { scrollY } = wheelScroll(event);
+    const direction = Math.sign(scrollY);
+    if (state.id !== id || event.timeStamp - state.time > 240) {
+      state.delta = 0;
+      state.direction = 0;
+    }
+    state.id = id;
+    state.time = event.timeStamp;
+    if (state.direction === direction) {
+      state.delta = 0;
+      return;
+    }
+    if (state.delta * scrollY < 0) state.delta = 0;
+    state.delta = Math.max(-1, Math.min(1, state.delta + scrollY));
+    if (state.busy || Math.abs(state.delta) < 0.12) return;
     const position = point(id, {
       clientX: event.clientX,
       clientY: event.clientY,
       currentTarget: canvas,
     });
-    if (!position || Math.abs(event.deltaY) < 1) return;
-    const item = windowsRef.current.find((item) => item.id === id)!;
-    const offset =
-      Math.sign(event.deltaY) *
-      Math.min(item.viewport.height / 3, Math.abs(event.deltaY) * 3);
-    void action(id, {
-      type: "swipe",
-      x: position.pointerX,
-      y: position.pointerY,
-      endX: position.pointerX,
-      endY: Math.round(
-        Math.max(
-          0,
-          Math.min(item.viewport.height - 1, position.pointerY - offset),
-        ),
-      ),
-      duration: 180,
-    });
+    if (!position) return;
+    const { pointerX: x, pointerY: y, videoHeight } = position;
+    const offset = direction * Math.max(0.5, Math.abs(state.delta)) * Math.min(videoHeight / 3, 300);
+    state.delta = 0;
+    const endY = Math.round(Math.max(0, Math.min(videoHeight - 1, y + offset)));
+    if (Math.abs(endY - y) < 24) return;
+    state.direction = direction;
+    state.busy = true;
+    try {
+      await action(id, {
+        type: "swipe", x, y, endX: x, endY, duration: 60, fling: false,
+      });
+    } finally {
+      state.busy = false;
+    }
   };
   const cameraPath = `/api/system-camera?transportId=${encodeURIComponent(transportId)}`;
   const cameraOperation = useCallback(
@@ -819,6 +845,9 @@ export function useAppWindows(
   return {
     windows: windows.map((item) => ({
       ...item,
+      contentAspect: compact || item.maximized || !item.wideCapable
+        ? item.viewport.width / item.viewport.height
+        : (item.width - windowBorder) / (item.height - windowChrome),
       audioMuted: !audio.playing,
       microphone: !microphone
         ? undefined

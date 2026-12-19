@@ -518,7 +518,7 @@
   background: var(--oh-panel);
 }
 
-.desk-panel [data-slot="button"], .files-page [data-slot="button"], [data-slot="dialog-content"] [data-slot="button"] {
+.desk-panel [data-slot="button"]:not(.device-card), .files-page [data-slot="button"], [data-slot="dialog-content"] [data-slot="button"] {
   border-radius: 999px;
 }
 .desk-panel [data-variant="outline"], .files-toolbar [data-variant="outline"] {
@@ -532,6 +532,8 @@
   outline: 2px solid var(--oh-accent-text);
   outline-offset: 2px;
 }
+
+.connect-page .device-card { border-radius: 18px; }
 
 .connect-page [data-size="xs"] {
   min-height: 36px;

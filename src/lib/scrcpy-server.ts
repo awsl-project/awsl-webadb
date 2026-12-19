@@ -6,6 +6,7 @@ import { BIN as SCRCPY_SERVER_BIN } from "@yume-chan/fetch-scrcpy-server";
 import type { ReadableStream as ExtraReadableStream } from "@yume-chan/stream-extra";
 
 import type { AdbConnection } from "../types";
+import { randomSessionId } from "../utils";
 
 export const scrcpyServerVersion = "4.1";
 
@@ -14,7 +15,7 @@ export async function startScrcpyServer<T extends AdbScrcpyOptionsLatest.Init>(
   options: AdbScrcpyOptionsLatest<T>,
   assertCurrent: () => void,
 ) {
-  const path = `/data/local/tmp/webadb-${crypto.randomUUID()}.jar`;
+  const path = `/data/local/tmp/webadb-${randomSessionId()}.jar`;
   let pushed = false;
   try {
     assertCurrent();

@@ -236,6 +236,8 @@ export class ScrcpyAudioPlayer {
   private readonly id = nextStreamId++;
   private readonly ready?: Promise<AudioWorkletNode>;
   private node?: AudioWorkletNode;
+  private readonly scheduled = new Set<AudioBufferSourceNode>();
+  private nextStart = 0;
   private decoder?: AudioDecoder;
   private decoderError?: Error;
   private cancelActiveRead?: () => void;
@@ -255,6 +257,8 @@ export class ScrcpyAudioPlayer {
         throw error;
       }
     }
+    void this.resume();
+    if (!this.context.audioWorklet) return;
     this.ready = prepareAudioWorklet(this.context).then((node) => {
       this.node = node;
       if (this.disposed) {
@@ -262,7 +266,6 @@ export class ScrcpyAudioPlayer {
       }
       return node;
     });
-    void this.resume();
   }
 
   async resume() {
@@ -289,7 +292,7 @@ export class ScrcpyAudioPlayer {
       return;
     }
     this.muted = muted;
-    this.remainder = new Uint8Array(0);
+    this.clearBuffers();
     this.node?.port.postMessage({ type: "reset", id: this.id });
     void this.resume();
   }
@@ -371,8 +374,15 @@ export class ScrcpyAudioPlayer {
     }
     void this.ready?.catch(() => undefined);
     this.node?.port.postMessage({ type: "remove", id: this.id });
-    this.remainder = new Uint8Array(0);
+    this.clearBuffers();
     releaseAudioContext(this.context);
+  }
+
+  private clearBuffers() {
+    this.remainder = new Uint8Array(0);
+    for (const source of this.scheduled) source.stop();
+    this.scheduled.clear();
+    this.nextStart = 0;
   }
 
   private createOpusDecoder(): AudioDecoder {
@@ -421,10 +431,26 @@ export class ScrcpyAudioPlayer {
   }
 
   private postStereoFrames(left: Float32Array, right: Float32Array) {
-    this.node?.port.postMessage(
-      { type: "data", id: this.id, left, right },
-      [left.buffer, right.buffer],
-    );
+    if (this.node) {
+      this.node.port.postMessage(
+        { type: "data", id: this.id, left, right },
+        [left.buffer, right.buffer],
+      );
+      return;
+    }
+    const now = this.context.currentTime;
+    if (this.nextStart > now + 0.5) return;
+    if (this.nextStart <= now) this.nextStart = now + 0.1;
+    const buffer = this.context.createBuffer(CHANNELS, left.length, SAMPLE_RATE);
+    buffer.getChannelData(0).set(left);
+    buffer.getChannelData(1).set(right);
+    const source = this.context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.context.destination);
+    this.scheduled.add(source);
+    source.onended = () => this.scheduled.delete(source);
+    source.start(this.nextStart);
+    this.nextStart += buffer.duration;
   }
 
   private enqueueOpus(data: Uint8Array, pts?: bigint) {

@@ -1,30 +1,6 @@
 :root {
   --control-height: 44px;
   --control-radius: 16px;
-  --accent-light: #006b5d;
-  --accent-dark: #82d6c6;
-}
-
-:root[data-wallpaper="mist"] { --accent-light: #2c6093; --accent-dark: #a6cbff; }
-:root[data-wallpaper="night"] { --accent-light: #5d499a; --accent-dark: #cebdff; }
-:root[data-wallpaper="sunset"] { --accent-light: #904053; --accent-dark: #ffb2bf; }
-:root[data-wallpaper="forest"] { --accent-light: #38662d; --accent-dark: #a3d594; }
-:root[data-theme] {
-  --oh-blue: var(--accent-dark);
-  --oh-accent-text: var(--oh-blue);
-  --oh-hover: color-mix(in srgb, var(--oh-blue) 10%, transparent);
-  --primary-soft: color-mix(in srgb, var(--oh-blue) 17%, var(--oh-panel));
-  --oh-bg: color-mix(in srgb, var(--oh-blue) 4%, #101415);
-  --oh-bg-deep: color-mix(in srgb, var(--oh-blue) 11%, #101415);
-  --oh-panel: color-mix(in srgb, var(--oh-blue) 6%, #191d1e);
-  --oh-panel-high: color-mix(in srgb, var(--oh-blue) 14%, #191d1e);
-}
-:root[data-theme="light"] {
-  --oh-blue: var(--accent-light);
-  --oh-bg: color-mix(in srgb, var(--oh-blue) 5%, #fcfdff);
-  --oh-bg-deep: color-mix(in srgb, var(--oh-blue) 9%, white);
-  --oh-panel: #fff;
-  --oh-panel-high: color-mix(in srgb, var(--oh-blue) 13%, white);
 }
 
 .choice-trigger, .choice-option, .segments button {
