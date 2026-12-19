@@ -1,4 +1,4 @@
-FROM oven/bun:1 AS deps
+FROM oven/bun:1.5.0 AS deps
 
 WORKDIR /app
 
@@ -10,7 +10,8 @@ FROM deps AS builder
 COPY . .
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 RUN bun run check && bun test && bun run build
-RUN bun build --compile --minify --asset ./dist ./cli/index.ts --outfile ./awsl-webadb
+ARG BUILD_MODE=aot
+RUN bun run compile:${BUILD_MODE} --outfile ./awsl-webadb
 
 FROM debian:bookworm-slim
 

@@ -31,7 +31,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         if: steps.formula.outputs.formula_only != 'true'
         with:
-          bun-version: 1.4.3
+          bun-version-file: package.json
       - run: bun install --frozen-lockfile
         if: steps.formula.outputs.formula_only != 'true'
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
@@ -42,6 +42,8 @@ jobs:
         if: steps.formula.outputs.formula_only != 'true'
       - run: bun test
         if: steps.formula.outputs.formula_only != 'true'
+      - run: bun test --aot
+        if: steps.formula.outputs.formula_only != 'true'
       - run: bun audit
         if: steps.formula.outputs.formula_only != 'true'
       - run: bun run build:binary
@@ -50,3 +52,8 @@ jobs:
         if: steps.formula.outputs.formula_only != 'true'
       - run: node scripts/smoke-binary.mjs bin/awsl-webadb
         if: steps.formula.outputs.formula_only != 'true'
+      - name: Verify compatibility binary
+        if: steps.formula.outputs.formula_only != 'true'
+        run: |
+          bun run compile:compat --target=bun-linux-x64-baseline --outfile bin/awsl-webadb-compat
+          node scripts/smoke-binary.mjs bin/awsl-webadb-compat

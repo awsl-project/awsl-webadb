@@ -108,6 +108,8 @@ awsl-webadb camera stop
 | macOS | Intel | `awsl-webadb-macos-amd64` |
 | macOS | Apple Silicon | `awsl-webadb-macos-arm64` |
 
+默认包使用 Bun AOT 编译。如果程序无法启动或出现运行时兼容性问题，可下载同平台带 `-compat` 后缀的字节码版本，用 `SHA256SUMS.compat` 校验。
+
 以 macOS Apple Silicon 为例，在下载目录执行：
 
 ```bash
@@ -153,7 +155,7 @@ docker run --rm \
 
 ### 4. 源码运行
 
-需要 Bun 1.4.3 或更新版本，以及 ADB；文件和媒体链接推流需要 FFmpeg。
+使用 Bun 1.5.0 和 ADB。文件和媒体链接推流需要 FFmpeg。
 
 ```bash
 git clone https://github.com/awsl-project/awsl-webadb.git
@@ -164,6 +166,8 @@ bun run dev
 ```
 
 开发网页为 http://127.0.0.1:5173，后端为 http://127.0.0.1:3000。源码 CLI 使用 `bun run cli …`。构建与配置见[开发文档](docs/development.md)。
+
+`bun run build:binary` 生成本机 AOT 程序 `bin/awsl-webadb`。需要兼容版时，运行 `bun run build:binary:compat` 生成 `bin/awsl-webadb-compat`。
 
 ### 无线设备自动重连
 
