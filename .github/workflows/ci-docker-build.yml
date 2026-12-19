@@ -81,16 +81,12 @@ jobs:
         include:
           - runner: ubuntu-24.04
             platform: linux-amd64
-            target: bun-linux-x64-baseline
           - runner: ubuntu-24.04-arm
             platform: linux-arm64
-            target: bun-linux-arm64
           - runner: macos-15-intel
             platform: macos-amd64
-            target: bun-darwin-x64-baseline
           - runner: macos-15
             platform: macos-arm64
-            target: bun-darwin-arm64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -104,19 +100,15 @@ jobs:
         with:
           name: frontend
           path: dist
-      - name: Build and verify native and compatibility binaries
+      - name: Build and verify AOT binary
         run: |
-          binary=awsl-webadb-${{ matrix.platform }}
-          bun run compile:aot --outfile "bin/$binary"
-          bun run compile:compat --target=${{ matrix.target }} --outfile "bin/$binary-compat"
-          mkdir release
-          mv "bin/$binary" "bin/$binary-compat" release/
-          node scripts/smoke-binary.mjs "release/$binary"
-          node scripts/smoke-binary.mjs "release/$binary-compat"
+          binary=bin/awsl-webadb-${{ matrix.platform }}
+          bun run compile:aot --outfile "$binary"
+          node scripts/smoke-binary.mjs "$binary"
       - uses: actions/upload-artifact@v7
         with:
           name: binaries-${{ matrix.platform }}
-          path: release/
+          path: bin/awsl-webadb-${{ matrix.platform }}
           if-no-files-found: error
 
   build-and-push-image:
@@ -146,7 +138,6 @@ jobs:
         run: |
           cd .release
           sha256sum awsl-webadb-{linux,macos}-{amd64,arm64} > SHA256SUMS
-          sha256sum awsl-webadb-{linux,macos}-{amd64,arm64}-compat > SHA256SUMS.compat
           node ../scripts/homebrew-formula.mjs "$RELEASE_TAG" SHA256SUMS > awsl-webadb.rb
           ruby -c awsl-webadb.rb
 
@@ -180,10 +171,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.image.outputs.tag }}
         run: |
+          assets=(.release/awsl-webadb-{linux,macos}-{amd64,arm64} .release/SHA256SUMS .release/awsl-webadb.rb)
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" .release/awsl-webadb-* .release/SHA256SUMS* .release/awsl-webadb.rb --clobber
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
           else
-            gh release create "$RELEASE_TAG" .release/awsl-webadb-* .release/SHA256SUMS* .release/awsl-webadb.rb --title "$RELEASE_TAG" --generate-notes
+            gh release create "$RELEASE_TAG" "${assets[@]}" --title "$RELEASE_TAG" --generate-notes
           fi
 
   update-homebrew:

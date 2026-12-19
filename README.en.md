@@ -99,7 +99,7 @@ Images repeat and videos loop. Pausing a live stream freezes the frame; resuming
 
 ### 1. Standalone binary
 
-Download the matching asset from [GitHub Releases](https://github.com/awsl-project/awsl-webadb/releases/latest) and verify it against the accompanying `SHA256SUMS`.
+Download the ahead-of-time (AOT) binary for your platform from [GitHub Releases](https://github.com/awsl-project/awsl-webadb/releases/latest) and verify it against the accompanying `SHA256SUMS`.
 
 | System | Architecture | Asset |
 | --- | --- | --- |
@@ -107,8 +107,6 @@ Download the matching asset from [GitHub Releases](https://github.com/awsl-proje
 | Linux | arm64 | `awsl-webadb-linux-arm64` |
 | macOS | Intel | `awsl-webadb-macos-amd64` |
 | macOS | Apple Silicon | `awsl-webadb-macos-arm64` |
-
-The default binaries use Bun ahead-of-time (AOT) compilation. If the program fails to start or you encounter a runtime compatibility issue, download the matching `-compat` bytecode binary and verify it against `SHA256SUMS.compat`.
 
 For example, on macOS Apple Silicon, run from your download directory:
 
@@ -167,7 +165,7 @@ bun run dev
 
 The development UI runs at http://127.0.0.1:5173 and the backend at http://127.0.0.1:3000. Use `bun run cli …` for CLI commands. See the [development guide](docs/development.md) for builds and configuration.
 
-Run `bun run build:binary` to build the native AOT executable at `bin/awsl-webadb`. Use `bun run build:binary:compat` for the bytecode fallback at `bin/awsl-webadb-compat`.
+Run `bun run build:binary` to build the native AOT executable at `bin/awsl-webadb`. If you encounter a compatibility issue, run `bun run build:binary:compat` in the source directory to build the bytecode fallback at `bin/awsl-webadb-compat`.
 
 ### Automatic wireless reconnection
 

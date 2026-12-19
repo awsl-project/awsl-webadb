@@ -99,7 +99,7 @@ awsl-webadb camera stop
 
 ### 1. 独立二进制
 
-从 [GitHub Releases](https://github.com/awsl-project/awsl-webadb/releases/latest) 下载对应文件，并用同页 `SHA256SUMS` 校验。
+从 [GitHub Releases](https://github.com/awsl-project/awsl-webadb/releases/latest) 下载对应平台的 AOT 程序，并用同页 `SHA256SUMS` 校验。
 
 | 系统 | 架构 | 文件 |
 | --- | --- | --- |
@@ -107,8 +107,6 @@ awsl-webadb camera stop
 | Linux | arm64 | `awsl-webadb-linux-arm64` |
 | macOS | Intel | `awsl-webadb-macos-amd64` |
 | macOS | Apple Silicon | `awsl-webadb-macos-arm64` |
-
-默认包使用 Bun AOT 编译。如果程序无法启动或出现运行时兼容性问题，可下载同平台带 `-compat` 后缀的字节码版本，用 `SHA256SUMS.compat` 校验。
 
 以 macOS Apple Silicon 为例，在下载目录执行：
 
@@ -167,7 +165,7 @@ bun run dev
 
 开发网页为 http://127.0.0.1:5173，后端为 http://127.0.0.1:3000。源码 CLI 使用 `bun run cli …`。构建与配置见[开发文档](docs/development.md)。
 
-`bun run build:binary` 生成本机 AOT 程序 `bin/awsl-webadb`。需要兼容版时，运行 `bun run build:binary:compat` 生成 `bin/awsl-webadb-compat`。
+`bun run build:binary` 生成本机 AOT 程序 `bin/awsl-webadb`。如遇兼容性问题，可在源码目录运行 `bun run build:binary:compat`，自行构建字节码版 `bin/awsl-webadb-compat`。
 
 ### 无线设备自动重连
 
