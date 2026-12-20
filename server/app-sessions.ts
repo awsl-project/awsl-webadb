@@ -1304,6 +1304,7 @@ export function installAppSessions(
     process.removeListener("SIGINT", shutdown);
     process.removeListener("SIGTERM", shutdown);
     for (const response of listeners) response.end();
+    listeners.clear();
     const ids = new Set([
       ...devices.keys(),
       ...sources.keys(),

@@ -411,6 +411,18 @@ for (const cause of ["rollback", "source close", "helper close", "disconnect"]) 
   });
 }
 
+test("shutdown ends the event stream before camera cleanup emits state", async () => {
+  const f = await fixture();
+  try {
+    await f.request("/api/system-camera?transportId=1");
+    const events = await f.request("/api/app-events");
+    await f.dispose();
+    expect((await events.text()).match(/^data: /gm)).toHaveLength(1);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("incremental previews skip idle frames and never affect full screenshots", async () => {
   const f = await fixture();
   try {
