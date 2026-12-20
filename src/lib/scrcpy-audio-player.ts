@@ -150,6 +150,27 @@ registerProcessor("${PROCESSOR_NAME}", ScrcpyPcmPlayer);
 
 let sharedContext: AudioContext | null = null;
 let sharedUsers = 0;
+let meter: AnalyserNode | undefined;
+const samples = new Float32Array(2048);
+
+export function audioOutputLevel() {
+  if (!sharedUsers || !meter) return "";
+  if (sharedContext?.state !== "running") return "音频已暂停";
+  meter.getFloatTimeDomainData(samples);
+  let peak = 0;
+  for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+  return peak < 0.0001 ? "无声" : `${Math.round(20 * Math.log10(peak))} dBFS`;
+}
+
+function audioOutput(context: AudioContext) {
+  if (!context.createAnalyser) return context.destination;
+  if (!meter) {
+    meter = context.createAnalyser();
+    meter.connect(context.destination);
+  }
+  return meter;
+}
+
 let closeTimer: ReturnType<typeof setTimeout> | undefined;
 let workletContext: AudioContext | null = null;
 let workletNode: AudioWorkletNode | null = null;
@@ -187,7 +208,7 @@ function prepareAudioWorklet(context: AudioContext) {
       numberOfOutputs: 1,
       outputChannelCount: [CHANNELS],
     });
-    node.connect(context.destination);
+    node.connect(audioOutput(context));
     workletNode = node;
     return node;
   }).catch((error) => {
@@ -211,6 +232,8 @@ function releaseAudioContext(context: AudioContext) {
       return;
     }
     sharedContext = null;
+    meter?.disconnect();
+    meter = undefined;
     workletContext = null;
     workletNode?.port.close();
     workletNode?.disconnect();
@@ -446,7 +469,7 @@ export class ScrcpyAudioPlayer {
     buffer.getChannelData(1).set(right);
     const source = this.context.createBufferSource();
     source.buffer = buffer;
-    source.connect(this.context.destination);
+    source.connect(audioOutput(this.context));
     this.scheduled.add(source);
     source.onended = () => this.scheduled.delete(source);
     source.start(this.nextStart);

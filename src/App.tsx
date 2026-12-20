@@ -221,6 +221,7 @@ export default function App() {
   const [isMobileLayout, setIsMobileLayout] = useState(
     () => window.matchMedia(mobileLayoutQuery).matches,
   );
+  const [debugVideo, setDebugVideo] = useState(false);
   const [message, setMessage] = useState("正在连接后端 bridge。");
   const [panels, setPanels] = useState<Panel[]>([]);
   const activePanel = panels.at(-1);
@@ -357,7 +358,8 @@ export default function App() {
     showMessage,
     apps.apps,
     Math.max(filesLayer, mirrorLayer),
-    activePanel || mirrorFullscreen.fullscreen ? Infinity : fileWindow.maximized ? filesLayer : 0,
+    activePanel || mirrorFullscreen.fullscreen ? Infinity :
+      Math.max(fileWindow.maximized ? filesLayer : 0, mirrorWindow.maximized ? mirrorLayer : 0),
     selectedNodeId,
   );
   const mirror = useMirror(
@@ -367,6 +369,8 @@ export default function App() {
     activePanel || appWindows.activeId ? "" : frontWindow ?? "",
     selectedNodeId,
     selectedNodeRelayed,
+    !mirrorVisible || (fileWindow.maximized && filesLayer > mirrorLayer) ||
+      appWindows.windows.some(item => item.restoreViewport && !item.minimized && item.zIndex > mirrorLayer),
   );
   const desktopPackages =
     desktopPreference.deviceId === desktopDeviceId
@@ -608,6 +612,8 @@ export default function App() {
         />
       </aside>
       <MirrorDisplay
+        debugVideo={debugVideo && !mirrorWindow.minimized}
+        mirrorNode={selectedNodeId}
         canvasRef={mirror.canvasRef}
         activeMirrorViewport={mirror.activeMirrorViewport}
         mirrorRunning={mirror.mirrorRunning}
@@ -923,8 +929,13 @@ export default function App() {
       active={appWindows.activeId === appWindow.id}
       className={`android-app-stream-window ${appWindow.wideCapable ? "freeform" : "fixed-aspect"} ${appWindow.landscape ? "landscape" : "portrait"}`}
       canMaximize={!isMobileLayout}
+      maximizeLabel="等比最大化"
+      filled={Boolean(appWindow.restoreViewport) && !isMobileLayout}
+      onFill={!isMobileLayout && appWindow.wideCapable
+        ? () => appWindows.setWindowMode(appWindow, appWindow.restoreViewport ? "normal" : "fill")
+        : undefined}
       onRotate={
-        !isMobileLayout && appWindow.wideCapable
+        !isMobileLayout && appWindow.wideCapable && !appWindow.restoreViewport
           ? () => appWindows.rotateWindow(appWindow.id)
           : undefined
       }
@@ -936,7 +947,8 @@ export default function App() {
       }
       iconUrl={appWindow.app.iconUrl}
       onFocus={() => appWindows.focusWindow(appWindow.id)}
-      onMove={(x, y) => appWindows.patchWindow(appWindow.id, { x, y })}
+      onMove={(x, y) => appWindows.patchWindow(appWindow.id,
+        appWindow.maximized ? { fitPosition: { x, y } } : { x, y })}
       onResize={
         isMobileLayout || appWindow.maximized
           ? undefined
@@ -944,11 +956,7 @@ export default function App() {
               appWindows.resizeDisplay(appWindow.id, width, height)
       }
       onMinimize={() => appWindows.minimizeWindow(appWindow.id)}
-      onMaximize={() =>
-        appWindows.patchWindow(appWindow.id, {
-          maximized: !appWindow.maximized,
-        })
-      }
+      onMaximize={() => appWindows.setWindowMode(appWindow, appWindow.maximized ? "normal" : "fit")}
       onStopApp={() => handleStopApp(appWindow.app)}
       onClose={() => appWindows.closeWindow(appWindow.id)}
     >
@@ -956,6 +964,7 @@ export default function App() {
         className={`app-stream-layout ${appWindow.inspectorOpen ? "with-inspector" : ""}`}
       >
         <MirrorDisplay
+          debugVideo={debugVideo && !appWindow.minimized}
           canvasRef={appWindows.getCanvasRef(appWindow.id)}
           activeMirrorViewport={appWindow.viewport}
           mirrorRunning={appWindow.running}
@@ -1164,6 +1173,8 @@ export default function App() {
       <section className="desktop-workspace dex-desktop">
         {desktopPreferences.wallpaper === "ocean" && <LakeWallpaper />}
         <PhoneStatusBar
+          debugVideo={debugVideo}
+          onDebugVideo={setDebugVideo}
           wireless={isNetworkDevice(selectedRawSerial)}
           deviceName={selectedDeviceName ?? undefined}
           snapshot={controls.snapshot}

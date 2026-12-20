@@ -89,13 +89,33 @@ CLI 在 `WEBADB_DATA_DIR` 下为每个网络保存独立密钥。并发会话共
 
 Git 节点要求工作区无已修改的跟踪文件，并且上游可快进。非 Git 源码节点使用 `awsl-webadb update-node --tarball-url URL`，只使用可信的完整源码包，归档根目录需包含 `package.json` 和 `bun.lock`。更新会在 `.release/` 内执行冻结锁文件安装和前端构建，需要容纳新旧两份依赖的空间。成功后 `.release/webadb-previous/` 保留原构建、依赖，以及 Git 提交号或更新包替换的源码。未受进程管理器托管时需手动重启。独立程序通过原安装渠道升级。
 
+## 视频传输与调试
+
+点击右上角的设备状态，打开「视频调试信息」。各应用窗口和独立镜像分别按实际采样时间计算每秒接收的压缩画面字节和绘制帧数。速率按十进制 KB/s 或 MB/s 显示，不含音频、控制消息、程序上传、协议头及重传。画面静止时 JPEG 的 0 FPS 表示没有新画面需要绘制。
+
+应用窗口共用设备声音。Android 13 及以上优先使用 [scrcpy playback](https://github.com/Genymobile/scrcpy/blob/master/doc/audio.md#source)，在手机静音时也能接收允许采集的媒体声音。启动失败时回退到整机输出，旧系统直接使用整机输出。应用拒绝采集时可能返回静音数据。开启声音后，调试信息中的 dBFS 是浏览器播放通道采样时的峰值，所有应用窗口显示同一音频电平，电脑系统音量不计入该数值。
+
+延迟取决于传输路径。JPEG 计时从请求发出到收到图片或无变化响应，包含处理时间。应用 H.264 用会话探测，手机镜像用节点健康检查，每五秒更新一次。这两项表示请求往返耗时，无法据此判断输入到屏幕显示的总延迟。
+
+| 路径 | 发送策略 |
+| --- | --- |
+| 独立窗口 | Android 最多每秒处理 8 次预览请求，预览宽度上限 720 像素。按上一帧的标识比较缩放后的像素，未变时返回 204，局部变化发送按 16 像素对齐的矩形 JPEG。区域达到画面 90%、客户端丢失基准帧或显示重建时发送整帧。空闲时逐步拉长到约 750 ms 一次，交互时恢复。 |
+| 持续运动 | 支持 WebCodecs 时，在最近 2 秒内收到至少 8 个 JPEG 更新、合计达到 260 KB，且相邻更新间隔不超过 500 ms，就启动该应用的 H.264。回落后 60 秒内再次播放的门槛降到 5 帧和 180 KB。首个视频帧绘制前继续显示 JPEG。目标为 24 FPS，直连最长边 1080、900 kbps，Relay 最长边 720、550 kbps。 |
+| 暂停与恢复 | 按秒统计实际绘制的帧数，连续约 10 秒每秒不足 4 帧就停止视频，先用完整 JPEG 重建差分基准。启动超时或解码报错时继续 JPEG，等待 60 秒再尝试视频。 |
+| 手机镜像 | scrcpy 直接输出 H.264，流畅档目标 1.2 Mbps / 24 FPS，均衡档 3 Mbps / 30 FPS。最小化或被铺满工作区的窗口遮挡超过 10 秒后暂停，重新显示时恢复。 |
+| 虚拟摄像头 | 文件和链接由服务端解码，静态图片重复供帧时只向手机发送重绘命令，预览按来源标识复用。连续视频及本机摄像头沿用 JPEG 输入，当前窗口的下行指标不含摄像头上传。 |
+
+应用窗口首次需要 H.264 时，`POST /api/app-sessions/:id/video-server` 让连接手机的节点从本地资源把 scrcpy 程序写到手机。每台设备并发请求共用一次上传，每个窗口独立启动编码进程。设备辅助服务关闭时清理程序。旧节点缺少该接口时沿用浏览器上传。手机镜像和声音服务保持独立。
+
+差分请求为 `screenshot?preview=1&since=0`，后续将上一张成功绘制的帧标识作为 `since`。响应头 `X-WebADB-Frame` 为帧标识或 `标识,x,y`，后者表示在原画面上绘制局部图片。Mesh 也转发该头。旧客户端省略 `since` 时始终返回完整 JPEG。参考 [Windows 桌面复制的更新区域](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/desktop-dup-api)、[RFB 增量更新](https://www.rfc-editor.org/rfc/rfc6143.html#section-7.5.3) 和 [scrcpy 视频配置](https://github.com/Genymobile/scrcpy/blob/master/doc/video.md)。
+
 ## 验证与限制
 
 内部联调页面 `camera-test.html` 用于在 Android Chrome 中检查相机画面，产品界面不提供该测试入口。开始推流后，在该页面打开摄像头并允许网站访问，使用真实 `getUserMedia()` 和 `BarcodeDetector` 核对画面与二维码。不会自动访问扫码链接。验收网页通过随机 ADB reverse 端口访问运行后端的电脑，要求 ADB server 与 WebADB 服务运行在同一台机器；远程容器需要自行保证该路径可达。
 
 需要 Android 16 的 VirtualCamera API，具体兼容性依 ROM 而定。小米隐身模式、系统相机隐私开关或 Chrome 权限可能阻止相机读取；服务不会修改这些系统隐私设置，也不会全局授予 Chrome 相机权限。扫码验收仅在本次虚拟设备上下文授权，并在结束时撤销。本机已完成 960 × 1280 视频扫码与实时时钟画面验收；详细验证范围见 [验证记录](verification.md)。
 
-手机主屏可保持黑屏。应用预览最多约 8 FPS、宽度 720 像素；保存的截图使用应用原始分辨率。虚拟相机声明 30 FPS，后台视频按最高 12 FPS 处理，实际送帧速率受媒体和 ADB 通道影响。`camera-clock.html` 是额外的浏览器画布验收工具，显示当前时间和二维码，用于观察画面变化；该工具依赖页面保持打开，不属于正式后台媒体来源。
+手机主屏可保持黑屏。保存的截图使用应用原始分辨率。虚拟相机声明 30 FPS，后台视频按最高 12 FPS 处理，实际送帧速率受媒体和 ADB 通道影响。`camera-clock.html` 是额外的浏览器画布验收工具，显示当前时间和二维码，用于观察画面变化；该工具依赖页面保持打开，不属于正式后台媒体来源。
 
 Camera1 的初始预览要求宽高不超过 1920 × 1080，见 [AOSP Parameters](https://android.googlesource.com/platform/frameworks/av/+/refs/heads/android16-release/services/camera/libcameraservice/api1/client2/Parameters.h)。仅声明 960 × 1280 会导致旧接口初始化失败，即使 Camera2 页面正常。helper 保留原输入档，并在高度超过 1080 时增加等比、偶数尺寸的兼容档，例如 810 × 1080；`scripts/build-camera.sh` 在打包前执行八项预览尺寸回归检查。
 

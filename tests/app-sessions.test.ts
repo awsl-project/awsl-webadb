@@ -15,6 +15,7 @@ async function fixture(
     closeDelay = 0;
   const closed: string[] = [];
   const commands: string[][] = [];
+  const pushed: string[] = [], removed: string[] = [];
   const requests: { type: string; displayId?: number }[] = [];
   const touches: { id: string; action: number; displayId: number }[] = [];
   const sources: (CameraUrlSource & { closed: boolean })[] = [];
@@ -27,6 +28,8 @@ async function fixture(
       })),
     createAdb: async ({ transportId }: { transportId: bigint }) => ({
       id: String(transportId),
+      sync: { write: async ({ filename }: { filename: string }) => { pushed.push(filename); } },
+      rm: async (path: string) => { removed.push(path); },
       close: async () => {},
       subprocess: {
         noneProtocol: {
@@ -63,10 +66,13 @@ async function fixture(
         },
         createDisplay: async () => ++displayId,
         releaseDisplay: async () => {},
-        request: async (command: { type: string; displayId?: number }) => {
+        request: async (command: { type: string; displayId?: number; since?: string }) => {
           requests.push(command);
+          if (command.since === "b") return { unchanged: true };
           return {
             jpeg: "/9j/2Q==",
+            frame: command.since === "a" ? "b" : "a",
+            patch: command.since === "a" ? "16,32" : undefined,
             xml: `<hierarchy display="${command.displayId}"/>`,
             elements: [],
           };
@@ -158,6 +164,8 @@ async function fixture(
     sources,
     touches,
     closed,
+    pushed,
+    removed,
     commands,
     requests,
     url,
@@ -171,6 +179,28 @@ async function fixture(
     },
   };
 }
+
+test("video server is shared per device and removed when its last session closes", async () => {
+  const f = await fixture();
+  try {
+    const a = await f.open("1");
+    const b = await f.open("2");
+    const prepare = async (id: string) =>
+      (await f.request(`/api/app-sessions/${id}/video-server`, "POST")).json();
+    expect(f.pushed).toHaveLength(0);
+    const [first, second] = await Promise.all([prepare(a.id), prepare(a.id)]);
+    expect(first.token).toBeString();
+    expect(first.token).toBe(second.token);
+    expect(f.pushed).toEqual([`/data/local/tmp/webadb-video-${first.token}.jar`]);
+    expect((await prepare(b.id)).token).not.toBe(first.token);
+    expect(f.pushed).toHaveLength(2);
+    await f.request(`/api/app-sessions/${a.id}`, "DELETE");
+    expect(f.removed).toEqual([f.pushed[0]]);
+  } finally {
+    await f.cleanup();
+  }
+  expect(f.removed).toEqual(f.pushed);
+});
 
 for (const operation of ["stop", "replace", "webcam"]) {
   test(`slow camera preparation cannot undo a later ${operation}`, async () => {
@@ -335,6 +365,24 @@ test("failed replacement and rollback disable camera and clean both sources", as
     expect((await f.camera("B", "16:9")).status).toBe(400);
     expect((await f.state()).cameras[0].enabled).toBe(false);
     expect(f.sources.every((source) => source.closed)).toBe(true);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("incremental previews skip idle frames and never affect full screenshots", async () => {
+  const f = await fixture();
+  try {
+    const { id } = await f.open("1");
+    const path = `/api/app-sessions/${id}/screenshot`;
+    const preview = (since: string) => f.request(path + "?preview=1&since=" + since);
+    expect((await preview("0")).headers.get("x-webadb-frame")).toBe("a");
+    expect((await preview("a")).headers.get("x-webadb-frame")).toBe("b,16,32");
+    expect((await preview("b")).status).toBe(204);
+    const full = await f.request(path + "?since=b");
+    expect(full.status).toBe(200);
+    expect(full.headers.has("x-webadb-frame")).toBe(false);
+    expect((await preview("ff")).headers.get("x-webadb-frame")).toBe("a");
   } finally {
     await f.cleanup();
   }

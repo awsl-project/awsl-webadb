@@ -1,7 +1,7 @@
-import { readFile, mkdtemp, rm } from "node:fs/promises";
+import { readdir, readFile, mkdtemp, rm } from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, basename } from "node:path";
+import { join, basename, dirname } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
@@ -12,6 +12,7 @@ import {
 import type { Express, Response as HttpResponse } from "express";
 import express from "express";
 import type { Adb, AdbServerClient } from "@yume-chan/adb";
+import { ReadableStream as AdbStream } from "@yume-chan/stream-extra";
 import { WebSocket } from "ws";
 import {
   createFileCamera,
@@ -25,6 +26,7 @@ import { MICROPHONE_PACKET_BYTES } from "../shared/microphone";
 import {
   CAMERA_HEIGHT,
   CAMERA_WIDTH,
+  videoServerPath,
   type AppSessionState,
   type CameraState,
   type SessionSnapshot,
@@ -49,7 +51,7 @@ export function installAppSessions(
   publicPort = 3000,
   dependencies = { createFileCamera, openCameraFile, openCameraUrl },
 ) {
-  type Device = { adb: AdbConnection; helper: FileCameraSession };
+  type Device = { adb: AdbConnection; helper: FileCameraSession; video?: Promise<string> };
   type Session = AppSessionState & {
     lastUsed: number;
     reverseAddress?: string;
@@ -57,7 +59,7 @@ export function installAppSessions(
   type Camera = CameraState & { lastSeen: number; preview?: Buffer };
   const devices = new Map<string, Promise<Device>>();
   const sessions = new Map<string, Session>();
-  const pendingPreviews = new Map<string, Promise<string>>();
+  const pendingPreviews = new Map<string, Promise<Record<string, unknown>>>();
   const microphones = new Map<
     string,
     { session: Session; socket: WebSocket; shared: boolean }
@@ -200,6 +202,27 @@ export function installAppSessions(
     });
     return pending;
   };
+  const prepareVideo = async (current: Device) => {
+    const token = crypto.randomUUID();
+    const filename = videoServerPath(token);
+    try {
+      const assets = join(dirname(helperPath), "../assets");
+      const files = await readdir(assets).catch(() => []);
+      const name = files.find(name => /^server-[\w-]+\.bin$/.test(name));
+      const bytes = await readFile(name
+        ? join(assets, name)
+        : "node_modules/@yume-chan/fetch-scrcpy-server/server.bin");
+      await current.adb.sync.write({
+        filename, permission: 0o400,
+        file: new AdbStream({ start(controller) { controller.enqueue(bytes); controller.close(); } }),
+      });
+      return token;
+    } catch (error) {
+      current.video = undefined;
+      await current.adb.rm(filename, { force: true }).catch(() => undefined);
+      throw error;
+    }
+  };
   const closeDevice = async (transportId: string) => {
     microphones.get(transportId)?.socket.close(1001, "虚拟设备已关闭");
     const pending = devices.get(transportId);
@@ -207,6 +230,8 @@ export function installAppSessions(
     const current = await pending?.catch(() => undefined);
     if (!current) return;
     try {
+      const token = await current.video?.catch(() => undefined);
+      if (token) await current.adb.rm(videoServerPath(token), { force: true }).catch(() => undefined);
       await current.helper.close();
     } finally {
       await current.adb.close().catch(() => undefined);
@@ -972,6 +997,17 @@ export function installAppSessions(
         return;
       }
       session.lastUsed = Date.now();
+      if (operation === "video-server" && req.method === "POST") {
+        const current = await devices.get(session.transportId);
+        if (!current || sessions.get(session.id) !== session) throw new Error("应用会话已关闭");
+        current.video ??= prepareVideo(current);
+        res.json({ token: await current.video });
+        return;
+      }
+      if (operation === "ping" && req.method === "GET") {
+        res.status(204).end();
+        return;
+      }
       if (!operation && req.method === "DELETE") {
         await control(session.transportId, () => closeSession(session.id));
         res.json({ ok: true });
@@ -1011,32 +1047,40 @@ export function installAppSessions(
       }
       if (operation === "screenshot" && req.method === "GET") {
         const preview = req.query.preview === "1";
+        const since = preview && typeof req.query.since === "string" && /^[0-9a-f]{1,16}$/.test(req.query.since)
+          ? req.query.since : undefined;
         const revision = session.revision;
-        const key = `${session.id}:${revision}`;
+        const key = `${session.id}:${revision}:${since ?? ""}`;
         const readFrame = () => enqueue(session.transportId, async () => {
           if (sessions.get(session.id) !== session || session.revision !== revision)
             throw new Error("应用会话已变更");
-          const frame = await (await device(session.transportId)).helper.request({
+          return (await device(session.transportId)).helper.request({
             type: "displayFrame",
             displayId: session.displayId,
             native: !preview,
+            since,
           });
-          return typeof frame.jpeg === "string" ? frame.jpeg : "";
         });
         let jpeg = "";
         for (let attempt = 0; attempt < 20 && !jpeg; attempt++) {
           if (res.destroyed) return;
-          if (preview) {
-            let task = pendingPreviews.get(key);
-            if (!task) {
-              task = readFrame().finally(() => pendingPreviews.delete(key));
+          let task = preview ? pendingPreviews.get(key) : undefined;
+          if (!task) {
+            task = readFrame();
+            if (preview) {
+              task = task.finally(() => pendingPreviews.delete(key));
               pendingPreviews.set(key, task);
             }
-            jpeg = await task;
-          } else {
-            jpeg = await readFrame();
           }
+          const frame = await task;
           if (res.destroyed) return;
+          if (since && frame.unchanged) {
+            res.set("Cache-Control", "no-store").status(204).end();
+            return;
+          }
+          jpeg = typeof frame.jpeg === "string" ? frame.jpeg : "";
+          if (since && jpeg && typeof frame.frame === "string")
+            res.set("X-WebADB-Frame", frame.patch ? `${frame.frame},${frame.patch}` : frame.frame);
           if (!jpeg) await new Promise((resolve) => setTimeout(resolve, 100));
         }
         if (!jpeg) throw new Error("应用尚未生成可读取的画面");

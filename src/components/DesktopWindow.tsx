@@ -15,6 +15,7 @@ export interface DesktopWindowState {
   open: boolean;
   minimized: boolean;
   maximized: boolean;
+  fitPosition?: { x: number; y: number };
   x: number;
   y: number;
   width: number;
@@ -32,6 +33,8 @@ interface DesktopWindowProps {
   onMove: (x: number, y: number) => void;
   onMinimize: () => void;
   onMaximize: () => void;
+  filled?: boolean;
+  onFill?: () => void;
   onClose: () => void;
   className?: string;
   canMaximize?: boolean;
@@ -58,6 +61,8 @@ export function DesktopWindow({
   onMove,
   onMinimize,
   onMaximize,
+  filled = false,
+  onFill,
   onClose,
   className = "",
   canMaximize = true,
@@ -74,7 +79,8 @@ export function DesktopWindow({
   onStopApp,
 }: DesktopWindowProps) {
   const windowRef = useRef<HTMLElement | null>(null);
-  const observeResize = Boolean(onResize && !contentAspect);
+  const observeResize = Boolean(onResize && (!contentAspect || filled));
+  const expanded = state.maximized || filled;
   const resizeRef = useRef(onResize);
   resizeRef.current = onResize;
   const resizeDragRef = useRef<{
@@ -111,7 +117,7 @@ export function DesktopWindow({
   }
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || state.maximized) {
+    if (event.button !== 0 || filled || (state.maximized && !contentAspect)) {
       return;
     }
     if ((event.target as HTMLElement).closest("button")) {
@@ -145,7 +151,7 @@ export function DesktopWindow({
   };
 
   const handleResizeDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || state.maximized || !onResize) return;
+    if (event.button !== 0 || expanded || !onResize) return;
     event.stopPropagation();
     onFocus();
     resizeDragRef.current = {
@@ -222,6 +228,13 @@ export function DesktopWindow({
       show: canMaximize,
     },
     {
+      label: `${filled ? "还原" : "铺满工作区"}${title}`,
+      hint: filled ? "还原" : "铺满工作区",
+      icon: filled ? "close_fullscreen" : "open_in_full",
+      action: onFill,
+      show: Boolean(onFill),
+    },
+    {
       label: `结束${title}应用`,
       hint: "结束 Android 应用",
       icon: "stop_circle",
@@ -242,7 +255,7 @@ export function DesktopWindow({
   return (
     <section
       ref={windowRef}
-      className={`desktop-window ${className} ${active ? "active" : ""} ${state.maximized ? "maximized" : ""}`}
+      className={`desktop-window ${className} ${active ? "active" : ""} ${expanded ? "maximized" : ""} ${filled ? "filled" : ""}`}
       style={
         {
           display: state.minimized ? "none" : undefined,
@@ -256,6 +269,8 @@ export function DesktopWindow({
           height: contentAspect ? undefined : state.height,
           zIndex: state.zIndex,
           "--content-aspect": contentAspect,
+          "--fit-x": state.fitPosition && `${state.fitPosition.x}px`,
+          "--fit-y": state.fitPosition && `${state.fitPosition.y}px`,
           "--window-y": `${state.y}px`,
           "--window-height": `${state.height}px`,
         } as CSSProperties
@@ -271,7 +286,7 @@ export function DesktopWindow({
         className="window-titlebar"
         onDoubleClick={(event) => {
           if (canMaximize && !(event.target as HTMLElement).closest("button"))
-            onMaximize();
+            filled ? onFill?.() : onMaximize();
         }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -308,7 +323,7 @@ export function DesktopWindow({
         </div>
       </div>
       <div className="window-body">{children}</div>
-      {!state.maximized && onResize ? (
+      {!expanded && onResize ? (
         <div
           aria-hidden="true"
           className="absolute right-0 bottom-0 z-20 size-5 cursor-nwse-resize"

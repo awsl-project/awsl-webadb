@@ -26,13 +26,16 @@ import { formatError } from "../utils";
 import { appKey, appLabel } from "../../shared/apps";
 import type { CameraAspect } from "../../shared/camera-formats";
 import { useDeviceAudio } from "./useDeviceAudio";
+import { AppPreview } from "../lib/app-preview";
 
 const windowBorder = 2;
 const windowChrome = 42 + 48 + windowBorder;
 
 export interface AppWindow extends DesktopWindowState {
   app: InstalledApp;
+  displayId: number;
   viewport: MirrorViewport;
+  restoreViewport?: MirrorViewport;
   pending: string;
   error: string;
   running: boolean;
@@ -103,7 +106,7 @@ export function useAppWindows(
   const canvases = useRef(
     new Map<string, RefObject<HTMLCanvasElement | null>>(),
   );
-  const previews = useRef(new Map<string, AbortController>());
+  const previews = useRef(new Map<string, AppPreview>());
   const pendingChanges = useRef(new Map<string, number>());
   const resizeTimers = useRef(new Map<string, number>());
   const scroll = useRef({ id: "", time: 0, delta: 0, direction: 0, busy: false });
@@ -215,8 +218,9 @@ export function useAppWindows(
           );
           const height = (width - windowBorder) / aspect + windowChrome;
           const x = Math.max(16, (window.innerWidth - width) / 2 + index * 24);
-          const rotated =
-            previous && previous.landscape !== session.width > session.height;
+          const normal = previous?.restoreViewport ?? session;
+          const landscape = normal.width > normal.height;
+          const rotated = previous && previous.landscape !== landscape;
           return {
             id: session.id,
             open: true,
@@ -231,6 +235,7 @@ export function useAppWindows(
             ...previous,
             ...(rotated ? { x, width, height } : {}),
             app,
+            displayId: session.displayId,
             viewport: { width: session.width, height: session.height },
             revision: session.revision,
             focusedAt: session.focusedAt,
@@ -241,7 +246,7 @@ export function useAppWindows(
             error:
               previous && previous.revision === session.revision ? previous.error : "",
             wideCapable: !session.fixedAspect,
-            landscape: session.width > session.height,
+            landscape,
             cameraTest: session.cameraTest,
             audioAvailable: true,
             audioMuted: true,
@@ -317,74 +322,49 @@ export function useAppWindows(
     }
     return ref;
   }, []);
+  const visibility = useRef({ previewScope, previewFloor });
+  visibility.current = { previewScope, previewFloor };
   useEffect(() => {
-    const requests = previews.current;
-    let active = true;
+    const streams = previews.current;
     const tick = () => {
+      const { previewScope, previewFloor } = visibility.current;
+      const floor = windowsRef.current.reduce((z, item) =>
+        item.open && !item.minimized && item.restoreViewport ? Math.max(z, item.zIndex - 1) : z,
+        previewFloor);
       const visible = document.hidden ? [] : windowsRef.current.filter(
-        item => !item.minimized && item.open &&
-          (previewScope === undefined || previewScope === item.id) &&
-          item.zIndex > previewFloor,
+        item => !item.minimized && item.open && item.zIndex > floor &&
+          (previewScope === undefined || previewScope === item.id),
       );
-      for (const [id, controller] of requests)
-        if (!visible.some((item) => item.id === id)) {
-          controller.abort();
-          requests.delete(id);
-        }
+      for (const [id, stream] of streams) {
+        const item = visible.find(item => item.id === id);
+        if (item?.revision === stream.revision && item.displayId === stream.displayId &&
+            stream.canvas === canvases.current.get(id)?.current) continue;
+        stream.stop();
+        streams.delete(id);
+      }
       for (const item of visible) {
         const canvas = canvases.current.get(item.id)?.current;
-        if (
-          !canvas ||
-          requests.has(item.id) ||
-          pendingChanges.current.has(item.id)
-        )
-          continue;
-        const controller = new AbortController();
-        requests.set(item.id, controller);
-        void (async () => {
-          const response = await nodeFetch(
-            nodeId,
-            `/api/app-sessions/${item.id}/screenshot?preview=1`,
-            { cache: "no-store", signal: controller.signal },
-          );
-          if (!response.ok)
-            throw new Error((await response.json()).message || "画面读取失败");
-          const bitmap = await createImageBitmap(await response.blob());
-          if (
-            !active ||
-            controller.signal.aborted ||
-            !canvas.isConnected ||
-            windowsRef.current.find((window) => window.id === item.id)
-              ?.revision !== item.revision
-          ) {
-            bitmap.close();
-            return;
-          }
-          if (canvas.width !== bitmap.width) canvas.width = bitmap.width;
-          if (canvas.height !== bitmap.height) canvas.height = bitmap.height;
-          const context = canvas.getContext("bitmaprenderer");
-          if (context) context.transferFromImageBitmap(bitmap);
-          bitmap.close();
-          if (item.error) patchWindow(item.id, { error: "" });
-        })()
-          .catch((error) => {
-            if (!controller.signal.aborted && active)
-              patchWindow(item.id, { error: formatError(error) });
-          })
-          .finally(() => {
-            if (requests.get(item.id) === controller) requests.delete(item.id);
-          });
+        if (!canvas || pendingChanges.current.has(item.id)) continue;
+        let stream = streams.get(item.id);
+        if (!stream) {
+          stream = new AppPreview(canvas, item.revision, nodeId, transportId, item.displayId, item.id);
+          streams.set(item.id, stream);
+        }
+        void stream.read().then(updated => {
+          if (updated && item.error && streams.get(item.id) === stream) patchWindow(item.id, { error: "" });
+        }).catch(error => {
+          if (streams.get(item.id) === stream) patchWindow(item.id, { error: formatError(error) });
+        });
       }
     };
     const timer = window.setInterval(tick, 125);
     tick();
     return () => {
-      active = false;
       clearInterval(timer);
-      for (const controller of requests.values()) controller.abort();
-      requests.clear();
+      for (const stream of streams.values()) stream.stop();
+      streams.clear();
     };
-  }, [nodeId, transportId, patchWindow, previewScope, previewFloor]);
+  }, [nodeId, transportId, patchWindow]);
   useEffect(
     () => () => {
       for (const timer of resizeTimers.current.values()) clearTimeout(timer);
@@ -399,7 +379,10 @@ export function useAppWindows(
     async (id: string, body: object | null) => {
       const changes = pendingChanges.current;
       changes.set(id, (changes.get(id) ?? 0) + 1);
-      previews.current.get(id)?.abort();
+      if (!body || "width" in body || "height" in body || "restart" in body) {
+        previews.current.get(id)?.stop();
+        previews.current.delete(id);
+      }
       try {
         if (body) {
           await appSessions.update(id, body);
@@ -420,6 +403,7 @@ export function useAppWindows(
   );
   const action = useCallback(
     async (id: string, body: object) => {
+      previews.current.get(id)?.wake();
       try {
         await appSessions.action(id, body);
       } catch (error) {
@@ -504,12 +488,22 @@ export function useAppWindows(
     },
     [activeId, focusWindow, minimizeWindow],
   );
+  const setWindowMode = (item: AppWindow, mode: "normal" | "fit" | "fill") => {
+    clearTimeout(resizeTimers.current.get(item.id));
+    patchWindow(item.id, {
+      maximized: mode === "fit",
+      fitPosition: undefined,
+      restoreViewport: mode === "fill" ? item.viewport : undefined,
+    });
+    if (item.restoreViewport) void changeWindow(item.id, item.restoreViewport);
+  };
   const resizeDisplay = useCallback(
     (id: string, width: number, height: number) => {
       const item = windowsRef.current.find((item) => item.id === id);
       if (!item || item.maximized || compact) return;
       width = Math.min(width, window.innerWidth);
       height = Math.min(height, window.innerHeight - 98);
+      const filling = Boolean(item.restoreViewport);
       if (!item.wideCapable) {
         const aspect = item.viewport.width / item.viewport.height;
         if (Math.abs(width - item.width) > Math.abs(height - item.height))
@@ -517,8 +511,8 @@ export function useAppWindows(
         width = (height - windowChrome) * aspect + windowBorder;
       }
       if (
-        Math.abs(item.width - width) >= 1 ||
-        Math.abs(item.height - height) >= 1
+        !filling && (Math.abs(item.width - width) >= 1 ||
+        Math.abs(item.height - height) >= 1)
       )
         patchWindow(id, { width, height });
       clearTimeout(resizeTimers.current.get(id));
@@ -528,12 +522,12 @@ export function useAppWindows(
         window.setTimeout(() => {
           resizeTimers.current.delete(id);
           const current = windowsRef.current.find((item) => item.id === id);
-          if (!current || current.maximized) return;
+          if (!current || current.maximized || filling !== Boolean(current.restoreViewport)) return;
           const aspect = (width - windowBorder) / Math.max(160, height - windowChrome);
           if (
             Math.abs(
               aspect - current.viewport.width / current.viewport.height,
-            ) < 0.03
+            ) < (filling ? 0.0005 : 0.03)
           )
             return;
           changeWindow(id, {
@@ -546,7 +540,7 @@ export function useAppWindows(
               Math.round(aspect >= 1 ? 1920 / aspect : 1920),
             ),
           });
-        }, 500),
+        }, filling ? 100 : 500),
       );
     },
     [compact, patchWindow, changeWindow],
@@ -871,6 +865,7 @@ export function useAppWindows(
     minimizeWindow,
     minimizeAll,
     toggleWindow,
+    setWindowMode,
     resizeDisplay,
     rotateWindow,
     runningPackages: new Set(windows.map((item) => appKey(item.app))),

@@ -225,6 +225,7 @@ export async function checkWorkspace(url) {
         }));
         await page.route("**/api/app-sessions/scroll/screenshot?*", route =>
           route.fulfill({ path: "public/favicon-32.png" }));
+        await page.route("**/api/app-sessions/scroll", route => route.fulfill({ json: session }));
         const actions = [];
         await page.route("**/api/app-sessions/scroll/action", route => {
           actions.push(route.request().postDataJSON());
@@ -233,11 +234,25 @@ export async function checkWorkspace(url) {
         await page.reload();
         const canvas = page.locator(".app-stream-layout canvas.live");
         await canvas.waitFor();
-        await click("最大化Beta");
+        await click("设备状态与快捷控制");
+        await page.getByRole("switch", { name: "视频调试信息" }).click();
+        await page.keyboard.press("Escape");
+        await page.locator(".video-stats").filter({ hasText: "FPS" }).waitFor();
+        await click("等比最大化Beta");
         await page.waitForFunction(() => {
           const canvas = document.querySelector(".maximized canvas.live");
           return canvas && Math.abs(canvas.clientWidth - canvas.parentElement.clientWidth) <= 1;
         });
+        const title = page.locator(".maximized .window-titlebar");
+        const before = await title.boundingBox();
+        await page.mouse.move(before.x + 48, before.y + 20);
+        await page.mouse.down();
+        await page.mouse.move(before.x + 148, before.y + 70);
+        await page.mouse.up();
+        const after = await title.boundingBox();
+        assert.equal(after.x, before.x + 100);
+        assert.equal(after.y, before.y);
+        assert.equal(after.width, before.width);
         const gesture = deltaY => canvas.evaluate(async (el, deltaY) => {
           const { x, y, width, height } = el.getBoundingClientRect();
           for (let i = 0; i < 40; i++) {
@@ -256,6 +271,15 @@ export async function checkWorkspace(url) {
         await gesture(-20);
         assert.equal(actions.length, 3, "A new gesture in the same direction must work after idle");
         await click("还原Beta");
+        const resize = () => page.waitForRequest(req =>
+          req.method() === "PATCH" && req.url().endsWith("/api/app-sessions/scroll"));
+        const filling = resize();
+        await click("铺满工作区Beta");
+        assert.equal((await filling).postDataJSON().width, 1920);
+        assert.equal((await page.locator(".desktop-window.filled").boundingBox()).width, width);
+        const restoring = resize();
+        await click("还原Beta");
+        assert.deepEqual((await restoring).postDataJSON(), { width: 1080, height: 1920 });
         assert.equal(actions[0].fling, false);
       }
       assert.deepEqual(errors, []);

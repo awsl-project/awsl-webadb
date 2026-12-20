@@ -1,0 +1,58 @@
+import { AdbScrcpyClient, AdbScrcpyOptionsLatest } from "@yume-chan/adb-scrcpy";
+import { ScrcpyInstanceId, type ScrcpyVideoStreamPacket } from "@yume-chan/scrcpy";
+import { CanvasVideoFrameRenderer, WebCodecsVideoDecoder } from "@yume-chan/scrcpy-decoder-webcodecs";
+import { InspectStream } from "@yume-chan/stream-extra";
+import { videoServerPath } from "../../shared/sessions";
+import { getAdbClient } from "./adb-client";
+import { isMeshNodeRelayed, nodeFetch } from "./node-transport";
+import { scrcpyServerVersion, startScrcpyServer } from "./scrcpy-server";
+
+export async function streamAppVideo(
+  nodeId: string, transportId: string, displayId: number, path: string, signal: AbortSignal,
+  draw: (frame: VideoFrame) => void, received: (bytes: number) => void,
+) {
+  signal.throwIfAborted();
+  const response = await nodeFetch(nodeId, path + "/video-server", { method: "POST", signal });
+  const token = response.ok ? (await response.json()).token : undefined;
+  const cached = typeof token === "string" ? videoServerPath(token) : undefined;
+  signal.throwIfAborted();
+  const adb = await getAdbClient(nodeId).createAdb({ transportId: BigInt(transportId) });
+  const relayed = isMeshNodeRelayed(nodeId);
+  const options = new AdbScrcpyOptionsLatest({
+    displayId, scid: ScrcpyInstanceId.random(),
+    video: true, videoCodec: "h264", maxFps: 24, maxSize: relayed ? 720 : 1080,
+    videoBitRate: relayed ? 550_000 : 900_000,
+    audio: false, control: false, powerOn: false, sendDeviceMeta: false,
+    tunnelForward: true, cleanup: !cached,
+  }, { version: scrcpyServerVersion });
+  const check = () => signal.throwIfAborted();
+  let client, decoder;
+  try {
+    check();
+    client = cached
+      ? await AdbScrcpyClient.start(adb, cached, options)
+      : await startScrcpyServer(adb, options, check);
+    check();
+    const video = await client.videoStream;
+    if (!video) throw new Error("未收到应用视频");
+    check();
+    class AppRenderer extends CanvasVideoFrameRenderer {
+      get type() { return "software" as const; }
+    }
+    decoder = new WebCodecsVideoDecoder({
+      codec: video.metadata.codec,
+      renderer: new AppRenderer(frame => {
+        if (!signal.aborted) draw(frame);
+        return undefined;
+      }, { canvasSize: "external" }),
+    });
+    await video.stream.pipeThrough(new InspectStream<ScrcpyVideoStreamPacket>(packet => {
+      if (packet.type !== "session") received(packet.data.byteLength);
+      return undefined;
+    })).pipeTo(decoder.writable, { signal });
+  } finally {
+    decoder?.dispose();
+    await client?.close().catch(() => undefined);
+    await adb.close().catch(() => undefined);
+  }
+}

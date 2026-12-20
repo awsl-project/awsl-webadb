@@ -105,6 +105,8 @@ export function FileCameraPanel({
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const previewUrl = source?.url;
+  const frameKey = camera?.sourceKind === "image" && camera.lastFrameAt
+    ? camera.producerId : camera?.lastFrameAt;
   const [meshFrameUrl, setMeshFrameUrl] = useState<string>("");
   useEffect(
     () => () => {
@@ -113,12 +115,12 @@ export function FileCameraPanel({
     [meshFrameUrl],
   );
   useEffect(() => {
-    if (!enabled || !camera?.lastFrameAt || !isMeshNodeId(nodeId)) {
+    if (!enabled || !frameKey || !camera?.transportId || !isMeshNodeId(nodeId)) {
       setMeshFrameUrl("");
       return;
     }
     const controller = new AbortController();
-    const apiPath = `/api/system-camera/frame?transportId=${camera.transportId}&t=${camera.lastFrameAt}`;
+    const apiPath = `/api/system-camera/frame?transportId=${camera.transportId}&t=${frameKey}`;
     void nodeFetch(nodeId, apiPath, { signal: controller.signal })
       .then(async (res) => {
         if (!res.ok) return;
@@ -129,7 +131,7 @@ export function FileCameraPanel({
       })
       .catch(() => undefined);
     return () => controller.abort();
-  }, [camera?.lastFrameAt, camera?.transportId, enabled, nodeId]);
+  }, [frameKey, camera?.transportId, enabled, nodeId]);
   useEffect(
     () => () => {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -258,7 +260,7 @@ export function FileCameraPanel({
                     className="size-full object-contain"
                     src={nodeApiPath(
                       nodeId,
-                      `/api/system-camera/frame?transportId=${camera.transportId}&t=${camera.lastFrameAt}`,
+                      `/api/system-camera/frame?transportId=${camera.transportId}&t=${frameKey}`,
                     )}
                     alt="当前推流画面"
                   />

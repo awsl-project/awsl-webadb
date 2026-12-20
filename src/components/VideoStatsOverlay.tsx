@@ -1,0 +1,60 @@
+import { useEffect, useState, type RefObject } from "react";
+import { nodeFetch } from "../lib/node-transport";
+import { audioOutputLevel } from "../lib/scrcpy-audio-player";
+import { videoStats } from "../lib/video-stats";
+
+export function VideoStatsOverlay({ canvasRef, mirrorNode }: {
+  canvasRef: RefObject<HTMLCanvasElement | null>;
+  mirrorNode?: string;
+}) {
+  const [label, setLabel] = useState("正在采样…");
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const stats = videoStats(canvas);
+    stats.debug = true;
+    const frames = () => stats.rendered?.() ?? stats.frames;
+    let last = performance.now();
+    let count = frames();
+    let bytes = stats.bytes;
+    const controller = new AbortController();
+    const ping = async () => {
+      if (!mirrorNode || document.hidden || !canvas.clientWidth) return;
+      const start = performance.now();
+      try {
+        const response = await nodeFetch(mirrorNode, "/api/health", {
+          cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(3800)]),
+        });
+        await response.arrayBuffer();
+        if (!controller.signal.aborted) stats.latency = response.ok ? performance.now() - start : undefined;
+      } catch {
+        if (!controller.signal.aborted) stats.latency = undefined;
+      }
+    };
+    const probe = mirrorNode ? window.setInterval(ping, 5000) : undefined;
+    void ping();
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      const elapsed = (now - last) / 1000;
+      const rate = (stats.bytes - bytes) / elapsed / 1000;
+      const current = frames();
+      const fps = Math.max(0, (current - count) / elapsed);
+      const latency = stats.latency === undefined ? "—" : Math.round(stats.latency);
+      const speed = rate < 1000 ? rate.toFixed(1) + " KB/s" : (rate / 1000).toFixed(2) + " MB/s";
+      const codec = mirrorNode || stats.h264 ? "H.264" : "JPEG";
+      const level = mirrorNode ? "" : audioOutputLevel();
+      setLabel(`${codec} · ${latency} ms · ↓ ${speed} · ${fps.toFixed(1)} FPS${level ? " · " + level : ""}`);
+      last = now;
+      bytes = stats.bytes;
+      count = current;
+    }, 1000);
+    return () => {
+      stats.debug = false;
+      controller.abort();
+      clearInterval(timer);
+      clearInterval(probe);
+    };
+  }, [canvasRef, mirrorNode]);
+
+  return <span className="video-stats" aria-label="视频传输统计">{label}</span>;
+}

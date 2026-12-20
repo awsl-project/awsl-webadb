@@ -606,6 +606,8 @@ export function createMeshAgent(options: {
       const outHeaders: Record<string, string> = {};
       const ct = res.headers.get("content-type");
       if (ct) outHeaders["content-type"] = ct;
+      const frame = res.headers.get("x-webadb-frame");
+      if (frame) outHeaders["x-webadb-frame"] = frame;
       const reply: TunnelHttpResponse = {
         type: "http-res",
         reqId: req.reqId,

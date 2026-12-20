@@ -1,3 +1,5 @@
+import { InspectStream } from "@yume-chan/stream-extra";
+import { videoStats } from "../lib/video-stats";
 import {
   useCallback,
   useEffect,
@@ -14,6 +16,7 @@ import {
   AndroidMotionEventButton,
   type AndroidMotionEventAction as AndroidMotionEventActionValue,
   ScrcpyPointerId,
+  type ScrcpyVideoStreamPacket,
 } from "@yume-chan/scrcpy";
 
 import type { AdbConnection, MirrorSession, MirrorViewport } from "../types";
@@ -42,6 +45,7 @@ export function useMirror(
   panelView: string,
   nodeId = LOCAL_NODE_ID,
   relayed = false,
+  obscured = false,
 ) {
   const [mirrorPending, setMirrorPending] = useState("");
   const [activeQuality, setActiveQuality] = useState<MirrorQuality | null>(null);
@@ -84,6 +88,8 @@ export function useMirror(
   const clipboardWriteWarningRef = useRef(false);
   const backgroundTimerRef = useRef(0);
   const resumeAfterBackgroundRef = useRef(false);
+  const obscuredRef = useRef(obscured);
+  obscuredRef.current = obscured;
 
   const activeMirrorViewport = mirrorViewport ?? DEFAULT_MIRROR_VIEWPORT;
   const mirrorQualityConfig = MIRROR_QUALITY_CONFIG[mirrorQuality];
@@ -259,6 +265,7 @@ export function useMirror(
             cleanup: true,
             maxSize: mirrorQualityConfig.maxSize,
             videoBitRate: mirrorQualityConfig.videoBitRate,
+            maxFps: mirrorQuality === "smooth" ? 24 : mirrorQuality === "balanced" ? 30 : 0,
           },
           { version: scrcpyServerVersion },
         );
@@ -297,7 +304,16 @@ export function useMirror(
         mirrorSessionRef.current = session;
         startClipboardAutosync(session);
 
+        const stats = videoStats(canvas);
+        const videoDecoder = decoder;
+        stats.rendered = () => videoDecoder.framesRendered;
+        stats.latency = undefined;
+        abortController.signal.addEventListener("abort", () => { stats.rendered = undefined; }, { once: true });
         void videoStream.stream
+          .pipeThrough(new InspectStream<ScrcpyVideoStreamPacket>((packet) => {
+            if (packet.type !== "session") stats.bytes += packet.data.byteLength;
+            return undefined;
+          }))
           .pipeTo(decoder.writable, {
             signal: abortController.signal,
           })
@@ -642,7 +658,7 @@ export function useMirror(
 
   useEffect(() => {
     const handleVisibilityChange = () => {
-      if (!document.hidden) {
+      if (!document.hidden && !obscured) {
         if (backgroundTimerRef.current) {
           window.clearTimeout(backgroundTimerRef.current);
           backgroundTimerRef.current = 0;
@@ -659,14 +675,14 @@ export function useMirror(
       }
       backgroundTimerRef.current = window.setTimeout(() => {
         backgroundTimerRef.current = 0;
-        if (!document.hidden || !mirrorSessionRef.current) {
+        if ((!document.hidden && !obscured) || !mirrorSessionRef.current) {
           return;
         }
         const stopping = stopMirrorSession();
         const generation = generationRef.current;
         void stopping.then(() => {
           if (generationRef.current !== generation) return;
-          if (document.hidden) {
+          if (document.hidden || obscuredRef.current) {
             resumeAfterBackgroundRef.current = true;
           } else if (canvasRef.current) {
             void startMirrorSession(canvasRef.current);
@@ -675,6 +691,7 @@ export function useMirror(
       }, 10_000);
     };
 
+    handleVisibilityChange();
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
@@ -683,7 +700,7 @@ export function useMirror(
         backgroundTimerRef.current = 0;
       }
     };
-  }, [startMirrorSession, stopMirrorSession]);
+  }, [startMirrorSession, stopMirrorSession, obscured, mirrorRunning]);
 
   useEffect(() => {
     void stopMirrorSession();

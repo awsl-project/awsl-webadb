@@ -234,13 +234,17 @@ export async function createFileCamera(
       return exchange(packet);
     };
     let sending = 0;
+    let lastFrame: Uint8Array | undefined;
     const sendFrame = async (bytes: Uint8Array) => {
       if (closed) throw new Error("摄像头会话已关闭");
       sending++;
       try {
-        const event = await exchange(framePacket(bytes));
+        const event = bytes === lastFrame && bytes.length
+          ? await command({ type: "repeatFrame" })
+          : await exchange(framePacket(bytes));
         if (event.type !== "frame" || !Number.isSafeInteger(event.frames))
           throw new Error("摄像头帧确认无效");
+        if (bytes.length) lastFrame = bytes;
         return event.frames!;
       } finally {
         sending--;
