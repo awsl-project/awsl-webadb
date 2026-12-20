@@ -216,7 +216,7 @@ public final class CameraServer implements AutoCloseable {
         return reader;
     }
 
-    private JSONObject encodeFrame(ImageReader reader, boolean original, String since) throws Exception {
+    private JSONObject encodeFrame(ImageReader reader, boolean original, String since, boolean tiled) throws Exception {
         JSONObject result = new JSONObject().put("type", "displayFrame");
         Preview previous = previews.get(reader);
         DisplayFrame current;
@@ -253,7 +253,18 @@ public final class CameraServer implements AutoCloseable {
                             current.frameId = previous.id;
                             return result.put("unchanged", true);
                         }
-                        if (bounds[2] * bounds[3] < w * h * 0.9) {
+                        PreviewDelta.Tiles tiles = tiled ? PreviewDelta.tiles(previous.pixels, next, w, bounds) : null;
+                        if (tiles != null) {
+                            region = Bitmap.createBitmap(tiles.width, tiles.height, Bitmap.Config.ARGB_8888);
+                            StringBuilder patch = new StringBuilder("t");
+                            int row = 0;
+                            for (int[] block : tiles.blocks) {
+                                region.setPixels(next, block[1] * w + block[0], w, 0, row, block[2], block[3]);
+                                row += (block[3] + 15) & ~15;
+                                for (int value : block) patch.append(',').append(value);
+                            }
+                            result.put("patch", patch.toString());
+                        } else if (bounds[2] * bounds[3] < w * h * 0.9) {
                             region = Bitmap.createBitmap(output, bounds[0], bounds[1], bounds[2], bounds[3]);
                             result.put("patch", bounds[0] + "," + bounds[1]);
                         }
@@ -550,7 +561,7 @@ public final class CameraServer implements AutoCloseable {
                     } else if (request.getString("type").equals("displayFrame")) {
                         ImageReader reader = displayReaders.get(request.getInt("displayId"));
                         if (reader == null) throw new IllegalArgumentException("应用显示已关闭");
-                        send(output, encodeFrame(reader, request.optBoolean("native"), request.optString("since")));
+                        send(output, encodeFrame(reader, request.optBoolean("native"), request.optString("since"), request.optBoolean("tiles")));
                     } else if (request.getString("type").equals("startMicrophone")) {
                         int id = request.optInt("displayId", 0);
                         VirtualDisplay target = id > 0 ? displays.get(id) : null;

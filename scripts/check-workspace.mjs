@@ -223,8 +223,17 @@ export async function checkWorkspace(url) {
           contentType: "text/event-stream",
           body: `data: ${JSON.stringify({ sessions: [session], cameras: [] })}\n\n`,
         }));
-        await page.route("**/api/app-sessions/scroll/screenshot?*", route =>
-          route.fulfill({ path: "public/favicon-32.png" }));
+        const frames = [];
+        await page.route("**/api/app-sessions/scroll/screenshot?*", route => {
+          const params = new URL(route.request().url()).searchParams;
+          const since = params.get("since");
+          frames.push(since);
+          if (frames.length > 4) return route.fulfill({ status: 204 });
+          const header = params.get("tiles") === "1" && since === "a"
+            ? "b,t,0,16,32,16,0,0,32,16"
+            : since === "b" ? "c,t,0,0,32,16,32,16,32,16" : "a";
+          return route.fulfill({ path: "public/favicon-32.png", headers: { "X-WebADB-Frame": header } });
+        });
         await page.route("**/api/app-sessions/scroll", route => route.fulfill({ json: session }));
         const actions = [];
         await page.route("**/api/app-sessions/scroll/action", route => {
@@ -238,6 +247,11 @@ export async function checkWorkspace(url) {
         await page.getByRole("switch", { name: "视频调试信息" }).click();
         await page.keyboard.press("Escape");
         await page.locator(".video-stats").filter({ hasText: "FPS" }).waitFor();
+        if (frames.length < 5)
+          await page.waitForResponse(response =>
+            response.url().includes("/api/app-sessions/scroll/screenshot?") && response.status() === 204);
+        assert.deepEqual(frames.slice(0, 5), ["0", "a", "b", "0", "a"],
+          "Render the tile strip, then request a full frame after an invalid tile");
         await click("等比最大化Beta");
         await page.waitForFunction(() => {
           const canvas = document.querySelector(".maximized canvas.live");
