@@ -18,6 +18,7 @@ export interface FileCameraSession {
   request: (value: object) => Promise<Record<string, unknown>>;
   displayId: number;
   camera: boolean;
+  configureCamera: (enabled: boolean, width: number, height: number) => Promise<void>;
   createDisplay: (width: number, height: number) => Promise<number>;
   releaseDisplay: (id: number) => Promise<void>;
   displayFrame: (id: number) => Promise<string>;
@@ -190,6 +191,7 @@ export async function createFileCamera(
         message?: string;
         displayId?: number;
         frames?: number;
+        enabled?: boolean;
         jpeg?: string;
         associationMac?: string;
       };
@@ -257,7 +259,16 @@ export async function createFileCamera(
       disconnected,
       request: command,
       displayId: ready.displayId!,
-      camera,
+      get camera() { return camera; },
+      configureCamera: async (enabled, width, height) => {
+        // The helper drops its decoded bitmap even if a replacement fails.
+        // A restored static source must resend the bytes before repeatFrame.
+        lastFrame = undefined;
+        const reply = await command({ type: "configureCamera", enabled, width, height });
+        if (reply.type !== "camera" || reply.enabled !== enabled)
+          throw new Error("摄像头状态确认无效");
+        camera = enabled;
+      },
       createDisplay: async (width, height) => {
         const event = await command({ type: "createDisplay", width, height });
         if (

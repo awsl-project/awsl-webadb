@@ -225,7 +225,7 @@ Use the microphone button in an independent app window and allow browser microph
 | `16:9` | 1280 × 720 |
 | `1:1` | 1280 × 1280 |
 
-Fixed ratios fit the source proportionally with centered black padding, without cropping or stretching. `--aspect` or the web ratio selection applies on the next start / switch. Dimension changes recreate the virtual camera and app displays; apps may need to reopen the camera. Restart streaming if a live source changes dimensions.
+Fixed ratios fit the source proportionally with centered black padding, without cropping or stretching. `--aspect` or the web ratio selection applies on the next start / switch. Starting, stopping or resizing the camera keeps open app windows on the same displays. A size change recreates the virtual cameras, so apps may need to reopen the camera. Restart streaming if a live source changes dimensions.
 
 Outputs taller than 1080 pixels also expose a proportional compatibility preview size for legacy camera APIs, including WeChat's scanner. Background frames and the original output dimensions stay unchanged; apps choose their preview size.
 

@@ -16,6 +16,14 @@ public final class CameraPreviewTest {
     }
 
     public static void main(String[] args) throws Exception {
+        CameraServer.checkCameraSize(960, 1280);
+        CameraServer.checkCameraSize(1280, 960);
+        for (int[] size : new int[][] {{1, 720}, {960, 0}, {960, 721}, {1282, 720}, {960, 1282}}) {
+            try {
+                CameraServer.checkCameraSize(size[0], size[1]);
+                throw new AssertionError("Invalid camera size accepted: " + Arrays.toString(size));
+            } catch (IllegalArgumentException expected) {}
+        }
         expect(960, 1280, new int[] { 810, 1080 });
         expect(720, 1280, new int[] { 606, 1080 });
         expect(1280, 1280, new int[] { 1080, 1080 });
@@ -46,6 +54,6 @@ public final class CameraPreviewTest {
         changed[changed.length - 1] = 1;
         if (!Arrays.equals(PreviewDelta.bounds(base, changed, 37), new int[]{16, 16, 21, 34}))
             throw new AssertionError("Partial edge block");
-        System.out.println("Camera preview and microphone compatibility: 15 cases passed");
+        System.out.println("Camera dimensions, preview and microphone compatibility checks passed");
     }
 }
