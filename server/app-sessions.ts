@@ -71,7 +71,7 @@ export function installAppSessions(
     string,
     { source: CameraUrlSource; cleanup: () => Promise<void> }
   >();
-  const stopSource = async (transportId: string) => {
+  const disposeMediaSource = async (transportId: string) => {
     const active = sources.get(transportId);
     sources.delete(transportId);
     if (!active) return;
@@ -140,7 +140,7 @@ export function installAppSessions(
     cameras.set(transportId, state);
     return state;
   };
-  const disableCamera = async (transportId: string) => {
+  const stopSource = async (transportId: string) => {
     // Invalidate the preview before awaiting fallible decoder/file cleanup.
     // Keep the error and last negotiated size for the next status read.
     const camera = cameraFor(transportId);
@@ -154,7 +154,12 @@ export function installAppSessions(
     camera.lastFrameAt = 0;
     camera.lastSeen = 0;
     try {
-      await stopSource(transportId);
+      await disposeMediaSource(transportId);
+    } catch (error) {
+      // A failed rollback may have opened a helper without any displays.
+      if (![...sessions.values()].some((s) => s.transportId === transportId))
+        await closeDevice(transportId);
+      throw error;
     } finally {
       emit();
     }
@@ -193,7 +198,7 @@ export function installAppSessions(
             enqueue(transportId, async () => {
               if (devices.get(transportId) !== pending) return;
               try {
-                await disableCamera(transportId);
+                await stopSource(transportId);
               } finally {
                 for (const session of [...sessions.values()])
                   if (session.transportId === transportId)
@@ -246,6 +251,10 @@ export function installAppSessions(
       const token = await current.video?.catch(() => undefined);
       if (token) await current.adb.rm(videoServerPath(token), { force: true }).catch(() => undefined);
       await current.helper.close();
+    } catch (error) {
+      const camera = cameraFor(transportId);
+      if (!camera.enabled && camera.producerId) await stopSource(transportId);
+      throw error;
     } finally {
       await current.adb.close().catch(() => undefined);
     }
@@ -552,7 +561,7 @@ export function installAppSessions(
       camera.width === size.width &&
       camera.height === size.height
     ) {
-      if (!enabled) await disableCamera(transportId);
+      if (!enabled) await stopSource(transportId);
       return;
     }
     const open = [...sessions.values()].filter(
@@ -569,8 +578,8 @@ export function installAppSessions(
         await previous.helper
           .releaseDisplay(item.displayId)
           .catch(() => undefined);
+    await closeDevice(transportId);
     try {
-      await closeDevice(transportId);
       if (enabled || open.length) {
         const current = await device(transportId);
         for (const item of open) await createDisplay(item, current);
@@ -586,18 +595,15 @@ export function installAppSessions(
         }
       } catch {
         for (const item of open) sessions.delete(item.id);
+        camera.enabled = false;
         camera.error = "摄像头恢复失败，请重新推流";
-        try {
-          await disableCamera(transportId);
-        } finally {
-          await closeDevice(transportId);
-        }
-        throw error;
+        await stopSource(transportId);
+        await closeDevice(transportId);
       }
       emit();
       throw error;
     }
-    if (!enabled) await disableCamera(transportId);
+    if (!enabled) await stopSource(transportId);
     else emit();
   };
 
@@ -620,7 +626,7 @@ export function installAppSessions(
     cleanup: () => Promise<void>,
   ) => {
     await setCamera(transportId, true, source);
-    await stopSource(transportId);
+    await disposeMediaSource(transportId);
     const camera = cameraFor(transportId);
     camera.aspect = source.aspect;
     camera.preview = undefined;
@@ -866,7 +872,7 @@ export function installAppSessions(
           req.body.sourceHeight,
         );
         await setCamera(transportId, true, size);
-        await stopSource(transportId);
+        await disposeMediaSource(transportId);
         camera.aspect = aspect;
         camera.frames = 0;
         camera.lastFrameAt = 0;
@@ -1309,7 +1315,7 @@ export function installAppSessions(
         await actionQueue.drain(id);
         await enqueue(id, async () => {
           try {
-            await disableCamera(id);
+            await stopSource(id);
           } finally {
             for (const session of [...sessions.values()])
               if (session.transportId === id) await closeSession(session.id);

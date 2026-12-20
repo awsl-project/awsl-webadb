@@ -15,6 +15,7 @@ async function fixture(
     closeDelay = 0;
   const closed: string[] = [];
   const disconnects: (() => void)[] = [];
+  let failHelperClose = false;
   const commands: string[][] = [];
   const pushed: string[] = [], removed: string[] = [];
   const requests: { type: string; displayId?: number }[] = [];
@@ -65,6 +66,7 @@ async function fixture(
           await Bun.sleep(closeDelay);
           closed.push(adb.id);
           disconnect();
+          if (failHelperClose) throw new Error("simulated helper close failure");
         },
         createDisplay: async () => ++displayId,
         releaseDisplay: async () => {},
@@ -167,6 +169,7 @@ async function fixture(
     touches,
     closed,
     disconnects,
+    failHelperClose: () => { failHelperClose = true; },
     pushed,
     removed,
     commands,
@@ -360,7 +363,7 @@ test("failed stop restores the active source when an open app requires helper re
   }
 });
 
-for (const cause of ["rollback", "source close", "disconnect"]) {
+for (const cause of ["rollback", "source close", "helper close", "disconnect"]) {
   test(`camera forgets its last preview after failed ${cause}`, async () => {
     const f = await fixture();
     const path = "/api/system-camera?transportId=1";
@@ -377,6 +380,9 @@ for (const cause of ["rollback", "source close", "disconnect"]) {
         f.fail(2);
         expect((await f.camera("B", "16:9")).status).toBe(400);
         expect((await f.state()).cameras[0].error).toContain("恢复失败");
+      } else if (cause === "helper close") {
+        f.failHelperClose();
+        expect((await f.request(path, "DELETE")).status).toBe(400);
       } else {
         const close = f.sources[0].close;
         f.sources[0].close = async () => {
