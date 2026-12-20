@@ -113,7 +113,7 @@
   border-radius: 8px;
   background: rgb(18 21 28 / 80%);
   color: #f4f6fb;
-  font: 11px/1.4 ui-monospace, monospace;
+  font: clamp(10px, 3.5cqw, 11px)/1.4 ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }

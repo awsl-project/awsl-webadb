@@ -194,7 +194,7 @@ On iOS 27, if the status bar still blurs the toolbar after a server upgrade, rem
 | Status and control | Device details, battery and charging status; navigation, volume, media, power / wake / sleep, notifications, quick settings and device PNG screenshots |
 | App windows | Android users / cloned apps, independent favorites and running state, app catalog, independent displays, orientation and resolution changes, touch / drag / wheel / keyboard input |
 | Window layout | Drag a proportionally maximized window along the available space. Resizable apps can also fill the workspace and return to their original size. |
-| Video | Skip unchanged frames, send JPEG patches and switch to H.264 for sustained traffic when supported. Turn on video diagnostics in the top-right device menu to see each window’s codec, latency, receive rate and FPS, including fullscreen mirroring. |
+| Video | Skip unchanged frames, pack scattered changes into a single tiled JPEG, use a single rectangle for local updates and switch to H.264 for sustained traffic when supported. Turn on video diagnostics in the top-right device menu to see each window’s codec, latency, receive rate and FPS, including fullscreen mirroring. |
 | Page inspection | Per-app JPEG screenshots, XML / JSON accessibility elements, element selection and clicks, coordinate input; shared web / CLI sessions |
 | Screen mirroring | View and control the phone's main screen with scrcpy 4.1; quality controls, in-page fullscreen, and proportional portrait / landscape fitting; fullscreen hides the titlebar and sidebar, keeping only an exit button |
 | File management | Directory navigation, search, sorting, upload / download progress and overwrite confirmation; streaming downloads in supported browsers |

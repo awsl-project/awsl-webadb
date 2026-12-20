@@ -4,6 +4,7 @@ export interface VideoStats {
   latency?: number;
   debug?: boolean;
   h264?: boolean;
+  tiles?: number;
   rendered?: () => number;
 }
 

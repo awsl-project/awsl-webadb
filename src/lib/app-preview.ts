@@ -39,19 +39,36 @@ export class AppPreview {
     this.next = 0;
   }
 
-  private draw(image: ImageBitmap | VideoFrame, x?: number, y?: number) {
+  private draw(image: ImageBitmap | VideoFrame, patch: string[] = []) {
     const width = "width" in image ? image.width : image.displayWidth;
     const height = "height" in image ? image.height : image.displayHeight;
     const canvas = this.canvas;
-    if (x === undefined || y === undefined) {
-      if (canvas.width !== width) canvas.width = width;
-      if (canvas.height !== height) canvas.height = height;
-    } else if (this.frame === "0" || x + width > canvas.width || y + height > canvas.height) {
-      throw new Error("画面区域无效");
-    }
     const context = canvas.getContext("2d", { alpha: false });
     if (!context || context.isContextLost()) throw new Error("画布不可用");
-    context.drawImage(image, x ?? 0, y ?? 0);
+    if (patch.length && this.frame === "0") throw new Error("缺少画面基准帧");
+    if (patch[0] === "t") {
+      const blocks: [number, number, number, number, number][] = [];
+      let row = 0;
+      for (let i = 1; i < patch.length; i += 4) {
+        const x = +patch[i], y = +patch[i + 1], w = +patch[i + 2], h = +patch[i + 3];
+        if (!w || !h || w > width || h > 64 || x + w > canvas.width || y + h > canvas.height)
+          throw new Error("画面分块无效");
+        blocks.push([row, x, y, w, h]);
+        row += (h + 15) & ~15;
+      }
+      if (width > 64 || row !== height) throw new Error("画面分块尺寸无效");
+      for (const [offset, x, y, w, h] of blocks)
+        context.drawImage(image, 0, offset, w, h, x, y, w, h);
+    } else if (patch.length) {
+      const [x, y] = patch.map(Number);
+      if (x + width > canvas.width || y + height > canvas.height) throw new Error("画面区域无效");
+      context.drawImage(image, x, y);
+    } else {
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      context.drawImage(image, 0, 0);
+    }
+    this.stats.tiles = patch[0] === "t" ? (patch.length - 1) / 4 : 0;
     this.stats.frames++;
   }
 
@@ -110,7 +127,8 @@ export class AppPreview {
     const warm = time < this.warmUntil;
     if (this.samples.length < (warm ? 5 : 8)) return;
     const bytes = this.samples.reduce((total, sample) => total + sample.size, 0);
-    if (bytes >= (warm ? 180_000 : 260_000)) void this.startVideo();
+    const sustained = this.samples.length >= 12 && bytes >= 160_000;
+    if (sustained || bytes >= (warm ? 180_000 : 260_000)) void this.startVideo();
   }
 
   async read() {
@@ -127,7 +145,7 @@ export class AppPreview {
         return;
       }
       const since = this.frame;
-      const response = await nodeFetch(this.nodeId, this.path + "/screenshot?preview=1&since=" + since,
+      const response = await nodeFetch(this.nodeId, this.path + "/screenshot?preview=1&tiles=1&since=" + since,
         { cache: "no-store", signal });
       if (!response.ok) throw new Error((await response.json()).message || "画面读取失败");
       if (response.status === 204) {
@@ -144,10 +162,10 @@ export class AppPreview {
       try {
         if (signal.aborted || this.playing || this.frame !== since || !this.canvas.isConnected) return;
         const header = response.headers.get("x-webadb-frame") ?? "0";
-        if (!/^[0-9a-f]{1,16}(,\d{1,4},\d{1,4})?$/.test(header))
+        if (!/^[0-9a-f]{1,16}(?:,\d{1,4},\d{1,4}|,t(?:(?:,\d{1,4}){4}){1,64})?$/.test(header))
           throw new Error("画面帧信息无效");
-        const [frame, x, y] = header.split(",");
-        this.draw(bitmap, x === undefined ? undefined : +x, y === undefined ? undefined : +y);
+        const [frame, ...patch] = header.split(",");
+        this.draw(bitmap, patch);
         this.frame = frame;
         this.idle = 0;
       } finally {

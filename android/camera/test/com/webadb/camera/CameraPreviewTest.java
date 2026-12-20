@@ -54,6 +54,23 @@ public final class CameraPreviewTest {
         changed[changed.length - 1] = 1;
         if (!Arrays.equals(PreviewDelta.bounds(base, changed, 37), new int[]{16, 16, 21, 34}))
             throw new AssertionError("Partial edge block");
+        int[] original = new int[149 * 145], sparse = original.clone();
+        sparse[16 * 149 + 16] = 1;
+        sparse[sparse.length - 1] = 1;
+        int[] box = PreviewDelta.bounds(original, sparse, 149);
+        PreviewDelta.Tiles tiles = PreviewDelta.tiles(original, sparse, 149, box);
+        if (tiles == null || tiles.width != 16 || tiles.height != 32 || tiles.blocks.size() != 2
+                || !Arrays.equals(tiles.blocks.get(0), new int[]{16, 16, 16, 16})
+                || !Arrays.equals(tiles.blocks.get(1), new int[]{144, 144, 5, 1}))
+            throw new AssertionError("Sparse tiles and edge padding");
+        Arrays.fill(sparse, 1);
+        if (PreviewDelta.tiles(original, sparse, 149, PreviewDelta.bounds(original, sparse, 149)) != null)
+            throw new AssertionError("Dense changes should use the original rectangle");
+        int[] blank = new int[576 * 576], scattered = blank.clone();
+        for (int y = 0; y < 576; y += 64)
+            for (int x = 0; x < 576; x += 64) scattered[y * 576 + x] = 1;
+        if (PreviewDelta.tiles(blank, scattered, 576, PreviewDelta.bounds(blank, scattered, 576)) != null)
+            throw new AssertionError("Bound the number of canvas draws");
         System.out.println("Camera dimensions, preview and microphone compatibility checks passed");
     }
 }

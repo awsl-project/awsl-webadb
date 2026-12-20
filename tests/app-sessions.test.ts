@@ -81,10 +81,12 @@ async function fixture(
           maybeFail();
           frames = 0;
         },
-        request: async (command: { type: string; displayId?: number; since?: string }) => {
+        request: async (command: { type: string; displayId?: number; since?: string; tiles?: boolean }) => {
           requests.push(command);
           if (failRestore && command.type === "imePolicy")
             throw new Error("simulated display restore failure");
+          if (command.tiles && command.since === "a")
+            return { jpeg: "/9j/2Q==", frame: "b", patch: "t,16,32,16,16,640,512,16,16" };
           if (command.since === "b") return { unchanged: true };
           return {
             jpeg: "/9j/2Q==",
@@ -547,6 +549,9 @@ test("incremental previews skip idle frames and never affect full screenshots", 
     const preview = (since: string) => f.request(path + "?preview=1&since=" + since);
     expect((await preview("0")).headers.get("x-webadb-frame")).toBe("a");
     expect((await preview("a")).headers.get("x-webadb-frame")).toBe("b,16,32");
+    const tiled = await preview("a&tiles=1");
+    expect(tiled.headers.get("x-webadb-frame")).toBe("b,t,16,32,16,16,640,512,16,16");
+    expect(tiled.headers.get("content-type")).toContain("image/jpeg");
     expect((await preview("b")).status).toBe(204);
     const full = await f.request(path + "?since=b");
     expect(full.status).toBe(200);

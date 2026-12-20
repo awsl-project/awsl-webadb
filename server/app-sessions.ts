@@ -1061,7 +1061,8 @@ export function installAppSessions(
         const since = preview && typeof req.query.since === "string" && /^[0-9a-f]{1,16}$/.test(req.query.since)
           ? req.query.since : undefined;
         const revision = session.revision;
-        const key = `${session.id}:${revision}:${since ?? ""}`;
+        const tiles = !!since && req.query.tiles === "1";
+        const key = `${session.id}:${revision}:${since ?? ""}:${tiles}`;
         const readFrame = () => enqueue(session.transportId, async () => {
           if (sessions.get(session.id) !== session || session.revision !== revision)
             throw new Error("应用会话已变更");
@@ -1070,6 +1071,7 @@ export function installAppSessions(
             displayId: session.displayId,
             native: !preview,
             since,
+            tiles,
           });
         });
         let jpeg = "";

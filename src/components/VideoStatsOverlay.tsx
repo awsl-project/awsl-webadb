@@ -41,7 +41,7 @@ export function VideoStatsOverlay({ canvasRef, mirrorNode }: {
       const fps = Math.max(0, (current - count) / elapsed);
       const latency = stats.latency === undefined ? "—" : Math.round(stats.latency);
       const speed = rate < 1000 ? rate.toFixed(1) + " KB/s" : (rate / 1000).toFixed(2) + " MB/s";
-      const codec = mirrorNode || stats.h264 ? "H.264" : "JPEG";
+      const codec = mirrorNode || stats.h264 ? "H.264" : stats.tiles ? `JPEG ${stats.tiles}块` : "JPEG";
       const level = mirrorNode ? "" : audioOutputLevel();
       setLabel(`${codec} · ${latency} ms · ↓ ${speed} · ${fps.toFixed(1)} FPS${level ? " · " + level : ""}`);
       last = now;
