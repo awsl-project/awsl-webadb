@@ -14,6 +14,7 @@ async function fixture(
     displayId = 0,
     closeDelay = 0;
   const closed: string[] = [];
+  const disconnects: (() => void)[] = [];
   const commands: string[][] = [];
   const pushed: string[] = [], removed: string[] = [];
   const requests: { type: string; displayId?: number }[] = [];
@@ -58,6 +59,7 @@ async function fixture(
       return {
         disconnected: new Promise<void>((resolve) => {
           disconnect = resolve;
+          disconnects.push(resolve);
         }),
         close: async () => {
           await Bun.sleep(closeDelay);
@@ -164,6 +166,7 @@ async function fixture(
     sources,
     touches,
     closed,
+    disconnects,
     pushed,
     removed,
     commands,
@@ -357,18 +360,50 @@ test("failed stop restores the active source when an open app requires helper re
   }
 });
 
-test("failed replacement and rollback disable camera and clean both sources", async () => {
-  const f = await fixture();
-  try {
-    await f.camera("A");
-    f.fail(2);
-    expect((await f.camera("B", "16:9")).status).toBe(400);
-    expect((await f.state()).cameras[0].enabled).toBe(false);
-    expect(f.sources.every((source) => source.closed)).toBe(true);
-  } finally {
-    await f.cleanup();
-  }
-});
+for (const cause of ["rollback", "source close", "disconnect"]) {
+  test(`camera forgets its last preview after failed ${cause}`, async () => {
+    const f = await fixture();
+    const path = "/api/system-camera?transportId=1";
+    const preview = () => f.request("/api/system-camera/frame?transportId=1");
+    try {
+      expect((await f.camera("A")).ok).toBe(true);
+      for (let n = 0; n < 100 && !(await f.state()).cameras[0].frames; n++)
+        await Bun.sleep(5);
+      expect((await preview()).status).toBe(200);
+      await f.request("/api/system-camera/pause", "POST", {
+        transportId: "1", paused: true,
+      });
+      if (cause === "rollback") {
+        f.fail(2);
+        expect((await f.camera("B", "16:9")).status).toBe(400);
+        expect((await f.state()).cameras[0].error).toContain("恢复失败");
+      } else {
+        const close = f.sources[0].close;
+        f.sources[0].close = async () => {
+          await close();
+          throw new Error("simulated source close failure");
+        };
+        if (cause === "disconnect") {
+          f.disconnects[0]();
+          for (let n = 0; n < 100 && !f.closed.length; n++) await Bun.sleep(5);
+          expect(f.closed).toEqual(["1"]);
+        } else {
+          expect((await f.request(path, "DELETE")).status).toBe(400);
+        }
+      }
+      expect(f.sources.every((source) => source.closed)).toBe(true);
+      expect((await f.state()).cameras[0]).toMatchObject({
+        enabled: false, paused: false, producerId: "", sourceName: "",
+        sourceKind: "", frames: 0, lastFrameAt: 0,
+      });
+      expect((await preview()).status).toBe(204);
+      expect((await f.request(path, "DELETE")).ok).toBe(true);
+      expect((await preview()).status).toBe(204);
+    } finally {
+      await f.cleanup();
+    }
+  });
+}
 
 test("incremental previews skip idle frames and never affect full screenshots", async () => {
   const f = await fixture();
