@@ -21,6 +21,14 @@ async function fixture(
   const pushed: string[] = [], removed: string[] = [];
   const requests: { type: string; displayId?: number }[] = [];
   const touches: { id: string; action: number; displayId: number }[] = [];
+  const cameraChanges: [boolean, number, number][] = [];
+  const released: number[] = [];
+  const maybeFail = () => {
+    if (failures > 0) {
+      failures--;
+      throw new Error("simulated helper failure");
+    }
+  };
   const sources: (CameraUrlSource & { closed: boolean })[] = [];
   const client = {
     getDevices: async () =>
@@ -52,10 +60,7 @@ async function fixture(
   };
   const dependencies = {
     createFileCamera: async (adb: { id: string }) => {
-      if (failures > 0) {
-        failures--;
-        throw new Error("simulated helper failure");
-      }
+      maybeFail();
       let disconnect!: () => void,
         frames = 0;
       return {
@@ -70,7 +75,12 @@ async function fixture(
           if (failHelperClose) throw new Error("simulated helper close failure");
         },
         createDisplay: async () => ++displayId,
-        releaseDisplay: async () => {},
+        releaseDisplay: async (id: number) => { released.push(id); },
+        configureCamera: async (enabled: boolean, width: number, height: number) => {
+          cameraChanges.push([enabled, width, height]);
+          maybeFail();
+          frames = 0;
+        },
         request: async (command: { type: string; displayId?: number; since?: string }) => {
           requests.push(command);
           if (failRestore && command.type === "imePolicy")
@@ -181,6 +191,8 @@ async function fixture(
     removed,
     commands,
     requests,
+    released,
+    cameraChanges,
     url,
     dispose,
     cleanup,
@@ -352,16 +364,97 @@ test("camera replacement failure restores the old live source and pause control"
   }
 });
 
-test("failed stop restores the active source when an open app requires helper recreation", async () => {
+test("camera changes preserve both displays, app state and touch targets", async () => {
   const f = await fixture();
   try {
-    await f.open("1");
+    const a = await f.open("1");
+    const b = await (await f.request("/api/app-sessions", "POST", {
+      transportId: "1", packageName: "com.example.app", userId: 999,
+    })).json();
+    const before = (await f.state()).sessions;
+    const launches = f.commands.length;
+    expect((await f.camera("A")).ok).toBe(true);
+    expect((await f.camera("B")).ok).toBe(true);
+    expect((await f.camera("C", "16:9")).ok).toBe(true);
+    expect((await f.request("/api/system-camera?transportId=1", "DELETE")).ok).toBe(true);
+    expect((await f.camera("D")).ok).toBe(true);
+    expect(f.cameraChanges).toEqual([
+      [true, 960, 1280], [true, 1280, 720], [false, 1280, 720], [true, 960, 1280],
+    ]);
+    expect((await f.state()).sessions).toEqual(before);
+    expect(f.commands).toHaveLength(launches);
+    expect(f.closed).toEqual([]);
+    expect(f.released).toEqual([]);
+    for (const session of [a, b]) {
+      expect((await f.request(`/api/app-sessions/${session.id}/action`, "POST", {
+        type: "tap", x: 20, y: 10,
+      })).ok).toBe(true);
+      expect(f.touches.at(-1)?.displayId).toBe(session.displayId);
+    }
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("restoring a paused camera replays its last frame without resuming it", async () => {
+  const f = await fixture();
+  try {
+    const app = await f.open("1");
+    await f.camera("A");
+    for (let n = 0; n < 100 && !(await f.state()).cameras[0].frames; n++)
+      await Bun.sleep(5);
+    const paused = await (await f.request("/api/system-camera/pause", "POST", {
+      transportId: "1", paused: true,
+    })).json();
+    expect(paused.frames).toBeGreaterThan(0);
+    f.fail(1);
+    expect((await f.camera("B", "16:9")).status).toBe(400);
+    const state = await f.state();
+    expect(state.cameras[0]).toMatchObject({
+      producerId: paused.producerId, paused: true, frames: 1,
+      enabled: true, width: 960, height: 1280,
+    });
+    expect(f.cameraChanges.slice(-2)).toEqual([[true, 1280, 720], [true, 960, 1280]]);
+    expect(state.sessions).toEqual([app]);
+    expect(f.closed).toEqual([]);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("failed camera reconfiguration and rollback leave the app usable", async () => {
+  const f = await fixture();
+  try {
+    await f.camera("A");
+    const app = await f.open("1");
+    f.fail(2);
+    expect((await f.camera("B", "16:9")).status).toBe(400);
+    const state = await f.state();
+    expect(state.cameras[0].enabled).toBe(false);
+    expect(state.sessions).toEqual([app]);
+    expect(f.released).toEqual([]);
+    expect(f.closed).toEqual([]);
+    expect(f.sources.every((s) => s.closed)).toBe(true);
+    expect((await f.request(`/api/app-sessions/${app.id}/screenshot`)).ok).toBe(true);
+    expect((await f.camera("C")).ok).toBe(true);
+    expect((await f.state()).sessions).toEqual([app]);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("failed camera stop restores the active source in the same display", async () => {
+  const f = await fixture();
+  try {
+    const app = await f.open("1");
     await f.camera("A");
     f.fail(1);
     expect(
       (await f.request("/api/system-camera?transportId=1", "DELETE")).status,
     ).toBe(400);
     expect(f.sources[0].closed).toBe(false);
+    expect((await f.state()).sessions).toEqual([app]);
+    expect(f.released).toEqual([]);
     const before = (await f.state()).cameras[0].lastFrameAt;
     await Bun.sleep(70);
     expect((await f.state()).cameras[0].lastFrameAt).toBeGreaterThan(before);

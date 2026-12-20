@@ -65,8 +65,10 @@ public final class CameraServer implements AutoCloseable {
     private MicrophoneInput microphone;
     private int microphoneDisplayId;
     private int recordingSessionId;
-    private final int cameraWidth;
-    private final int cameraHeight;
+    private int cameraWidth;
+    private int cameraHeight;
+    private boolean cameraSupported;
+    private int cameraGeneration;
     private String associationMac;
     private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
 
@@ -118,7 +120,8 @@ public final class CameraServer implements AutoCloseable {
         VirtualDeviceParams.Builder builder = new VirtualDeviceParams.Builder()
                 .setName("WebADB File Camera")
                 .setLockState(VirtualDeviceParams.LOCK_STATE_ALWAYS_UNLOCKED);
-        if (capabilities.optBoolean("virtualCameraApi")) {
+        cameraSupported = capabilities.optBoolean("virtualCameraApi");
+        if (cameraSupported) {
             builder.setDevicePolicy(VirtualDeviceParams.POLICY_TYPE_CAMERA,
                     VirtualDeviceParams.DEVICE_POLICY_CUSTOM);
         }
@@ -138,10 +141,7 @@ public final class CameraServer implements AutoCloseable {
         }
         device = context.getSystemService(VirtualDeviceManager.class)
                 .createVirtualDevice(associationId, builder.build());
-        if (withCamera) {
-            back = createCamera("WebADB back", CameraMetadata.LENS_FACING_BACK);
-            front = createCamera("WebADB front", CameraMetadata.LENS_FACING_FRONT);
-        }
+        if (withCamera) configureCamera(true, cameraWidth, cameraHeight);
         display = createDisplay(width, height);
         wakeUpIfSupported();
         return new JSONObject().put("type", "ready")
@@ -323,6 +323,52 @@ public final class CameraServer implements AutoCloseable {
         return new int[] { previewWidth, 1080 };
     }
 
+    static void checkCameraSize(int width, int height) {
+        if (width < 2 || height < 2 || width > 1280 || height > 1280
+                || width % 2 != 0 || height % 2 != 0)
+            throw new IllegalArgumentException("摄像头尺寸无效");
+    }
+
+    private void configureCamera(boolean enabled, int width, int height) {
+        checkCameraSize(width, height);
+        if (enabled && !cameraSupported)
+            throw new UnsupportedOperationException("系统缺少虚拟摄像头接口");
+        if (enabled && back != null && front != null && width == cameraWidth && height == cameraHeight) return;
+        releaseCameras();
+        if (!enabled) {
+            revokeCameraPermissions();
+            return;
+        }
+        cameraWidth = width;
+        cameraHeight = height;
+        try {
+            back = createCamera("WebADB back", CameraMetadata.LENS_FACING_BACK);
+            front = createCamera("WebADB front", CameraMetadata.LENS_FACING_FRONT);
+        } catch (RuntimeException | LinkageError error) {
+            releaseCameras();
+            throw new IllegalStateException("创建虚拟摄像头失败", error);
+        }
+    }
+
+    private void releaseCameras() {
+        // Retire callbacks before unregistering. Do not hold the callback
+        // monitor across Binder calls, which can wait for a stream to close.
+        synchronized (this) {
+            cameraGeneration++;
+            for (Surface surface : surfaces.values()) surface.release();
+            surfaces.clear();
+            if (frame != null) { frame.recycle(); frame = null; }
+        }
+        VirtualCamera oldFront = front;
+        VirtualCamera oldBack = back;
+        front = back = null;
+        try {
+            if (oldFront != null) oldFront.close();
+        } finally {
+            if (oldBack != null) oldBack.close();
+        }
+    }
+
     private VirtualCamera createCamera(String name, int facing) {
         VirtualCameraConfig.Builder builder = new VirtualCameraConfig.Builder(name)
                 .addStreamConfig(cameraWidth, cameraHeight, PixelFormat.RGBA_8888, 30);
@@ -336,12 +382,14 @@ public final class CameraServer implements AutoCloseable {
     }
 
     private final class CameraStreams implements VirtualCameraCallback {
+        private final int generation = cameraGeneration;
         private final String name;
         CameraStreams(String name) { this.name = name; }
         private String key(int id) { return name + ":" + id; }
 
         @Override public void onStreamConfigured(int id, Surface surface, int width, int height, int format) {
             synchronized (CameraServer.this) {
+                if (generation != cameraGeneration) { surface.release(); return; }
                 Surface old = surfaces.put(key(id), surface);
                 if (old != null) old.release();
                 draw(surface);
@@ -349,12 +397,14 @@ public final class CameraServer implements AutoCloseable {
         }
         @Override public void onProcessCaptureRequest(int id, long frameId) {
             synchronized (CameraServer.this) {
+                if (generation != cameraGeneration) return;
                 Surface surface = surfaces.get(key(id));
                 if (surface != null) draw(surface);
             }
         }
         @Override public void onStreamClosed(int id) {
             synchronized (CameraServer.this) {
+                if (generation != cameraGeneration) return;
                 Surface surface = surfaces.remove(key(id));
                 if (surface != null) surface.release();
             }
@@ -470,7 +520,11 @@ public final class CameraServer implements AutoCloseable {
                     input.readFully(commandBytes);
                     try {
                     JSONObject request = new JSONObject(new String(commandBytes, StandardCharsets.UTF_8));
-                    if (request.getString("type").equals("repeatFrame")) {
+                    if (request.getString("type").equals("configureCamera")) {
+                        configureCamera(request.getBoolean("enabled"), request.getInt("width"), request.getInt("height"));
+                        frames = 0;
+                        send(output, new JSONObject().put("type", "camera").put("enabled", back != null));
+                    } else if (request.getString("type").equals("repeatFrame")) {
                         synchronized (this) {
                             if (frame == null) throw new IllegalStateException("尚无可重复的摄像头帧");
                             for (Surface surface : surfaces.values()) draw(surface);
@@ -583,7 +637,7 @@ public final class CameraServer implements AutoCloseable {
                 if (length < 0 || length > MAX_FRAME) throw new IllegalArgumentException("输入帧长度无效");
                 byte[] bytes = new byte[length];
                 input.readFully(bytes);
-                if (withCamera && length > 0) { acceptFrame(bytes); frames++; }
+                if (back != null && length > 0) { acceptFrame(bytes); frames++; }
                 send(output, new JSONObject().put("type", "frame").put("frames", frames));
             }
         } catch (Throwable error) {
@@ -592,10 +646,7 @@ public final class CameraServer implements AutoCloseable {
         }
     }
 
-    @Override public void close() {
-        if (!closed.compareAndSet(false, true)) return;
-        try { stopMicrophone(); } catch (RuntimeException ignored) {}
-        automation.close();
+    private void revokeCameraPermissions() {
         if (device != null && device.getDeviceId() > 0) {
             for (String packageName : cameraPermissions) {
                 try { device.createContext().getPackageManager().revokeRuntimePermission(packageName,
@@ -604,6 +655,13 @@ public final class CameraServer implements AutoCloseable {
             }
         }
         cameraPermissions.clear();
+    }
+
+    @Override public void close() {
+        if (!closed.compareAndSet(false, true)) return;
+        try { stopMicrophone(); } catch (RuntimeException ignored) {}
+        automation.close();
+        revokeCameraPermissions();
         for (android.hardware.input.VirtualTouchscreen touchscreen : touchscreens.values()) {
             try { touchscreen.close(); } catch (RuntimeException ignored) {}
         }
@@ -615,14 +673,8 @@ public final class CameraServer implements AutoCloseable {
         for (ImageReader reader : displayReaders.values()) discardReader(reader);
         displayReaders.clear();
         displayThread.quitSafely();
-        if (front != null) { try { front.close(); } catch (RuntimeException ignored) {} }
-        if (back != null) { try { back.close(); } catch (RuntimeException ignored) {} }
+        try { releaseCameras(); } catch (RuntimeException ignored) {}
         if (device != null) { try { device.close(); } catch (RuntimeException ignored) {} }
-        synchronized (this) {
-            for (Surface surface : surfaces.values()) surface.release();
-            surfaces.clear();
-            if (frame != null) { frame.recycle(); frame = null; }
-        }
         if (associationMac != null) {
             try { command("cmd", "companiondevice", "disassociate", "0", "com.android.shell", associationMac); }
             catch (Exception error) { System.err.println("Association cleanup: " + error); }
@@ -639,9 +691,7 @@ public final class CameraServer implements AutoCloseable {
         int height = Integer.parseInt(args[2]);
         int cameraWidth = args.length == 6 ? Integer.parseInt(args[4]) : 960;
         int cameraHeight = args.length == 6 ? Integer.parseInt(args[5]) : 1280;
-        if (cameraWidth < 2 || cameraHeight < 2 || cameraWidth > 1280 || cameraHeight > 1280
-                || cameraWidth % 2 != 0 || cameraHeight % 2 != 0)
-            throw new IllegalArgumentException("摄像头尺寸无效");
+        checkCameraSize(cameraWidth, cameraHeight);
         if (width < 320 || height < 320 || width > 2560 || height > 2560) {
             throw new IllegalArgumentException("应用显示尺寸无效");
         }

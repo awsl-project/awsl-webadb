@@ -566,35 +566,41 @@ export function installAppSessions(
     const open = [...sessions.values()].filter(
       (item) => item.transportId === transportId,
     );
+    // A live helper owns the displays, touchscreens and microphone together.
+    // Only replace the helper when there are no app windows to preserve.
+    const apply = async (active: boolean, width: number, height: number) => {
+      if (open.length) {
+        const current = await devices.get(transportId);
+        if (!current) throw new Error("应用窗口已断开");
+        await current.helper.configureCamera(active, width, height);
+        if (active && open.some((item) => item.cameraTest))
+          await current.helper.request({
+            type: "authorizeCamera",
+            packageName: "com.android.chrome",
+          });
+      } else if (active) await device(transportId);
+    };
     const oldEnabled = camera.enabled;
     const oldSize = { width: camera.width, height: camera.height };
     camera.enabled = enabled;
     camera.width = size.width;
     camera.height = size.height;
-    const previous = await devices.get(transportId)?.catch(() => undefined);
-    if (previous)
-      for (const item of open)
-        await previous.helper
-          .releaseDisplay(item.displayId)
-          .catch(() => undefined);
-    await closeDevice(transportId);
+    if (!open.length) await closeDevice(transportId);
     try {
-      if (enabled || open.length) {
-        const current = await device(transportId);
-        for (const item of open) await createDisplay(item, current);
-      }
+      await apply(enabled, size.width, size.height);
     } catch (error) {
-      await closeDevice(transportId);
       camera.enabled = oldEnabled;
       Object.assign(camera, oldSize);
       try {
-        if (open.length || oldEnabled) {
-          const restored = await device(transportId);
-          for (const item of open) await createDisplay(item, restored);
-        }
+        await apply(oldEnabled, oldSize.width, oldSize.height);
+        if (oldEnabled && camera.preview)
+          await receiveFrame(transportId, camera.preview);
       } catch {
-        for (const item of open) sessions.delete(item.id);
+        if (open.length)
+          await apply(false, oldSize.width, oldSize.height).catch(() => undefined);
+        else await closeDevice(transportId);
         camera.enabled = false;
+        camera.preview = undefined;
         camera.error = "摄像头恢复失败，请重新推流";
         await stopSource(transportId);
       }
