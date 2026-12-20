@@ -187,7 +187,7 @@ describe("Opus codec detection", () => {
 });
 
 describe("openDeviceAudioSession codec selection and fallback", () => {
-  const adb = {} as AdbConnection;
+  const adb = { getProp: async () => "32" } as unknown as AdbConnection;
 
   function fakePlayer(codec: ScrcpyAudioCodecOption) {
     return {
@@ -223,6 +223,7 @@ describe("openDeviceAudioSession codec selection and fallback", () => {
       selectAudioCodecs: async () => ["opus", "raw"],
       createPlayer: (_muted, codec) => fakePlayer(codec),
       startServer: async (_adb, options) => {
+        expect(options.value.audioSource).toBe("output");
         requested.push(String(options.value.audioCodec));
         return client;
       },
@@ -231,6 +232,27 @@ describe("openDeviceAudioSession codec selection and fallback", () => {
     expect(requested).toEqual(["opus"]);
     expect(session.codec).toBe("opus");
     expect(session.player.codec).toBe("opus");
+  });
+
+  test("Android 13+ tries playback before falling back to device output", async () => {
+    const sources: string[] = [];
+    const phone = { getProp: async () => "33" } as unknown as AdbConnection;
+    const session = await openDeviceAudioSession(phone, () => undefined, {
+      selectAudioCodecs: async () => ["opus"],
+      createPlayer: (_muted, codec) => fakePlayer(codec),
+      startServer: async (_adb, options) => {
+        sources.push(options.value.audioSource);
+        if (options.value.audioSource === "playback") throw new Error("unavailable");
+        return {
+          audioStream: Promise.resolve({
+            type: "success", codec: ScrcpyAudioCodec.Opus, stream: makePacketStream(),
+          }),
+          close: mock(async () => undefined),
+        } as unknown as MirrorSession["client"];
+      },
+    });
+    expect(sources).toEqual(["playback", "output"]);
+    expect(session.codec).toBe("opus");
   });
 
   test("uses raw directly when opus is unsupported", async () => {

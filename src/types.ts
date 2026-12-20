@@ -91,13 +91,13 @@ export const MIRROR_QUALITY_CONFIG: Record<
     label: "\u6D41\u7545",
     icon: "speed",
     maxSize: 720,
-    videoBitRate: 2_500_000,
+    videoBitRate: 1_200_000,
   },
   balanced: {
     label: "\u5747\u8861",
     icon: "tune",
     maxSize: 1080,
-    videoBitRate: 5_000_000,
+    videoBitRate: 3_000_000,
   },
   sharp: {
     label: "\u6E05\u6670",

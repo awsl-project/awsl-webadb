@@ -44,8 +44,14 @@ public final class CameraServer implements AutoCloseable {
     private static final class DisplayFrame {
         final Image image;
         String preview;
+        String frameId;
         DisplayFrame(Image image) { this.image = image; }
     }
+    private static final class Preview {
+        int[] pixels;
+        String id;
+    }
+    private final Map<ImageReader, Preview> previews = new HashMap<>();
     private final Map<ImageReader, DisplayFrame> displayFrames = new HashMap<>();
     private final android.os.HandlerThread displayThread = new android.os.HandlerThread("webadb-display");
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -210,13 +216,18 @@ public final class CameraServer implements AutoCloseable {
         return reader;
     }
 
-    private String encodeFrame(ImageReader reader, boolean original) {
+    private JSONObject encodeFrame(ImageReader reader, boolean original, String since) throws Exception {
+        JSONObject result = new JSONObject().put("type", "displayFrame");
+        Preview previous = previews.get(reader);
         DisplayFrame current;
         Bitmap pixels;
         synchronized (displayFrames) {
             current = displayFrames.get(reader);
-            if (current == null) return "";
-            if (!original && current.preview != null) return current.preview;
+            if (current == null) return result.put("jpeg", "");
+            if (!original && current.frameId != null && current.frameId.equals(since))
+                return result.put("unchanged", true);
+            if (!original && current.preview != null && (since.isEmpty() || current.frameId != null))
+                return result.put("frame", current.frameId).put("jpeg", current.preview);
             Image.Plane plane = current.image.getPlanes()[0];
             int paddedWidth = plane.getRowStride() / plane.getPixelStride();
             pixels = Bitmap.createBitmap(paddedWidth, reader.getHeight(), Bitmap.Config.ARGB_8888);
@@ -230,11 +241,40 @@ public final class CameraServer implements AutoCloseable {
                 output = Bitmap.createScaledBitmap(bitmap, 720,
                         bitmap.getHeight() * 720 / bitmap.getWidth(), true);
             }
-            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
-            if (!output.compress(Bitmap.CompressFormat.JPEG, 85, bytes)) return "";
-            String encoded = android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP);
-            if (!original) current.preview = encoded;
-            return encoded;
+            Bitmap region = output;
+            if (!original && !since.isEmpty()) {
+                int w = output.getWidth(), h = output.getHeight();
+                if (current.frameId == null) {
+                    int[] next = new int[w * h];
+                    output.getPixels(next, 0, w, 0, 0, w, h);
+                    if (previous != null && previous.id.equals(since)) {
+                        int[] bounds = PreviewDelta.bounds(previous.pixels, next, w);
+                        if (bounds == null) {
+                            current.frameId = previous.id;
+                            return result.put("unchanged", true);
+                        }
+                        if (bounds[2] * bounds[3] < w * h * 0.9) {
+                            region = Bitmap.createBitmap(output, bounds[0], bounds[1], bounds[2], bounds[3]);
+                            result.put("patch", bounds[0] + "," + bounds[1]);
+                        }
+                    }
+                    Preview preview = new Preview();
+                    preview.pixels = next;
+                    preview.id = current.frameId = Long.toHexString(System.nanoTime());
+                    previews.put(reader, preview);
+                }
+                result.put("frame", current.frameId);
+            }
+            try {
+                java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+                int quality = original || since.isEmpty() ? 85 : 76;
+                if (!region.compress(Bitmap.CompressFormat.JPEG, quality, bytes)) return result.put("jpeg", "");
+                String encoded = android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP);
+                if (!original && output == region) current.preview = encoded;
+                return result.put("jpeg", encoded);
+            } finally {
+                if (region != output) region.recycle();
+            }
         } finally {
             if (output != bitmap) output.recycle();
             bitmap.recycle();
@@ -243,6 +283,7 @@ public final class CameraServer implements AutoCloseable {
 
     private void discardReader(ImageReader reader) {
         if (reader == null) return;
+        previews.remove(reader);
         synchronized (displayFrames) {
             DisplayFrame old = displayFrames.remove(reader);
             if (old != null) old.image.close();
@@ -429,7 +470,13 @@ public final class CameraServer implements AutoCloseable {
                     input.readFully(commandBytes);
                     try {
                     JSONObject request = new JSONObject(new String(commandBytes, StandardCharsets.UTF_8));
-                    if (request.getString("type").equals("createDisplay")) {
+                    if (request.getString("type").equals("repeatFrame")) {
+                        synchronized (this) {
+                            if (frame == null) throw new IllegalStateException("尚无可重复的摄像头帧");
+                            for (Surface surface : surfaces.values()) draw(surface);
+                        }
+                        send(output, new JSONObject().put("type", "frame").put("frames", ++frames));
+                    } else if (request.getString("type").equals("createDisplay")) {
                         VirtualDisplay created = createDisplay(request.getInt("width"), request.getInt("height"));
                         wakeUpIfSupported();
                         send(output, new JSONObject().put("type", "display").put("displayId", created.getDisplay().getDisplayId()));
@@ -449,8 +496,7 @@ public final class CameraServer implements AutoCloseable {
                     } else if (request.getString("type").equals("displayFrame")) {
                         ImageReader reader = displayReaders.get(request.getInt("displayId"));
                         if (reader == null) throw new IllegalArgumentException("应用显示已关闭");
-                        String encoded = encodeFrame(reader, request.optBoolean("native"));
-                        send(output, new JSONObject().put("type", "displayFrame").put("jpeg", encoded));
+                        send(output, encodeFrame(reader, request.optBoolean("native"), request.optString("since")));
                     } else if (request.getString("type").equals("startMicrophone")) {
                         int id = request.optInt("displayId", 0);
                         VirtualDisplay target = id > 0 ? displays.get(id) : null;

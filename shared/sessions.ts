@@ -3,6 +3,11 @@ import type { CameraAspect } from "./camera-formats";
 export const CAMERA_WIDTH = 960;
 export const CAMERA_HEIGHT = 1280;
 
+export function videoServerPath(token: string) {
+  if (!/^[0-9a-f-]{36}$/.test(token)) throw new Error("视频服务标识无效");
+  return `/data/local/tmp/webadb-video-${token}.jar`;
+}
+
 export interface AppSessionState {
   id: string;
   transportId: string;

@@ -193,6 +193,8 @@ On iOS 27, if the status bar still blurs the toolbar after a server upgrade, rem
 | Connections | USB / Wi-Fi, debugging authorization state, wireless pairing and connection, device switching; all through the backend ADB server |
 | Status and control | Device details, battery and charging status; navigation, volume, media, power / wake / sleep, notifications, quick settings and device PNG screenshots |
 | App windows | Android users / cloned apps, independent favorites and running state, app catalog, independent displays, orientation and resolution changes, touch / drag / wheel / keyboard input |
+| Window layout | Drag a proportionally maximized window along the available space. Resizable apps can also fill the workspace and return to their original size. |
+| Video | Skip unchanged frames, send JPEG patches and switch to H.264 for sustained traffic when supported. Turn on video diagnostics in the top-right device menu to see each window’s codec, latency, receive rate and FPS, including fullscreen mirroring. |
 | Page inspection | Per-app JPEG screenshots, XML / JSON accessibility elements, element selection and clicks, coordinate input; shared web / CLI sessions |
 | Screen mirroring | View and control the phone's main screen with scrcpy 4.1; quality controls, in-page fullscreen, and proportional portrait / landscape fitting; fullscreen hides the titlebar and sidebar, keeping only an exit button |
 | File management | Directory navigation, search, sorting, upload / download progress and overwrite confirmation; streaming downloads in supported browsers |
@@ -209,6 +211,8 @@ To stream the camera of the computer or phone running the browser, open WebADB o
 Virtual-camera input requires the **Android 16 VirtualCamera API**. Independent windows require ROM support for VirtualDevice with ADB shell access. Camera input applies only to WebADB app windows, leaving the main-screen camera unchanged. Front and rear cameras share one source, and the phone screen can stay off. Apps may restrict multiple displays, screenshots or audio capture.
 
 Start streaming manually. Streams have no audio track; system privacy switches and app camera permissions remain in effect.
+
+Click the speaker in an app window to listen on your computer. On Android 13 and later, WebADB prefers playback capture so supported apps can be heard while the phone is silent. Apps can block capture. App windows share one audio switch and output meter.
 
 Use the microphone button in an independent app window and allow browser microphone access to send local audio to Android. Open WebADB over HTTPS or localhost, and grant recording permission to the Android app when prompted. Each device accepts one microphone stream at a time. Closing or minimizing the window stops the stream. ROM support for virtual audio and the ADB shell audio routing permission are required.
 

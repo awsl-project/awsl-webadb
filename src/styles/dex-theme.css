@@ -14,7 +14,7 @@
   background: #050708;
 }
 
-.desktop-shell .android-app-stream-window {
+.desktop-shell .android-app-stream-window:not(.filled) {
   --chrome-height: calc(42px + 48px + 2px + env(safe-area-inset-bottom));
   --available-height: min(var(--window-height), var(--window-limit));
   --content-height: min(
@@ -29,9 +29,27 @@
   resize: none;
 }
 
-.desktop-shell .android-app-stream-window.maximized {
+.desktop-shell .android-app-stream-window.maximized:not(.filled) {
   --available-height: var(--window-limit);
-  margin: auto;
+  --room-x: calc(100% - var(--fitted-width));
+  --room-y: calc(var(--window-limit) - var(--content-height) - var(--chrome-height));
+  left: clamp(0px, var(--fit-x, var(--room-x) / 2), var(--room-x)) !important;
+  top: clamp(var(--phone-statusbar-height), var(--fit-y, var(--phone-statusbar-height) + var(--room-y) / 2), var(--phone-statusbar-height) + var(--room-y)) !important;
+}
+
+.desktop-shell .android-app-stream-window {
+  container-type: inline-size;
+}
+
+.desktop-shell .filled .window-titlebar {
+  cursor: default;
+}
+
+@container (width < 355px) {
+  .freeform .window-action {
+    min-width: 0;
+    width: clamp(20px, 10cqw, 32px);
+  }
 }
 
 .android-app-stream-window .window-action:disabled {

@@ -102,3 +102,18 @@
   color: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(10px);
 }
+
+.mirror-display > .video-stats {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  max-width: calc(100% - 16px);
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgb(18 21 28 / 80%);
+  color: #f4f6fb;
+  font: 11px/1.4 ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}

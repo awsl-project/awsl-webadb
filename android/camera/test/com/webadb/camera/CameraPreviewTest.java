@@ -38,6 +38,14 @@ public final class CameraPreviewTest {
         });
         if (!Arrays.equals(output.toByteArray(), new byte[]{3, 4, 5, 5, 5, 5}))
             throw new AssertionError("Short microphone write");
-        System.out.println("Camera preview and microphone compatibility: 12 cases passed");
+        int[] base = new int[37 * 50], changed = base.clone();
+        if (PreviewDelta.bounds(base, changed, 37) != null) throw new AssertionError("Idle frame");
+        changed[17 * 37 + 20] = 1;
+        if (!Arrays.equals(PreviewDelta.bounds(base, changed, 37), new int[]{16, 16, 16, 16}))
+            throw new AssertionError("JPEG block alignment");
+        changed[changed.length - 1] = 1;
+        if (!Arrays.equals(PreviewDelta.bounds(base, changed, 37), new int[]{16, 16, 21, 34}))
+            throw new AssertionError("Partial edge block");
+        System.out.println("Camera preview and microphone compatibility: 15 cases passed");
     }
 }

@@ -46,14 +46,14 @@ const defaultDependencies: DeviceAudioDependencies = {
   createPlayer: (muted, codec) => new ScrcpyAudioPlayer(muted, codec),
 };
 
-export function createAudioScrcpyOptions(codec: ScrcpyAudioCodecOption) {
+export function createAudioScrcpyOptions(codec: ScrcpyAudioCodecOption, audioSource: "playback" | "output") {
   return new AdbScrcpyOptionsLatest(
     {
       video: false,
       videoCodec: "h264",
       audio: true,
       audioCodec: codec,
-      audioSource: "output",
+      audioSource,
       control: false,
       tunnelForward: true,
       cleanup: true,
@@ -73,11 +73,16 @@ export async function openDeviceAudioSession(
     ...defaultDependencies,
     ...overrides,
   };
-  const codecs = await deps.selectAudioCodecs();
+  const [codecs, sdk] = await Promise.all([
+    deps.selectAudioCodecs(),
+    adb.getProp("ro.build.version.sdk").catch(() => ""),
+  ]);
+  const sources = Number(sdk) >= 33 ? ["playback", "output"] as const : ["output"] as const;
+  const attempts = sources.flatMap(source => codecs.map(codec => ({ source, codec })));
   assertCurrent();
 
-  for (let index = 0; index < codecs.length; index += 1) {
-    const requestedCodec = codecs[index]!;
+  for (let index = 0; index < attempts.length; index += 1) {
+    const { source, codec: requestedCodec } = attempts[index]!;
     let client: MirrorSession["client"] | undefined;
     let player: DeviceAudioPlayer | undefined;
     let rawStream: ReadableStream<ScrcpyAudioStreamPacket> | undefined;
@@ -92,7 +97,7 @@ export async function openDeviceAudioSession(
 
       client = await deps.startServer(
         adb,
-        createAudioScrcpyOptions(requestedCodec),
+        createAudioScrcpyOptions(requestedCodec, source),
         assertCurrent,
       );
       const audioStream = await client.audioStream;
@@ -132,7 +137,7 @@ export async function openDeviceAudioSession(
         client?.close(),
       ]);
       assertCurrent();
-      if (index < codecs.length - 1) {
+      if (index < attempts.length - 1) {
         continue;
       }
       throw error;

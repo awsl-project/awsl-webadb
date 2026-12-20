@@ -1,3 +1,4 @@
+import { VideoStatsOverlay } from "./VideoStatsOverlay";
 import { Icon } from "@/components/Icon";
 import { Spinner } from "./ui/loading";
 import { Button } from "@/components/ui/button";
@@ -299,6 +300,8 @@ export function MirrorSidebar({
 }
 
 interface MirrorDisplayProps {
+  debugVideo?: boolean;
+  mirrorNode?: string;
   canvasRef: RefObject<HTMLCanvasElement | null>;
   activeMirrorViewport: MirrorViewport;
   mirrorRunning: boolean;
@@ -319,6 +322,8 @@ interface MirrorDisplayProps {
 }
 
 export function MirrorDisplay({
+  debugVideo,
+  mirrorNode,
   canvasRef,
   activeMirrorViewport,
   mirrorRunning,
@@ -453,6 +458,7 @@ export function MirrorDisplay({
 
   return (
     <div ref={displayRef} className="mirror-display">
+      {debugVideo && mirrorRunning && <VideoStatsOverlay canvasRef={canvasRef} mirrorNode={mirrorNode} />}
       <canvas
         ref={canvasRef}
         width={activeMirrorViewport.width}

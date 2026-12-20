@@ -17,9 +17,12 @@ import {
 import type { DeviceSnapshot, PanelView } from "../types";
 import type { CameraState } from "../../shared/sessions";
 import type { DeviceConnectionError } from "../lib/device-health";
+import { SettingSwitch } from "./ui/choice";
 import { Button } from "./ui/button";
 
 interface PhoneStatusBarProps {
+  debugVideo: boolean;
+  onDebugVideo: (value: boolean) => void;
   deviceName?: string;
   wireless: boolean;
   snapshot: DeviceSnapshot;
@@ -40,6 +43,8 @@ const connectionLabels: Record<DeviceConnectionError["kind"], string> = {
 };
 
 export const PhoneStatusBar = memo(function PhoneStatusBar({
+  debugVideo,
+  onDebugVideo,
   deviceName,
   wireless,
   snapshot,
@@ -290,6 +295,13 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
               </button>
             </div>
 
+            <div className="flex items-center justify-between gap-3 px-1">
+              <div>
+                <div className="text-sm font-medium">视频调试信息</div>
+                <div className="text-xs opacity-75">各窗口的延迟、接收速率和帧率</div>
+              </div>
+              <SettingSwitch label="视频调试信息" checked={debugVideo} onChange={onDebugVideo} />
+            </div>
             <button
               type="button"
               className="phone-popover-footer-btn"
