@@ -247,6 +247,9 @@ export async function checkWorkspace(url) {
         await page.getByRole("switch", { name: "视频调试信息" }).click();
         await page.keyboard.press("Escape");
         await page.locator(".video-stats").filter({ hasText: "FPS" }).waitFor();
+        if (frames.length < 5)
+          await page.waitForResponse(response =>
+            response.url().includes("/api/app-sessions/scroll/screenshot?") && response.status() === 204);
         assert.deepEqual(frames.slice(0, 5), ["0", "a", "b", "0", "a"],
           "Render the tile strip, then request a full frame after an invalid tile");
         await click("等比最大化Beta");
