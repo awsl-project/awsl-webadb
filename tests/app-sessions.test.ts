@@ -16,6 +16,7 @@ async function fixture(
   const closed: string[] = [];
   const disconnects: (() => void)[] = [];
   let failHelperClose = false;
+  let failRestore = false;
   const commands: string[][] = [];
   const pushed: string[] = [], removed: string[] = [];
   const requests: { type: string; displayId?: number }[] = [];
@@ -72,6 +73,8 @@ async function fixture(
         releaseDisplay: async () => {},
         request: async (command: { type: string; displayId?: number; since?: string }) => {
           requests.push(command);
+          if (failRestore && command.type === "imePolicy")
+            throw new Error("simulated display restore failure");
           if (command.since === "b") return { unchanged: true };
           return {
             jpeg: "/9j/2Q==",
@@ -81,7 +84,10 @@ async function fixture(
             elements: [],
           };
         },
-        sendFrame: async () => ++frames,
+        sendFrame: async () => {
+          if (failRestore) throw new Error("simulated frame restore failure");
+          return ++frames;
+        },
         touch: async (displayId: number, action: number) => {
           touches.push({ id: adb.id, action, displayId });
         },
@@ -170,6 +176,7 @@ async function fixture(
     closed,
     disconnects,
     failHelperClose: () => { failHelperClose = true; },
+    failRestore: () => { failRestore = true; },
     pushed,
     removed,
     commands,
@@ -363,7 +370,9 @@ test("failed stop restores the active source when an open app requires helper re
   }
 });
 
-for (const cause of ["rollback", "source close", "helper close", "disconnect"]) {
+for (const cause of [
+  "rollback", "source close", "helper close", "disconnect", "rollback and source close",
+]) {
   test(`camera forgets its last preview after failed ${cause}`, async () => {
     const f = await fixture();
     const path = "/api/system-camera?transportId=1";
@@ -389,7 +398,21 @@ for (const cause of ["rollback", "source close", "helper close", "disconnect"]) 
           await close();
           throw new Error("simulated source close failure");
         };
-        if (cause === "disconnect") {
+        if (cause === "rollback and source close") {
+          const app = await f.open("1");
+          f.fail(1);
+          f.failRestore();
+          expect((await f.camera("B", "16:9")).status).toBe(400);
+          const state = await f.state();
+          expect(state.cameras[0].error).toContain("恢复失败");
+          // Only a surviving app may retain a helper after rollback.
+          expect(f.closed.length + state.sessions.length).toBe(f.disconnects.length);
+          if (state.sessions.length) {
+            expect(state.sessions).toEqual([app]);
+            expect((await f.request(`/api/app-sessions/${app.id}`, "DELETE")).ok).toBe(true);
+          }
+          expect(f.closed).toHaveLength(f.disconnects.length);
+        } else if (cause === "disconnect") {
           f.disconnects[0]();
           for (let n = 0; n < 100 && !f.closed.length; n++) await Bun.sleep(5);
           expect(f.closed).toEqual(["1"]);

@@ -155,13 +155,10 @@ export function installAppSessions(
     camera.lastSeen = 0;
     try {
       await disposeMediaSource(transportId);
-    } catch (error) {
-      // A failed rollback may have opened a helper without any displays.
-      if (![...sessions.values()].some((s) => s.transportId === transportId))
-        await closeDevice(transportId);
-      throw error;
     } finally {
       emit();
+      // A rollback can open a helper and then fail to restore its displays.
+      await closeIdleDevice(transportId);
     }
   };
   const selectTransport = async (value: unknown) => {
@@ -258,6 +255,14 @@ export function installAppSessions(
     } finally {
       await current.adb.close().catch(() => undefined);
     }
+  };
+  const closeIdleDevice = async (transportId: string) => {
+    if (
+      devices.has(transportId) &&
+      !cameraFor(transportId).enabled &&
+      ![...sessions.values()].some((item) => item.transportId === transportId)
+    )
+      await closeDevice(transportId);
   };
   const activeMicPackages = (transportId: string) =>
     [...sessions.values()]
@@ -538,13 +543,7 @@ export function installAppSessions(
     await current?.helper
       .releaseDisplay(session.displayId)
       .catch(() => undefined);
-    if (
-      ![...sessions.values()].some(
-        (item) => item.transportId === session.transportId,
-      ) &&
-      !cameraFor(session.transportId).enabled
-    )
-      await closeDevice(session.transportId);
+    await closeIdleDevice(session.transportId);
     emit();
   };
   const setCamera = async (
@@ -598,7 +597,6 @@ export function installAppSessions(
         camera.enabled = false;
         camera.error = "摄像头恢复失败，请重新推流";
         await stopSource(transportId);
-        await closeDevice(transportId);
       }
       emit();
       throw error;
@@ -986,13 +984,7 @@ export function installAppSessions(
               await current?.adb.reverse
                 .remove(session.reverseAddress)
                 .catch(() => undefined);
-            if (
-              ![...sessions.values()].some(
-                (item) => item.transportId === transportId,
-              ) &&
-              !cameraFor(transportId).enabled
-            )
-              await closeDevice(transportId);
+            await closeIdleDevice(transportId);
             throw error;
           } finally {
             openingSessions--;
