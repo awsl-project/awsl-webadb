@@ -70,6 +70,28 @@ async function h264Config(width: number, height: number, fps: number) {
   return undefined;
 }
 
+const STALL_MS = 5_000;
+
+/** Notices that the phone stopped receiving pictures although the webcam still produces them. */
+export class DeliveryWatch {
+  private frames?: number;
+  private sourceTime?: number;
+  private since = performance.now();
+
+  /** `frames` counts pictures on the phone, `sourceTime` is the playback time of the webcam. */
+  stalled(
+    frames: number | undefined,
+    sourceTime: number | undefined,
+    now = performance.now(),
+  ) {
+    const idle = sourceTime !== undefined && sourceTime === this.sourceTime;
+    if (frames === undefined || frames !== this.frames || idle) this.since = now;
+    this.frames = frames;
+    this.sourceTime = sourceTime;
+    return now - this.since >= STALL_MS;
+  }
+}
+
 export async function startBrowserCamera(
   transportId: string,
   producerId: string,
@@ -220,7 +242,7 @@ export async function startBrowserCamera(
     const measure = (milliseconds?: number, includesPhone = false) =>
       Object.assign(webcamLatency, { producerId, milliseconds, includesPhone });
     measure();
-    const post = async (body: Blob, type: string) => {
+    const post = async (body: Blob, type: string, previewOnly = false) => {
       const startedAt = performance.now();
       const response = await nodeFetch(nodeId, path + "/frame" + query, {
         method: "POST",
@@ -236,9 +258,11 @@ export async function startBrowserCamera(
       const result = (await response.json()) as {
         message?: string;
         keyframe?: boolean;
+        frames?: number;
       };
       if (!response.ok) throw new Error(result.message || "摄像头推流失败");
-      if (!overRtc) measure(performance.now() - startedAt, true);
+      // The phone does not see a preview, so it says nothing about the delay.
+      if (!previewOnly) measure(performance.now() - startedAt, true);
       return result;
     };
 
@@ -266,6 +290,16 @@ export async function startBrowserCamera(
         );
         overRtc = true;
         let busy = false;
+        const fallBack = (error: unknown) => {
+          if (signal.aborted || !overRtc) return;
+          console.warn("WebRTC 摄像头推流中断，改用 HTTP", error);
+          clearInterval(previews);
+          overRtc = false;
+          pc.close();
+          rtcFailed(nodeId);
+          return sendOverHttp();
+        };
+        const progress = new DeliveryWatch();
         // The panel still shows a small JPEG; a 409 also tells us another source took over.
         previews = setInterval(() => {
           void roundTrip(pc)
@@ -286,8 +320,14 @@ export async function startBrowserCamera(
                   ]),
                 ]),
                 VIDEO_CONTENT_TYPE,
+                true,
               ),
             )
+            .then((result) => {
+              // The connection can stay up while no complete picture gets through.
+              if (result && progress.stalled(result.frames, video.currentTime))
+                return fallBack(new Error("手机没有收到画面"))?.catch(fail);
+            })
             .catch(() => undefined)
             .finally(() => {
               busy = false;
@@ -297,14 +337,7 @@ export async function startBrowserCamera(
           once: true,
         });
         void lost
-          .catch((error) => {
-            if (signal.aborted) return;
-            console.warn("WebRTC 摄像头推流中断，改用 HTTP", error);
-            clearInterval(previews);
-            overRtc = false;
-            rtcFailed(nodeId);
-            return sendOverHttp();
-          })
+          .catch(fallBack)
           .catch(fail);
         return;
       } catch (error) {

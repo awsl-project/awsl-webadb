@@ -26,6 +26,10 @@ final class TouchInput implements AutoCloseable {
     private LocalSocket client;
     private boolean closed;
     private boolean timed = true;
+    private final Object gesture = new Object();
+    private boolean down;
+    private float x;
+    private float y;
 
     TouchInput(int displayId, String socketName, Supplier<VirtualTouchscreen> touchscreen, Runnable onClosed) throws IOException {
         this.displayId = displayId;
@@ -46,7 +50,7 @@ final class TouchInput implements AutoCloseable {
 
     int displayId() { return displayId; }
 
-    /** Places browser times on the phone's clock: never in the future and always moving forward. */
+    /** Places browser times on the phone's clock: never in the future and never moving back. */
     static final class Clock {
         private long offset;
         private long last;
@@ -54,16 +58,13 @@ final class TouchInput implements AutoCloseable {
         long place(boolean first, long time, long now) {
             // The packet that travelled fastest shows the true offset between the clocks.
             offset = first ? now - time : Math.min(offset, now - time);
-            last = Math.max(last + 1, Math.min(now, offset + time));
+            last = Math.min(now, Math.max(last + 1, offset + time));
             return last;
         }
     }
 
     private void run() {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
-        boolean down = false;
-        float x = 0;
-        float y = 0;
         try (LocalSocket socket = listener.accept()) {
             synchronized (this) {
                 if (closed) return;
@@ -74,25 +75,35 @@ final class TouchInput implements AutoCloseable {
             while (true) {
                 int action = input.readUnsignedByte();
                 long time = input.readInt() & 0xffffffffL;
-                x = input.readFloat();
-                y = input.readFloat();
+                float nextX = input.readFloat();
+                float nextY = input.readFloat();
                 long placed = clock.place(action == VirtualTouchEvent.ACTION_DOWN, time, SystemClock.uptimeMillis());
-                if (action != VirtualTouchEvent.ACTION_DOWN && !down) continue;
-                down = action == VirtualTouchEvent.ACTION_DOWN || action == VirtualTouchEvent.ACTION_MOVE;
-                send(action, x, y, placed);
+                synchronized (gesture) {
+                    if (action != VirtualTouchEvent.ACTION_DOWN && !down) continue;
+                    x = nextX;
+                    y = nextY;
+                    down = action == VirtualTouchEvent.ACTION_DOWN || action == VirtualTouchEvent.ACTION_MOVE;
+                    send(action, x, y, placed);
+                }
             }
         } catch (IOException done) {
             // The viewer left.
         } catch (RuntimeException | LinkageError error) {
             System.err.println("Touch input: " + error);
         } finally {
-            // Never leave a finger on the screen.
-            if (down) {
-                try { send(VirtualTouchEvent.ACTION_CANCEL, x, y, SystemClock.uptimeMillis()); }
-                catch (RuntimeException | LinkageError gone) { /* The display is gone as well. */ }
-            }
+            interrupt();
             close();
             onClosed.run();
+        }
+    }
+
+    /** Never leaves a finger on the screen; what follows is ignored until the next finger down. */
+    void interrupt() {
+        synchronized (gesture) {
+            if (!down) return;
+            down = false;
+            try { send(VirtualTouchEvent.ACTION_CANCEL, x, y, SystemClock.uptimeMillis()); }
+            catch (RuntimeException | LinkageError gone) { /* The display is gone as well. */ }
         }
     }
 

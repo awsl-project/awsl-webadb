@@ -38,6 +38,8 @@ public final class CameraServer implements AutoCloseable {
     static final int MAX_FRAME = 2 * 1024 * 1024;
     private final Context context;
     private final Map<String, Surface> surfaces = new HashMap<>();
+    /** Streams the GPU could not draw on. JPEG still reaches them through a canvas. */
+    private final java.util.Set<String> unbound = new java.util.HashSet<>();
     private final Map<Integer, android.hardware.input.VirtualTouchscreen> touchscreens = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<Integer, VirtualDisplay> displays = new HashMap<>();
     private final Map<Integer, ImageReader> displayReaders = new HashMap<>();
@@ -124,6 +126,11 @@ public final class CameraServer implements AutoCloseable {
         touchInputs.add(input);
     }
 
+    /** Another sender takes over the one finger this display has: end the gesture in progress first. */
+    private void interruptTouch(int displayId) {
+        for (TouchInput input : touchInputs) if (input.displayId() == displayId) input.interrupt();
+    }
+
     private void stopTouch(int displayId) {
         for (TouchInput input : touchInputs)
             if (displayId < 0 || input.displayId() == displayId) { touchInputs.remove(input); input.close(); }
@@ -195,14 +202,15 @@ public final class CameraServer implements AutoCloseable {
                 .put("frontCameraId", front == null ? JSONObject.NULL : front.getId());
     }
 
-    /** Virtual displays default to 60 Hz; follow the phone's own panel instead, up to 120 Hz. */
+    /** Virtual displays default to 60 Hz; follow the rate the phone's own panel runs at instead. */
     private float panelRefreshRate() {
-        float rate = 60;
         android.view.Display panel = context.getSystemService(DisplayManager.class).getDisplay(0);
-        if (panel != null)
-            for (android.view.Display.Mode mode : panel.getSupportedModes())
-                rate = Math.max(rate, mode.getRefreshRate());
-        return Math.min(rate, 120);
+        return displayRefreshRate(panel == null ? 0 : panel.getRefreshRate());
+    }
+
+    /** Panels idle at a few Hz while the phone sleeps, so 60 Hz is the floor; 120 Hz is the cap. */
+    static float displayRefreshRate(float panel) {
+        return panel > 60 ? Math.min(panel, 120) : 60;
     }
 
     private VirtualDisplay createVirtualDisplay(int width, int height, Surface surface, int flags) {
@@ -447,6 +455,7 @@ public final class CameraServer implements AutoCloseable {
             }
             for (Surface surface : surfaces.values()) surface.release();
             surfaces.clear();
+            unbound.clear();
             if (frame != null) { frame.recycle(); frame = null; }
         }
         VirtualCamera oldFront = front;
@@ -483,7 +492,7 @@ public final class CameraServer implements AutoCloseable {
                 Surface old = surfaces.put(key(id), surface);
                 if (ensureRenderer() != null) {
                     if (old != null) detachTarget(key(id));
-                    renderer.attach(key(id), surface);
+                    if (!bind(key(id), surface) && frame != null) draw(surface);
                 } else draw(surface);
                 if (old != null) old.release();
             }
@@ -493,8 +502,10 @@ public final class CameraServer implements AutoCloseable {
                 if (generation != cameraGeneration) return;
                 Surface surface = surfaces.get(key(id));
                 if (surface == null) return;
-                if (renderer != null) renderer.request(key(id));
-                else draw(surface);
+                if (renderer == null) draw(surface);
+                else if (!unbound.contains(key(id))) renderer.request(key(id));
+                // A canvas keeps the surface to itself, so leave it alone until there is a JPEG.
+                else if (frame != null) draw(surface);
             }
         }
         @Override public void onStreamClosed(int id) {
@@ -502,14 +513,28 @@ public final class CameraServer implements AutoCloseable {
                 if (generation != cameraGeneration) return;
                 Surface surface = surfaces.remove(key(id));
                 if (surface == null) return;
+                unbound.remove(key(id));
                 detachTarget(key(id));
                 surface.release();
             }
         }
     }
 
-    private void draw(Surface surface) {
-        if (!surface.isValid()) return;
+    private boolean bind(String key, Surface surface) {
+        try {
+            renderer.attach(key, surface);
+            unbound.remove(key);
+            return true;
+        } catch (Exception error) {
+            unbound.add(key);
+            System.err.println("Camera render attach: " + error);
+            return false;
+        }
+    }
+
+    /** Returns false when an open stream did not take the picture. */
+    private boolean draw(Surface surface) {
+        if (!surface.isValid()) return true;
         Canvas canvas = null;
         try {
             canvas = surface.lockCanvas(null);
@@ -525,11 +550,19 @@ public final class CameraServer implements AutoCloseable {
             }
         } catch (RuntimeException error) {
             System.err.println("Camera render: " + error);
+            return false;
         } finally {
             if (canvas != null) {
                 try { surface.unlockCanvasAndPost(canvas); } catch (RuntimeException ignored) {}
             }
         }
+        return true;
+    }
+
+    /** JPEG for the streams the GPU could not draw on. */
+    private void drawUnbound() {
+        for (String key : unbound)
+            if (!draw(surfaces.get(key))) throw new IllegalStateException("无法绑定摄像头画面");
     }
 
     private VideoRenderer ensureRenderer() {
@@ -550,7 +583,7 @@ public final class CameraServer implements AutoCloseable {
     }
 
     private void redrawAll() throws Exception {
-        if (renderer != null) renderer.renderAll();
+        if (renderer != null) { renderer.renderAll(); drawUnbound(); }
         else for (Surface surface : surfaces.values()) draw(surface);
     }
 
@@ -562,6 +595,11 @@ public final class CameraServer implements AutoCloseable {
         // stall camera stream callbacks.
         synchronized (this) {
             target = ensureRenderer();
+            // Decoded video needs the GPU. The error makes the sender fall back to JPEG.
+            for (String stream : unbound.toArray(new String[0])) {
+                Surface surface = surfaces.get(stream);
+                if (surface.isValid() && !bind(stream, surface)) throw new IllegalStateException("无法绑定摄像头画面");
+            }
             width = cameraWidth;
             height = cameraHeight;
         }
@@ -583,11 +621,15 @@ public final class CameraServer implements AutoCloseable {
         }
         Bitmap previous = frame;
         frame = replacement;
-        if (ensureRenderer() != null) {
-            try { renderer.showBitmap(replacement); }
-            catch (Exception error) { throw new IllegalStateException("摄像头画面渲染失败", error); }
-        } else for (Surface surface : surfaces.values()) draw(surface);
-        if (previous != null) previous.recycle();
+        try {
+            if (ensureRenderer() != null) {
+                try { renderer.showBitmap(replacement); }
+                catch (Exception error) { throw new IllegalStateException("摄像头画面渲染失败", error); }
+                drawUnbound();
+            } else for (Surface surface : surfaces.values()) draw(surface);
+        } finally {
+            if (previous != null) previous.recycle();
+        }
     }
 
     private int[] resolveMicrophoneUids(JSONObject request) {
@@ -684,6 +726,7 @@ public final class CameraServer implements AutoCloseable {
                     } else if (request.getString("type").equals("touch")) {
                         android.hardware.input.VirtualTouchscreen touchscreen = touchscreens.get(request.getInt("displayId"));
                         if (touchscreen == null) throw new IllegalArgumentException("应用触控已关闭");
+                        interruptTouch(request.getInt("displayId"));
                         touchscreen.sendTouchEvent(TouchInput.builder(request.getInt("action"),
                                 (float) request.getDouble("x"), (float) request.getDouble("y")).build());
                         send(output, new JSONObject().put("type", "touch"));
@@ -795,7 +838,14 @@ public final class CameraServer implements AutoCloseable {
                 if (length < 0 || length > MAX_FRAME) throw new IllegalArgumentException("输入帧长度无效");
                 byte[] bytes = new byte[length];
                 input.readFully(bytes);
-                if (back != null && length > 0) { acceptFrame(bytes); frames++; }
+                if (back != null && length > 0) {
+                    try { acceptFrame(bytes); } catch (IllegalStateException error) {
+                        // The camera failed, not the app windows that share this connection.
+                        send(output, new JSONObject().put("type", "error").put("message", error.getMessage()));
+                        continue;
+                    }
+                    frames++;
+                }
                 send(output, new JSONObject().put("type", "frame").put("frames", frames));
             }
         } catch (Throwable error) {

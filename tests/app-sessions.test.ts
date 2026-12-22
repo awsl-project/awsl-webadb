@@ -808,6 +808,12 @@ test("browser webcam H.264 batches reach the helper in order and ask for key fra
     expect(f.videoUnits.slice(1)).toEqual([{ size: 12, key: true }, { size: 5, key: false }]);
     const frame = await fetch(f.url + "/api/system-camera/frame?transportId=1");
     expect(new Uint8Array(await frame.arrayBuffer())).toEqual(preview.bytes);
+    // A preview alone does not make the phone look as if it still received pictures.
+    const camera = async () => (await f.state()).cameras[0];
+    const { lastFrameAt } = await camera();
+    await Bun.sleep(5);
+    expect(await (await post([preview])).json()).toMatchObject({ frames: 2 });
+    expect((await camera()).lastFrameAt).toBe(lastFrameAt);
     const broken = await fetch(f.url + "/api/system-camera/frame?transportId=1", {
       method: "POST",
       headers: { "Content-Type": VIDEO_CONTENT_TYPE, "X-Source-Id": producerId },

@@ -26,6 +26,8 @@ const NO_PLAYOUT_DELAY = Buffer.alloc(3);
 /** Round trips below this mean the same local network, which takes a whole frame at once. */
 const NEAR_MS = 20;
 const CONNECT_TIMEOUT_MS = 12_000;
+/** Mobile networks can take most of a second to answer a STUN request. */
+const GATHER_TIMEOUT_MS = 1_500;
 const DISCONNECT_GRACE_MS = 5_000;
 export const RTC_MIN_BITRATE = 300_000;
 export const RTC_START_BITRATE = 4_000_000;
@@ -42,7 +44,8 @@ const DISPLAY_SIDES = [
 
 export interface DisplaySession extends RtcSession {
   /** Starts or stops the phone encoder; the connection stays ready in between. */
-  setActive: (active: boolean, latency?: unknown) => void;
+  /** `order` lets a request that was overtaken by a newer one be ignored. */
+  setActive: (active: boolean, latency?: unknown, order?: unknown) => void;
 }
 
 export interface RtcSession {
@@ -398,7 +401,7 @@ function createPeer(
     iceServers: DEFAULT_ICE_SERVERS,
     iceUseIpv4: true,
     iceUseIpv6: false,
-    iceStunGatherTimeout: 1,
+    iceStunGatherTimeout: GATHER_TIMEOUT_MS / 1000,
     codecs: {
       audio: [],
       video: [
@@ -463,23 +466,28 @@ function watch(pc: RTCPeerConnection, cleanup: () => void) {
   return { id: crypto.randomUUID(), closed, close, isClosed: () => done };
 }
 
+/**
+ * Candidates travel inside the SDP and none can follow, so wait for the first public address, but
+ * not for every STUN server.
+ */
+export async function publicDescription(pc: RTCPeerConnection) {
+  const until = performance.now() + GATHER_TIMEOUT_MS;
+  while (
+    pc.iceGatheringState !== "complete" &&
+    !pc.localDescription?.sdp.includes("typ srflx") &&
+    performance.now() < until
+  )
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  return pc.localDescription?.sdp;
+}
+
 async function answer(pc: RTCPeerConnection, offer: string) {
   await pc.setRemoteDescription(new RTCSessionDescription(offer, "offer"));
   if (pc.getTransceivers().length !== 1 || pc.getTransceivers()[0]!.kind !== "video")
     throw new Error("WebRTC 请求需要一路视频");
   return async () => {
     await pc.setLocalDescription(await pc.createAnswer());
-    // Candidates travel inside the answer. The local ones are there now; wait a little for the
-    // public address, but not for every STUN server.
-    if (
-      pc.iceGatheringState !== "complete" &&
-      !pc.localDescription?.sdp.includes("typ srflx")
-    )
-      await Promise.race([
-        pc.iceGatheringStateChange.watch((state) => state === "complete"),
-        new Promise((resolve) => setTimeout(resolve, 250)),
-      ]).catch(() => undefined);
-    const sdp = pc.localDescription?.sdp;
+    const sdp = await publicDescription(pc);
     if (!sdp) throw new Error("无法建立 WebRTC 连接");
     return sdp;
   };
@@ -618,7 +626,12 @@ export async function sendDisplay(
         adapt();
       }
     };
-    const setActive = (active: boolean, latency?: unknown) => {
+    let lastOrder = 0;
+    const setActive = (active: boolean, latency?: unknown, order?: unknown) => {
+      if (typeof order === "number") {
+        if (order < lastOrder) return;
+        lastOrder = order;
+      }
       if (session.isClosed() || active === !!encoder) return;
       frames.reset();
       frames.near = typeof latency === "number" && latency < NEAR_MS;
@@ -650,6 +663,64 @@ export async function sendDisplay(
   }
 }
 
+/** Hands webcam frames to the phone one at a time, and skips to a key frame when it falls behind. */
+export class CameraQueue {
+  private queue: { key: boolean; bytes: Buffer }[] = [];
+  private sending = false;
+  private needKey = false;
+  private skips = 0;
+  private stopped = false;
+
+  constructor(
+    private readonly consume: (
+      bytes: Buffer,
+      key: boolean,
+    ) => Promise<{ keyframe: boolean }>,
+    private readonly askKey: () => void,
+    private readonly failed: () => void,
+  ) {}
+
+  push(frames: { key: boolean; bytes: Buffer }[]) {
+    this.queue.push(...frames);
+    if (this.queue.length > 15) {
+      // The phone is behind: skip ahead instead of adding delay.
+      this.queue.length = 0;
+      this.needKey = true;
+      this.skips++;
+      this.askKey();
+    }
+    void this.drain();
+  }
+
+  stop() {
+    this.stopped = true;
+    this.queue.length = 0;
+  }
+
+  private async drain() {
+    if (this.sending) return;
+    this.sending = true;
+    try {
+      while (this.queue.length && !this.stopped) {
+        const frame = this.queue.shift()!;
+        if (this.needKey && !frame.key) {
+          this.askKey();
+          continue;
+        }
+        const { skips } = this;
+        const { keyframe } = await this.consume(frame.bytes, frame.key);
+        // Frames skipped while this one was on its way still need a key frame.
+        if (keyframe || skips === this.skips) this.needKey = keyframe;
+        if (keyframe) this.askKey();
+      }
+    } catch {
+      this.failed();
+    } finally {
+      this.sending = false;
+    }
+  }
+}
+
 /** Receives the browser webcam and hands over complete access units in order. */
 export async function receiveCamera(
   offer: string,
@@ -660,9 +731,6 @@ export async function receiveCamera(
   try {
     pc.onTrack.subscribe((track) => {
       const assembler = new RtpFrameAssembler();
-      const queue: { key: boolean; bytes: Buffer }[] = [];
-      let sending = false;
-      let needKey = false;
       let askedAt = -Infinity;
       const askKey = () => {
         const now = performance.now();
@@ -674,36 +742,12 @@ export async function receiveCamera(
           ?.receiver.sendRtcpPLI(ssrc)
           .catch(() => undefined);
       };
-      const drain = async () => {
-        if (sending) return;
-        sending = true;
-        try {
-          while (queue.length && !session.isClosed()) {
-            const frame = queue.shift()!;
-            if (needKey && !frame.key) {
-              askKey();
-              continue;
-            }
-            needKey = (await consume(frame.bytes, frame.key)).keyframe;
-            if (needKey) askKey();
-          }
-        } catch {
-          session.close();
-        } finally {
-          sending = false;
-        }
-      };
+      const queue = new CameraQueue(consume, askKey, session.close);
+      session.closed.then(() => queue.stop());
       track.onReceiveRtp.subscribe((packet) => {
         const { frames, lost } = assembler.push(packet);
         if (lost) askKey();
-        queue.push(...frames);
-        if (queue.length > 15) {
-          // The phone is behind: skip ahead instead of adding delay.
-          queue.length = 0;
-          needKey = true;
-          askKey();
-        }
-        void drain();
+        queue.push(frames);
       });
     });
     const finish = await answer(pc, offer);

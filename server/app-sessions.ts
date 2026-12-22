@@ -761,8 +761,8 @@ export function installAppSessions(
       );
       camera.frames = result.frames;
       keyframe = result.keyframe;
+      camera.lastFrameAt = Date.now();
     }
-    camera.lastFrameAt = Date.now();
     if (Date.now() - lastFrameEvent > 1000) {
       lastFrameEvent = Date.now();
       emit();
@@ -1217,7 +1217,7 @@ export function installAppSessions(
           res.status(404).json({ message: "视频连接已关闭" });
           return;
         }
-        viewer.setActive(req.body?.active === true, req.body?.latency);
+        viewer.setActive(req.body?.active === true, req.body?.latency, req.body?.order);
         res.status(204).end();
         return;
       }

@@ -27,6 +27,7 @@ import { appKey, appLabel } from "../../shared/apps";
 import type { CameraAspect } from "../../shared/camera-formats";
 import { useDeviceAudio } from "./useDeviceAudio";
 import { AppPreview } from "../lib/app-preview";
+import { TouchGesture } from "../lib/touch-gesture";
 
 const windowBorder = 2;
 const windowChrome = 42 + 48 + windowBorder;
@@ -115,7 +116,7 @@ export function useAppWindows(
   const resizeTimers = useRef(new Map<string, number>());
   const scroll = useRef({ id: "", time: 0, delta: 0, direction: 0, busy: false });
   const pointers = useRef(
-    new Map<string, { pointerId: number; lastMove: number; live: boolean }>(),
+    new Map<string, { pointerId: number; lastMove: number; gesture: TouchGesture }>(),
   );
   const audio = useDeviceAudio(transportId, deviceId, onMessage, nodeId);
   useEffect(() => {
@@ -615,41 +616,30 @@ export function useAppWindows(
     event.currentTarget.focus();
     event.currentTarget.setPointerCapture(event.pointerId);
     scroll.current.id = "";
-    // One gesture never mixes both ways of sending.
-    const live = Boolean(
-      previews.current.get(id)?.touch(0, position.pointerX, position.pointerY, event.timeStamp),
+    const gesture = new TouchGesture(
+      position.pointerX,
+      position.pointerY,
+      event.timeStamp,
+      (...touch) => Boolean(previews.current.get(id)?.touch(...touch)),
+      (type, x, y) => void action(id, { type: "touch", action: type, x, y }),
     );
-    pointers.current.set(id, { pointerId: event.pointerId, lastMove: 0, live });
+    pointers.current.set(id, { pointerId: event.pointerId, lastMove: 0, gesture });
     focusWindow(id);
-    if (live) return;
-    void action(id, {
-      type: "touch",
-      action: 0,
-      x: position.pointerX,
-      y: position.pointerY,
-    });
   };
   const pointerMove = (id: string, event: PointerEvent<HTMLCanvasElement>) => {
     const pointer = pointers.current.get(id);
     if (
       !pointer ||
       pointer.pointerId !== event.pointerId ||
-      Date.now() - pointer.lastMove < (pointer.live ? 4 : 50)
+      Date.now() - pointer.lastMove < (pointer.gesture.live ? 4 : 50)
     )
       return;
     const position = point(id, event);
     if (!position) return;
     pointer.lastMove = Date.now();
     event.preventDefault();
-    const sent = previews.current.get(id)?.touch(2, position.pointerX, position.pointerY, event.timeStamp);
-    if (pointer.live && sent) return;
-    pointer.live = false;
-    void action(id, {
-      type: "touch",
-      action: 2,
-      x: position.pointerX,
-      y: position.pointerY,
-    });
+    if (!pointer.gesture.live) previews.current.get(id)?.expectMotion();
+    pointer.gesture.move(position.pointerX, position.pointerY, event.timeStamp);
   };
   const pointerUp = (id: string, event: PointerEvent<HTMLCanvasElement>) => {
     const pointer = pointers.current.get(id);
@@ -660,15 +650,7 @@ export function useAppWindows(
     event.preventDefault();
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId);
-    const type = event.type === "pointerup" ? 1 : 3;
-    if (pointer.live && previews.current.get(id)?.touch(type, position.pointerX, position.pointerY, event.timeStamp))
-      return;
-    void action(id, {
-      type: "touch",
-      action: type,
-      x: position.pointerX,
-      y: position.pointerY,
-    });
+    pointer.gesture.end(event.type !== "pointerup", position.pointerX, position.pointerY, event.timeStamp);
   };
   const inputText = useCallback(
     async (id: string, value: string) => {

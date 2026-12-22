@@ -46,8 +46,13 @@ public final class CameraPreviewTest {
         // The second packet is 40 ms late and the third arrives with it: both keep their own time.
         if (clock.place(true, 1000, 5000) != 5000 || clock.place(false, 1010, 5050) != 5010
                 || clock.place(false, 1020, 5050) != 5020 || clock.place(false, 1030, 5025) != 5025
-                || clock.place(false, 1030, 5025) != 5026)
-            throw new AssertionError("Touch times must follow the browser and move forward");
+                || clock.place(false, 1030, 5025) != 5025 || clock.place(false, 1040, 5026) != 5026)
+            throw new AssertionError("Touch times must follow the browser and never lie in the future");
+        // Active panel rate: asleep, 60 Hz mode, 90 Hz, 120 Hz mode, faster than the cap.
+        float[][] rates = {{0, 60}, {10, 60}, {60, 60}, {90, 90}, {120, 120}, {165, 120}, {Float.NaN, 60}};
+        for (float[] rate : rates)
+            if (CameraServer.displayRefreshRate(rate[0]) != rate[1])
+                throw new AssertionError("refresh rate for a " + rate[0] + " Hz panel");
         if (DisplayEncoder.clampBitrate(1) != DisplayEncoder.MIN_BITRATE
                 || DisplayEncoder.clampBitrate(Integer.MAX_VALUE) != DisplayEncoder.MAX_BITRATE)
             throw new AssertionError("encoder bitrate limits");

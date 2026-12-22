@@ -9,11 +9,14 @@ import {
   useTWCC,
   useTransportWideCC,
 } from "werift";
+import { createSocket } from "node:dgram";
 import {
+  CameraQueue,
   EncodedUnitReader,
   FrameSender,
   LossGuard,
   MissingPackets,
+  publicDescription,
   SizeLadder,
   receiveCamera,
   resendWindow,
@@ -256,3 +259,80 @@ test("the resend window follows the round trip within limits", () => {
   expect(resendWindow(342)).toBe(547);
   expect(resendWindow(60_000)).toBe(1000);
 });
+
+test("a key frame request raised while a webcam frame is on its way is kept", async () => {
+  const written: boolean[] = [];
+  let release!: (result: { keyframe: boolean }) => void;
+  let asked = 0;
+  const queue = new CameraQueue(
+    (_bytes, key) => {
+      written.push(key);
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    },
+    () => asked++,
+    () => {},
+  );
+  const frame = (key: boolean) => ({ key, bytes: Buffer.alloc(1) });
+  queue.push([frame(true)]);
+  // The phone is slow: these overflow and are dropped.
+  for (let i = 0; i < 16; i++) queue.push([frame(false)]);
+  expect(asked).toBe(1);
+  release({ keyframe: false });
+  await Bun.sleep(0);
+  queue.push([frame(false), frame(false)]);
+  await Bun.sleep(0);
+  expect(written).toEqual([true]);
+  queue.push([frame(true), frame(false)]);
+  await Bun.sleep(0);
+  release({ keyframe: false });
+  await Bun.sleep(0);
+  expect(written).toEqual([true, true, false]);
+});
+
+test("peers that only reach each other by public address connect with a slow STUN server", async () => {
+  const stun = createSocket("udp4");
+  const replies = new Set<ReturnType<typeof setTimeout>>();
+  stun.on("message", (request, from) => {
+    // Binding success with the XOR-MAPPED-ADDRESS the request came from, half a second late.
+    const reply = Buffer.alloc(32);
+    reply.writeUInt16BE(0x0101, 0);
+    reply.writeUInt16BE(12, 2);
+    request.copy(reply, 4, 4, 20);
+    reply.writeUInt16BE(0x0020, 20);
+    reply.writeUInt16BE(8, 22);
+    reply[25] = 1;
+    reply.writeUInt16BE(from.port ^ 0x2112, 26);
+    from.address.split(".").forEach((part, i) => {
+      reply[28 + i] = Number(part) ^ request[4 + i]!;
+    });
+    replies.add(setTimeout(() => stun.send(reply, from.port, from.address), 500));
+  });
+  await new Promise<void>((resolve) => stun.bind(0, "0.0.0.0", resolve));
+  const make = () =>
+    new RTCPeerConnection({
+      ...settings(),
+      iceServers: [{ urls: `stun:127.0.0.1:${stun.address().port}` }],
+      iceUseIpv6: false,
+    });
+  const [a, b] = [make(), make()];
+  const publicOnly = (sdp?: string) => sdp!.replace(/a=candidate:.* typ host.*\r\n/g, "");
+  try {
+    a.addTransceiver("video", { direction: "recvonly" });
+    await a.setLocalDescription(await a.createOffer());
+    const offer = publicOnly(await publicDescription(a));
+    expect(offer).toContain("typ srflx");
+    await b.setRemoteDescription(new RTCSessionDescription(offer, "offer"));
+    await b.setLocalDescription(await b.createAnswer());
+    const reply = publicOnly(await publicDescription(b));
+    expect(reply).toContain("typ srflx");
+    await a.setRemoteDescription(new RTCSessionDescription(reply, "answer"));
+    for (let i = 0; i < 100 && a.connectionState !== "connected"; i++) await Bun.sleep(50);
+    expect(a.connectionState).toBe("connected");
+  } finally {
+    await Promise.all([a.close(), b.close()]);
+    replies.forEach(clearTimeout);
+    stun.close();
+  }
+}, 12_000);

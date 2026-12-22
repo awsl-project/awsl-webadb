@@ -72,7 +72,8 @@ export class AppPreview {
     return true;
   }
 
-  private expectMotion() {
+  /** Starts video before the picture moves. */
+  expectMotion() {
     if (this.video || !this.displayId || !window.VideoDecoder || this.controller.signal.aborted ||
         performance.now() < this.retryAt) return;
     void this.startVideo();

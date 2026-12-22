@@ -184,8 +184,9 @@ final class VideoRenderer implements AutoCloseable {
 
     // ---- camera stream surfaces -------------------------------------------------
 
-    void attach(String key, Surface surface) {
-        post(() -> {
+    /** Throws when the surface cannot be drawn on. */
+    void attach(String key, Surface surface) throws Exception {
+        call(() -> {
             detachNow(key);
             EGLSurface egl = EGL14.eglCreateWindowSurface(display, config, surface,
                     new int[] {EGL14.EGL_NONE}, 0);
@@ -193,7 +194,11 @@ final class VideoRenderer implements AutoCloseable {
                 throw new IllegalStateException("无法绑定摄像头画面: 0x" + Integer.toHexString(EGL14.eglGetError()));
             Target target = new Target(surface, egl);
             targets.put(key, target);
-            render(target);
+            handler.post(() -> {
+                try { if (targets.get(key) == target) render(target); }
+                catch (RuntimeException error) { System.err.println("Camera render: " + error); }
+            });
+            return null;
         });
     }
 

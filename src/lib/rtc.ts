@@ -3,6 +3,9 @@ import { nodeFetch } from "./node-transport";
 
 // ICE and DTLS take several round trips; mobile links can need half a second for each.
 const CONNECT_TIMEOUT_MS = 6_000;
+/** Mobile networks can take most of a second to answer a STUN request. */
+const GATHER_TIMEOUT_MS = 1_500;
+const REQUEST_TIMEOUT_MS = 5_000;
 const RETRY_AFTER_MS = 5 * 60_000;
 const failedNodes = new Map<string, number>();
 
@@ -44,12 +47,18 @@ async function connect(
   await pc.setLocalDescription(await pc.createOffer());
   if (pc.iceGatheringState !== "complete")
     await new Promise<void>((resolve) => {
-      // Host candidates arrive at once; do not hold the picture for slow STUN servers.
-      const timer = setTimeout(resolve, 300);
-      pc.addEventListener("icegatheringstatechange", () => {
-        if (pc.iceGatheringState !== "complete") return;
+      // Candidates travel inside the offer and none can follow. One public address is enough.
+      const done = () => {
         clearTimeout(timer);
         resolve();
+      };
+      const timer = setTimeout(done, GATHER_TIMEOUT_MS);
+      signal.addEventListener("abort", done, { once: true });
+      pc.addEventListener("icecandidate", ({ candidate }) => {
+        if (candidate && / typ srflx/.test(candidate.candidate)) done();
+      });
+      pc.addEventListener("icegatheringstatechange", () => {
+        if (pc.iceGatheringState === "complete") done();
       });
     });
   signal.throwIfAborted();
@@ -165,6 +174,7 @@ export class RtcViewer {
   private uncover?: () => void;
   private bytes = 0;
   private requests = Promise.resolve();
+  private order = 0;
   closed = false;
 
   constructor(
@@ -276,14 +286,16 @@ export class RtcViewer {
   }
 
   /** One request at a time, so a stop can never overtake the next start. */
-  private setActive(active: boolean) {
-    const request = this.requests.then(() => this.requestActive(active));
+  private setActive(active: boolean, signal?: AbortSignal) {
+    const request = this.requests.then(() => this.requestActive(active, signal));
     this.requests = request.catch(() => undefined);
     return request;
   }
 
-  private async requestActive(active: boolean) {
-    if (!this.viewerId || this.closed) return;
+  private async requestActive(active: boolean, signal?: AbortSignal) {
+    if (!this.viewerId || this.closed || signal?.aborted) return;
+    // A cancelled request may still reach the server after the next one.
+    const order = ++this.order;
     const latency = active ? await roundTrip(this.pc) : undefined;
     const response = await nodeFetch(
       this.nodeId,
@@ -291,7 +303,12 @@ export class RtcViewer {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ active, latency }),
+        body: JSON.stringify({ active, latency, order }),
+        signal: AbortSignal.any([
+          this.controller.signal,
+          AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          ...(signal ? [signal] : []),
+        ]),
       },
     );
     if (!response.ok) throw new Error("WebRTC 连接已断开");
@@ -317,7 +334,10 @@ export class RtcViewer {
         clearInterval(silence);
         draw(frame);
       };
-      await this.setActive(true);
+      const lost = this.lost.then(() => {
+        if (!signal.aborted) throw new Error("WebRTC 连接已断开");
+      });
+      await Promise.race([this.setActive(true, signal), lost, stopped]);
       if (signal.aborted) return;
       stats = setInterval(() => {
         void this.pc.getStats().then((report) => {
@@ -337,11 +357,9 @@ export class RtcViewer {
             reject(new Error("WebRTC 已连接但没有画面"));
         }, 500);
       });
-      const lost = this.lost.then(() => {
-        if (!signal.aborted) throw new Error("WebRTC 连接已断开");
-      });
       await Promise.race([lost, silent, stopped]);
     } catch (error) {
+      if (signal.aborted) return;
       this.close();
       throw error;
     } finally {
