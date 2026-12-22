@@ -206,6 +206,8 @@ On iOS 27, if the status bar still blurs the toolbar after a server upgrade, rem
 
 ## Camera and sessions
 
+Focus a field in the Android app, then tap the pencil in the bottom bar to enter text. Tap Send or press Enter to submit. The keyboard button shows the current input mode. By default, touch devices use the remote Android keyboard and computers use their local keyboard. Use the menu to override this choice for one window or select Auto to follow the device again.
+
 To stream the camera of the computer or phone running the browser, open WebADB over HTTPS or localhost and select the target device. Open **Camera → Local camera** (本机摄像头), choose an aspect ratio, start streaming and grant camera access. You can close the panel while using an app. Closing the capture page ends the stream. Both the web UI and CLI can inspect or stop it.
 
 Virtual-camera input requires the **Android 16 VirtualCamera API**. Independent windows require ROM support for VirtualDevice with ADB shell access. Camera input applies only to WebADB app windows, leaving the main-screen camera unchanged. Front and rear cameras share one source, and the phone screen can stay off. Apps may restrict multiple displays, screenshots or audio capture.

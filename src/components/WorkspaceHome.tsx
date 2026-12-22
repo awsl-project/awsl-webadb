@@ -87,6 +87,12 @@ export const WorkspaceHome = memo(function WorkspaceHome({
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const launchSearchResult = (app: LauncherApp) => {
+    searchInputRef.current?.blur();
+    setSearchQuery("");
+    setSearchFocused(false);
+    onLaunch(app);
+  };
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const [page, setPage] = useState(0);
   const pageCount = Math.max(1, Math.ceil(apps.length / PAGE_SIZE));
@@ -293,12 +299,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                   );
                 } else if (event.key === "Enter") {
                   event.preventDefault();
-                  const chosen = searchResults[activeIndex] ?? searchResults[0];
-                  if (chosen) {
-                    setSearchQuery("");
-                    setSearchFocused(false);
-                    onLaunch(chosen);
-                  }
+                  launchSearchResult(searchResults[activeIndex] ?? searchResults[0]);
                 }
               }}
               placeholder="搜索应用"
@@ -358,11 +359,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
                       aria-selected={isActive}
                       className={`phone-search-result-row ${isActive ? "is-active" : ""}`}
                       onMouseEnter={() => setActiveIndex(index)}
-                      onClick={() => {
-                        setSearchQuery("");
-                        setSearchFocused(false);
-                        onLaunch(app);
-                      }}
+                      onClick={() => launchSearchResult(app)}
                     >
                       <LauncherIcon app={app} className="size-9" running={runningPackages.has(key)} />
                       <span className="min-w-0 flex-1 text-left">

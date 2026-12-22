@@ -42,7 +42,8 @@ export interface AppWindow extends DesktopWindowState {
   wideCapable: boolean;
   landscape: boolean;
   nativeKeyboard: boolean;
-  keyboardOpen: boolean;
+  keyboardMode: "auto" | "phone" | "computer";
+  textDialogOpen: boolean;
   textInput: string;
   inputPending: boolean;
   audioAvailable: boolean;
@@ -67,9 +68,10 @@ export function useAppWindows(
   const appSessions = useMemo(() => createAppSessionsClient(nodeId), [nodeId]);
   const refreshSnapshot = useRef<(() => void) | null>(null);
   const [windows, setWindows] = useState<AppWindow[]>([]);
-  const activeId = windows
+  const activeWindow = windows
     .filter(item => item.open && !item.minimized && item.zIndex > frontToolZIndex)
-    .sort((a, b) => b.zIndex - a.zIndex)[0]?.id ?? "";
+    .sort((a, b) => b.zIndex - a.zIndex)[0];
+  const activeId = activeWindow?.id ?? "";
   const previewScope = compact ? activeId : undefined;
   const [camera, setCamera] = useState<CameraState>();
   const [cameraPending, setCameraPending] = useState(false);
@@ -229,10 +231,11 @@ export function useAppWindows(
             y: 76 + index * 20,
             width,
             height,
-            keyboardOpen: false,
             textInput: "",
             inputPending: false,
             ...previous,
+            keyboardMode: previous?.keyboardMode ?? "auto",
+            textDialogOpen: !session.minimized && Boolean(previous?.textDialogOpen),
             ...(rotated ? { x, width, height } : {}),
             app,
             displayId: session.displayId,
@@ -401,6 +404,25 @@ export function useAppWindows(
     },
     [appSessions, patchWindow, report],
   );
+  useEffect(() => {
+    if (!activeId) return;
+    const touch = window.matchMedia("(pointer: coarse)");
+    const syncKeyboard = () => {
+      if (document.hidden) return;
+      const item = windowsRef.current.find((item) => item.id === activeId);
+      if (!item) return;
+      const nativeKeyboard = item.keyboardMode === "auto" ? touch.matches : item.keyboardMode === "phone";
+      if (nativeKeyboard !== Boolean(item.nativeKeyboard))
+        void changeWindow(activeId, { nativeKeyboard });
+    };
+    syncKeyboard();
+    touch.addEventListener("change", syncKeyboard);
+    document.addEventListener("visibilitychange", syncKeyboard);
+    return () => {
+      touch.removeEventListener("change", syncKeyboard);
+      document.removeEventListener("visibilitychange", syncKeyboard);
+    };
+  }, [activeId, activeWindow?.keyboardMode, changeWindow]);
   const action = useCallback(
     async (id: string, body: object) => {
       previews.current.get(id)?.wake();
@@ -630,7 +652,7 @@ export function useAppWindows(
       patchWindow(id, { inputPending: true });
       try {
         await appSessions.action(id, { type: "setText", value });
-        patchWindow(id, { textInput: "" });
+        patchWindow(id, { textInput: "", textDialogOpen: false });
       } catch (error) {
         report(error);
       } finally {
@@ -870,10 +892,6 @@ export function useAppWindows(
     rotateWindow,
     runningPackages: new Set(windows.map((item) => appKey(item.app))),
     retryWindow: (id: string) => changeWindow(id, { restart: true }),
-    toggleNativeKeyboard: (id: string) => {
-      const item = windowsRef.current.find((item) => item.id === id);
-      if (item) changeWindow(id, { nativeKeyboard: !item.nativeKeyboard });
-    },
     pointerDown,
     pointerMove,
     pointerUp,

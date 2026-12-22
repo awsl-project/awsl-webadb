@@ -104,16 +104,13 @@
   box-shadow: none;
 }
 
-.app-stream-text-input {
-  min-width: 90px;
-  max-width: 220px;
-  height: 34px;
-  flex: 1;
-  padding: 0 11px;
-  border: 1px solid rgba(181, 231, 242, 0.2);
-  border-radius: 10px;
-  outline: 0;
-  font-size: 0.7rem;
+.app-stream-navigation .keyboard-mode {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+  width: 66px;
+  font-size: 13px;
+  white-space: nowrap;
 }
 
 .mobile-shell {
