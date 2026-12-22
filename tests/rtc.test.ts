@@ -193,12 +193,14 @@ test("a sudden bandwidth drop limits the rate to what got through", () => {
   // 10 Mbps sent, four of five packets lost.
   for (let i = 0; i < 400; i++) guard.send(1250, i);
   const lost = Array.from({ length: 400 }, (_, i) => i).filter((i) => i % 5);
-  expect(guard.report(lost, 400)).toBe(true);
+  // Packets can simply be late: only a repeated report counts.
+  expect(guard.report(lost, 8_000_000, 390)).toBe(false);
+  expect(guard.report(lost, 8_000_000, 400)).toBe(true);
   const limit = guard.apply(8_000_000, 401);
-  expect(limit).toBeGreaterThan(1_000_000);
-  expect(limit).toBeLessThan(2_500_000);
+  // About 1.6 Mbps got through, but one cut stops at a third of the old rate.
+  expect(limit).toBeCloseTo(8_000_000 / 3);
   // Late reports about the same loss do not cut again.
-  expect(guard.report(lost, 500)).toBe(false);
+  expect(guard.report(lost, 8_000_000, 500)).toBe(false);
   for (let now = 1500; now < 12_000; now += 100) guard.apply(8_000_000, now);
   expect(guard.apply(8_000_000, 12_000)).toBe(8_000_000);
 });
@@ -206,7 +208,19 @@ test("a sudden bandwidth drop limits the rate to what got through", () => {
 test("ordinary packet loss does not limit the rate", () => {
   const guard = new LossGuard();
   for (let i = 0; i < 400; i++) guard.send(1250, i);
-  expect(guard.report(Array.from({ length: 20 }, (_, i) => i * 20), 400)).toBe(false);
+  const lost = Array.from({ length: 20 }, (_, i) => i * 20);
+  expect(guard.report(lost, 8_000_000, 390)).toBe(false);
+  expect(guard.report(lost, 8_000_000, 400)).toBe(false);
+  expect(guard.apply(8_000_000, 401)).toBe(8_000_000);
+});
+
+test("loss while the picture needs little does not limit the rate", () => {
+  const guard = new LossGuard();
+  // 1 Mbps sent although 8 Mbps are allowed.
+  for (let i = 0; i < 400; i += 10) guard.send(1250, i);
+  const lost = Array.from({ length: 30 }, (_, i) => i);
+  guard.report(lost, 8_000_000, 390);
+  expect(guard.report(lost, 8_000_000, 400)).toBe(false);
   expect(guard.apply(8_000_000, 401)).toBe(8_000_000);
 });
 

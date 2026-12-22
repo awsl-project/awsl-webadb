@@ -262,10 +262,13 @@ export class FrameSender {
 /**
  * Reacts to a sudden loss of bandwidth faster than the estimator: when many of the packets just
  * sent are reported missing, the rate that did get through becomes a limit, which then relaxes.
+ * Mobile links deliver packets late or out of order, so one report alone does not count as loss,
+ * and neither does anything while the picture needs far less than the rate it may use.
  */
 export class LossGuard {
   private sent: { at: number; bytes: number }[] = [];
   private lost = new Map<number, number>();
+  private reported = new Map<number, number>();
   private limit = Infinity;
   private changedAt = -Infinity;
 
@@ -275,22 +278,27 @@ export class LossGuard {
   }
 
   /** Returns true when the limit just dropped. */
-  report(sequences: number[], now = performance.now()) {
+  report(sequences: number[], target: number, now = performance.now()) {
     // Reports about packets sent before the last cut still trickle in.
     if (now - this.changedAt < WINDOW_MS) return false;
     for (const sequence of sequences)
-      if (!this.lost.has(sequence)) this.lost.set(sequence, now);
+      if (!this.reported.has(sequence)) this.reported.set(sequence, now);
+      else if (!this.lost.has(sequence)) this.lost.set(sequence, now);
+    for (const [sequence, at] of this.reported)
+      if (now - at > 2000) this.reported.delete(sequence);
     for (const [sequence, at] of this.lost)
       if (now - at > WINDOW_MS) this.lost.delete(sequence);
     const recent = this.sent.filter((packet) => now - packet.at <= WINDOW_MS);
     const ratio = Math.min(0.9, this.lost.size / Math.max(1, recent.length));
     if (this.lost.size < 20 || ratio < 0.2) return false;
     const bits = recent.reduce((total, packet) => total + packet.bytes * 8, 0);
+    const rate = (bits / WINDOW_MS) * 1000;
+    if (rate < target * 0.5) return false;
     // One cut never takes more than two thirds: a short window can overstate the loss.
     this.limit = Math.max(
       RTC_MIN_BITRATE,
-      this.limit === Infinity ? 0 : this.limit / 3,
-      (bits / WINDOW_MS) * 1000 * (1 - ratio) * 0.8,
+      Math.min(this.limit, target) / 3,
+      rate * (1 - ratio) * 0.8,
     );
     this.changedAt = now;
     this.lost.clear();
@@ -541,7 +549,7 @@ export async function sendDisplay(
     });
     sender.onGenericNack.subscribe((nack) => {
       if (missing.report(nack.lost)) requestKey();
-      if (!guard.report(nack.lost)) return;
+      if (!guard.report(nack.lost, target)) return;
       // What is still queued was made for the old rate.
       frames.reset();
       adapt();
