@@ -42,6 +42,12 @@ public final class CameraPreviewTest {
         if (!Arrays.equals(DisplayEncoder.encodedSize(1080, 1920, 1920), new int[] {1080, 1920})
                 || !Arrays.equals(DisplayEncoder.encodedSize(1081, 2403, 1080), new int[] {486, 1080}))
             throw new AssertionError("encoded size");
+        TouchInput.Clock clock = new TouchInput.Clock();
+        // The second packet is 40 ms late and the third arrives with it: both keep their own time.
+        if (clock.place(true, 1000, 5000) != 5000 || clock.place(false, 1010, 5050) != 5010
+                || clock.place(false, 1020, 5050) != 5020 || clock.place(false, 1030, 5025) != 5025
+                || clock.place(false, 1030, 5025) != 5026)
+            throw new AssertionError("Touch times must follow the browser and move forward");
         if (DisplayEncoder.clampBitrate(1) != DisplayEncoder.MIN_BITRATE
                 || DisplayEncoder.clampBitrate(Integer.MAX_VALUE) != DisplayEncoder.MAX_BITRATE)
             throw new AssertionError("encoder bitrate limits");

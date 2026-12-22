@@ -115,7 +115,7 @@ export function useAppWindows(
   const resizeTimers = useRef(new Map<string, number>());
   const scroll = useRef({ id: "", time: 0, delta: 0, direction: 0, busy: false });
   const pointers = useRef(
-    new Map<string, { pointerId: number; lastMove: number }>(),
+    new Map<string, { pointerId: number; lastMove: number; live: boolean }>(),
   );
   const audio = useDeviceAudio(transportId, deviceId, onMessage, nodeId);
   useEffect(() => {
@@ -615,8 +615,13 @@ export function useAppWindows(
     event.currentTarget.focus();
     event.currentTarget.setPointerCapture(event.pointerId);
     scroll.current.id = "";
-    pointers.current.set(id, { pointerId: event.pointerId, lastMove: 0 });
+    // One gesture never mixes both ways of sending.
+    const live = Boolean(
+      previews.current.get(id)?.touch(0, position.pointerX, position.pointerY, event.timeStamp),
+    );
+    pointers.current.set(id, { pointerId: event.pointerId, lastMove: 0, live });
     focusWindow(id);
+    if (live) return;
     void action(id, {
       type: "touch",
       action: 0,
@@ -629,13 +634,16 @@ export function useAppWindows(
     if (
       !pointer ||
       pointer.pointerId !== event.pointerId ||
-      Date.now() - pointer.lastMove < 50
+      Date.now() - pointer.lastMove < (pointer.live ? 4 : 50)
     )
       return;
     const position = point(id, event);
     if (!position) return;
     pointer.lastMove = Date.now();
     event.preventDefault();
+    const sent = previews.current.get(id)?.touch(2, position.pointerX, position.pointerY, event.timeStamp);
+    if (pointer.live && sent) return;
+    pointer.live = false;
     void action(id, {
       type: "touch",
       action: 2,
@@ -644,16 +652,20 @@ export function useAppWindows(
     });
   };
   const pointerUp = (id: string, event: PointerEvent<HTMLCanvasElement>) => {
-    if (pointers.current.get(id)?.pointerId !== event.pointerId) return;
+    const pointer = pointers.current.get(id);
+    if (pointer?.pointerId !== event.pointerId) return;
     pointers.current.delete(id);
     const position = point(id, event);
     if (!position) return;
     event.preventDefault();
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId);
+    const type = event.type === "pointerup" ? 1 : 3;
+    if (pointer.live && previews.current.get(id)?.touch(type, position.pointerX, position.pointerY, event.timeStamp))
+      return;
     void action(id, {
       type: "touch",
-      action: event.type === "pointerup" ? 1 : 3,
+      action: type,
       x: position.pointerX,
       y: position.pointerY,
     });

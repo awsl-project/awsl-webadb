@@ -19,6 +19,7 @@ import {
   type FileCameraSession,
 } from "../src/lib/file-camera";
 import type { AdbConnection } from "../src/types";
+import { validTouchPacket } from "../shared/touch";
 import { createTaskQueue } from "./task-queue";
 import {
   receiveCamera,
@@ -417,6 +418,59 @@ export function installAppSessions(
           microphones.delete(transportId);
         }
       }).catch(() => undefined);
+    }
+  };
+  /** Passes touches straight to the phone, past the queue that screenshots and commands share. */
+  const streamTouch = async (socket: WebSocket, id: string) => {
+    socket.on("error", () => socket.terminate());
+    const session = sessions.get(id);
+    if (shuttingDown || !session) {
+      socket.close(1008, "应用窗口未打开");
+      return;
+    }
+    const closed = new Promise<void>((resolve) => socket.once("close", resolve));
+    let channel: Adb.Socket | undefined;
+    try {
+      const socketName = `webadb-touch-${crypto.randomUUID()}`;
+      await enqueue(session.transportId, async () => {
+        const current = await devices.get(session.transportId);
+        if (!current || sessions.get(id) !== session)
+          throw new Error("应用会话已关闭");
+        await current.helper.request({
+          type: "startTouch",
+          displayId: session.displayId,
+          socketName,
+        });
+        channel = await current.adb.createSocket(`localabstract:${socketName}`);
+      });
+      if (!channel || socket.readyState !== WebSocket.OPEN) return;
+      const writer = channel.writable.getWriter();
+      void channel.closed.then(
+        () => socket.close(1011, "手机端触控通道已关闭"),
+        () => socket.close(1011, "手机端触控通道已断开"),
+      );
+      socket.on("message", (bytes, binary) => {
+        if (
+          !binary ||
+          !Buffer.isBuffer(bytes) ||
+          sessions.get(id) !== session ||
+          !validTouchPacket(bytes, session.width, session.height)
+        ) {
+          socket.close(1003, "无效的触控数据");
+          return;
+        }
+        session.lastUsed = Date.now();
+        void writer
+          .write(bytes)
+          .catch(() => socket.close(1011, "触控传输中断"));
+      });
+      socket.send("ready");
+      await closed;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      socket.close(1011, Array.from(reason).slice(0, 30).join(""));
+    } finally {
+      await Promise.resolve(channel?.close()).catch(() => undefined);
     }
   };
   const run = (args: string[], adb: AdbConnection) =>
@@ -1544,5 +1598,5 @@ export function installAppSessions(
   };
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
-  return { dispose, streamMicrophone };
+  return { dispose, streamMicrophone, streamTouch };
 }

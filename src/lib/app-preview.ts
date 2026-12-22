@@ -1,3 +1,6 @@
+import { LOCAL_NODE_ID } from "../../shared/nodes";
+import { touchPacket } from "../../shared/touch";
+import { toWebSocketUrl } from "./adb-server-websocket";
 import { isMeshNodeRelayed, nodeFetch } from "./node-transport";
 import { RtcViewer, rtcAvailable } from "./rtc";
 import { videoStats, type VideoStats } from "./video-stats";
@@ -14,6 +17,9 @@ export class AppPreview {
   private viewer?: RtcViewer;
   private playing = false;
   private retryAt = 0;
+  private input?: WebSocket;
+  private inputReady = false;
+  private inputTimer = 0;
   private warmUntil = 0;
   private samples: { time: number; size: number }[] = [];
 
@@ -23,10 +29,11 @@ export class AppPreview {
     private nodeId: string,
     private transportId: string,
     readonly displayId: number,
-    id: string,
+    private id: string,
   ) {
     this.path = `/api/app-sessions/${id}`;
     this.stats = videoStats(canvas);
+    this.connectInput();
   }
 
   stop() {
@@ -34,6 +41,41 @@ export class AppPreview {
     this.video?.abort();
     this.viewer?.close();
     this.stats.h264 = false;
+    clearTimeout(this.inputTimer);
+    this.input?.close();
+  }
+
+  /** Touches have their own connection; remote nodes keep using one request per touch. */
+  private connectInput() {
+    if (this.nodeId !== LOCAL_NODE_ID) return;
+    const input = new WebSocket(toWebSocketUrl(`/ws/touch?sessionId=${this.id}`));
+    this.input = input;
+    input.onmessage = () => {
+      this.inputReady = true;
+    };
+    input.onclose = () => {
+      this.inputReady = false;
+      if (!this.controller.signal.aborted)
+        this.inputTimer = window.setTimeout(() => this.connectInput(), 3000);
+    };
+  }
+
+  /** Returns false when the caller has to send this touch as a request. */
+  touch(action: number, x: number, y: number, time: number) {
+    // A finger that moves is about to move the picture. Far away, waiting for proof costs seconds.
+    if (action === 2 || (action === 0 && (this.stats.latency ?? 0) > 60)) this.expectMotion();
+    const { input } = this;
+    if (!input || !this.inputReady || input.readyState !== WebSocket.OPEN) return false;
+    this.wake();
+    // On a stalled link newer positions replace the ones that could not leave.
+    if (action !== 2 || input.bufferedAmount < 1000) input.send(touchPacket(action, time, x, y));
+    return true;
+  }
+
+  private expectMotion() {
+    if (this.video || !this.displayId || !window.VideoDecoder || this.controller.signal.aborted ||
+        performance.now() < this.retryAt) return;
+    void this.startVideo();
   }
 
   wake() {

@@ -38,7 +38,7 @@ public final class CameraServer implements AutoCloseable {
     static final int MAX_FRAME = 2 * 1024 * 1024;
     private final Context context;
     private final Map<String, Surface> surfaces = new HashMap<>();
-    private final Map<Integer, android.hardware.input.VirtualTouchscreen> touchscreens = new HashMap<>();
+    private final Map<Integer, android.hardware.input.VirtualTouchscreen> touchscreens = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<Integer, VirtualDisplay> displays = new HashMap<>();
     private final Map<Integer, ImageReader> displayReaders = new HashMap<>();
     private static final class DisplayFrame {
@@ -67,6 +67,7 @@ public final class CameraServer implements AutoCloseable {
     private VirtualCamera back;
     private MicrophoneInput microphone;
     private final java.util.Set<DisplayEncoder> encoders = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final java.util.Set<TouchInput> touchInputs = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private int microphoneDisplayId;
     private int recordingSessionId;
     private int cameraWidth;
@@ -110,6 +111,22 @@ public final class CameraServer implements AutoCloseable {
     private void stopEncoders(int displayId) {
         for (DisplayEncoder encoder : encoders)
             if (displayId < 0 || encoder.displayId() == displayId) { encoders.remove(encoder); encoder.close(); }
+    }
+
+    private void startTouch(int id, String socketName) throws java.io.IOException {
+        if (!touchscreens.containsKey(id) || !socketName.matches("webadb-touch-[a-f0-9-]{36}"))
+            throw new IllegalArgumentException("无效的触控请求");
+        if (touchInputs.size() >= 32) throw new IllegalStateException("触控连接过多");
+        java.util.concurrent.atomic.AtomicReference<TouchInput> self = new java.util.concurrent.atomic.AtomicReference<>();
+        TouchInput input = new TouchInput(id, socketName, () -> touchscreens.get(id),
+                () -> { TouchInput done = self.get(); if (done != null) touchInputs.remove(done); });
+        self.set(input);
+        touchInputs.add(input);
+    }
+
+    private void stopTouch(int displayId) {
+        for (TouchInput input : touchInputs)
+            if (displayId < 0 || input.displayId() == displayId) { touchInputs.remove(input); input.close(); }
     }
 
     private static void command(String... args) throws Exception {
@@ -657,6 +674,9 @@ public final class CameraServer implements AutoCloseable {
                     } else if (request.getString("type").equals("startEncoder")) {
                         int[] size = startEncoder(request);
                         send(output, new JSONObject().put("type", "encoder").put("width", size[0]).put("height", size[1]));
+                    } else if (request.getString("type").equals("startTouch")) {
+                        startTouch(request.getInt("displayId"), request.getString("socketName"));
+                        send(output, new JSONObject().put("type", "touchInput"));
                     } else if (request.getString("type").equals("resizeDisplay")) {
                         stopEncoders(request.getInt("displayId"));
                         resizeDisplay(request.getInt("displayId"), request.getInt("width"), request.getInt("height"));
@@ -664,12 +684,8 @@ public final class CameraServer implements AutoCloseable {
                     } else if (request.getString("type").equals("touch")) {
                         android.hardware.input.VirtualTouchscreen touchscreen = touchscreens.get(request.getInt("displayId"));
                         if (touchscreen == null) throw new IllegalArgumentException("应用触控已关闭");
-                        int action = request.getInt("action");
-                        boolean cancel = action == VirtualTouchEvent.ACTION_CANCEL;
-                        touchscreen.sendTouchEvent(new VirtualTouchEvent.Builder()
-                                .setPointerId(0).setToolType(cancel ? VirtualTouchEvent.TOOL_TYPE_PALM : VirtualTouchEvent.TOOL_TYPE_FINGER)
-                                .setAction(action).setX((float) request.getDouble("x"))
-                                .setY((float) request.getDouble("y")).setPressure(cancel || action == VirtualTouchEvent.ACTION_UP ? 0 : 1).build());
+                        touchscreen.sendTouchEvent(TouchInput.builder(request.getInt("action"),
+                                (float) request.getDouble("x"), (float) request.getDouble("y")).build());
                         send(output, new JSONObject().put("type", "touch"));
                     } else if (request.getString("type").equals("displayFrame")) {
                         ImageReader reader = displayReaders.get(request.getInt("displayId"));
@@ -720,7 +736,7 @@ public final class CameraServer implements AutoCloseable {
                         send(output, new JSONObject().put("type", "microphone"));
                     } else if (request.getString("type").equals("releaseDisplay")) {
                         int id = request.getInt("displayId");
-                        stopEncoders(id);
+                        stopEncoders(id); stopTouch(id);
                         if (microphone != null && !microphone.isShared() && id == microphoneDisplayId)
                             stopMicrophone();
                         android.hardware.input.VirtualTouchscreen touchscreen = touchscreens.remove(id);
@@ -802,7 +818,7 @@ public final class CameraServer implements AutoCloseable {
     @Override public void close() {
         if (!closed.compareAndSet(false, true)) return;
         try { stopMicrophone(); } catch (RuntimeException ignored) {}
-        stopEncoders(-1);
+        stopEncoders(-1); stopTouch(-1);
         automation.close();
         revokeCameraPermissions();
         for (android.hardware.input.VirtualTouchscreen touchscreen : touchscreens.values()) {
