@@ -333,7 +333,10 @@ export async function sendRtcCamera(
     });
     preferH264(transceiver);
     await connect(pc, nodeId, path, { "X-Source-Id": producerId }, signal);
-    return { pc, lost: untilClosed(pc, signal) };
+    const lost = untilClosed(pc, signal);
+    // A path that recovers later must not send next to the HTTP stream.
+    lost.catch(() => pc.close());
+    return { pc, lost };
   } catch (error) {
     pc.close();
     throw error;
