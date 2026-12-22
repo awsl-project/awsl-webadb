@@ -1,4 +1,5 @@
 import { isMeshNodeRelayed, nodeFetch } from "./node-transport";
+import { RtcViewer, rtcAvailable } from "./rtc";
 import { videoStats, type VideoStats } from "./video-stats";
 
 export class AppPreview {
@@ -10,6 +11,7 @@ export class AppPreview {
   private idle = 0;
   private next = 0;
   private video?: AbortController;
+  private viewer?: RtcViewer;
   private playing = false;
   private retryAt = 0;
   private warmUntil = 0;
@@ -30,6 +32,7 @@ export class AppPreview {
   stop() {
     this.controller.abort();
     this.video?.abort();
+    this.viewer?.close();
     this.stats.h264 = false;
   }
 
@@ -72,10 +75,19 @@ export class AppPreview {
     this.stats.frames++;
   }
 
+  /** Connects ahead of time, so video starts as soon as the picture moves. */
+  private prepare() {
+    if (this.viewer && !this.viewer.closed) return;
+    this.viewer = undefined;
+    if (!this.displayId || !window.VideoDecoder || this.controller.signal.aborted || !rtcAvailable(this.nodeId)) return;
+    this.viewer = new RtcViewer(this.nodeId, this.path + "/rtc");
+  }
+
   private async startVideo() {
     const controller = new AbortController();
     this.video = controller;
     this.samples = [];
+    this.prepare();
     let motion = performance.now();
     let rendered = 0;
     const previews = this.stats.frames;
@@ -110,7 +122,7 @@ export class AppPreview {
         }
       }, size => {
         this.stats.bytes += size;
-      }, () => this.stats.frames);
+      }, () => this.stats.frames, this.viewer);
     } catch {
       if (!controller.signal.aborted) this.retryAt = performance.now() + 60_000;
     } finally {
@@ -175,6 +187,7 @@ export class AppPreview {
         this.draw(bitmap, patch);
         this.frame = frame;
         this.idle = 0;
+        this.prepare();
       } finally {
         bitmap.close();
       }

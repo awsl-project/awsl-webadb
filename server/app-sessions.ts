@@ -20,7 +20,12 @@ import {
 } from "../src/lib/file-camera";
 import type { AdbConnection } from "../src/types";
 import { createTaskQueue } from "./task-queue";
-import { receiveCamera, sendDisplay, type RtcSession } from "./rtc";
+import {
+  receiveCamera,
+  sendDisplay,
+  type DisplaySession,
+  type RtcSession,
+} from "./rtc";
 import {
   browserCameraSize,
   cameraFormat,
@@ -520,7 +525,7 @@ export function installAppSessions(
     }
   };
   // WebRTC media runs beside the command queue; these only track what must be closed.
-  const viewers = new Map<string, Set<RtcSession>>();
+  const viewers = new Map<string, Set<DisplaySession>>();
   const cameraPeers = new Map<string, RtcSession>();
   const closeViewers = (id: string) => {
     for (const viewer of viewers.get(id) ?? []) viewer.close();
@@ -1118,9 +1123,21 @@ export function installAppSessions(
         res.json({ token: await current.video });
         return;
       }
+      if (operation === "rtc" && viewerId && req.method === "POST") {
+        const viewer = [...(viewers.get(session.id) ?? [])].find(
+          (item) => item.id === viewerId,
+        );
+        if (!viewer) {
+          res.status(404).json({ message: "视频连接已关闭" });
+          return;
+        }
+        viewer.setActive(req.body?.active === true);
+        res.status(204).end();
+        return;
+      }
       if (operation === "rtc" && req.method === "POST") {
         const offer = offerSdp(req.body?.sdp);
-        const viewer = await sendDisplay(offer, async (bitrate) => {
+        const viewer = await sendDisplay(offer, async (bitrate, maxSide) => {
           const current = await devices.get(session.transportId);
           if (!current || sessions.get(session.id) !== session)
             throw new Error("应用会话已关闭");
@@ -1128,7 +1145,7 @@ export function installAppSessions(
           await current.helper.request({
             type: "startEncoder",
             displayId: session.displayId,
-            maxSide: 1920,
+            maxSide,
             bitrate,
             socketName,
           });
@@ -1138,7 +1155,7 @@ export function installAppSessions(
           viewer.close();
           throw new Error("应用会话已关闭");
         }
-        const active = viewers.get(session.id) ?? new Set<RtcSession>();
+        const active = viewers.get(session.id) ?? new Set<DisplaySession>();
         viewers.set(session.id, active);
         active.add(viewer);
         void viewer.closed.then(() => {

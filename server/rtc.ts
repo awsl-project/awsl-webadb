@@ -24,6 +24,20 @@ export const RTC_MIN_BITRATE = 300_000;
 export const RTC_START_BITRATE = 4_000_000;
 export const RTC_MAX_BITRATE = 12_000_000;
 
+const RESEND_MS = 250;
+const WINDOW_MS = 400;
+const PROBE_INTERVAL_MS = 3000;
+const DISPLAY_SIDES = [
+  { side: 1920, min: 2_200_000 },
+  { side: 1280, min: 900_000 },
+  { side: 854, min: 0 },
+];
+
+export interface DisplaySession extends RtcSession {
+  /** Starts or stops the phone encoder; the connection stays ready in between. */
+  setActive: (active: boolean) => void;
+}
+
 export interface RtcSession {
   id: string;
   answer: string;
@@ -135,6 +149,23 @@ class UnpacedEstimator extends GccBandwidthEstimator {
   override getPacingBitrateBps() {
     return 0;
   }
+
+  /**
+   * Checks for free bandwidth with one short burst. Growth alone is about 8% a second. The
+   * controller probes when its maximum rises, so lower it to the present rate first.
+   */
+  probeUp() {
+    // Zero until the first feedback; the controller's own start-up probes are running then.
+    if (!this.availableBitrate) return;
+    const current = Math.max(RTC_MIN_BITRATE, this.availableBitrate);
+    if (current >= RTC_MAX_BITRATE * 0.8) return;
+    this.setBitrates(RTC_MIN_BITRATE, 0, current);
+    this.setBitrates(
+      RTC_MIN_BITRATE,
+      0,
+      Math.min(RTC_MAX_BITRATE, current * 2.5),
+    );
+  }
 }
 
 interface EncodedUnit {
@@ -180,12 +211,17 @@ export class FrameSender {
       this.queue.length > 2 &&
       this.queuedBytes > Math.max(150_000, (this.bitrate / 8) * 0.3)
     ) {
-      this.clear();
-      this.needKey = true;
+      this.reset();
       this.requestKey();
       return;
     }
     void this.drain();
+  }
+
+  /** Drops everything not sent yet and waits for a new key frame. */
+  reset() {
+    this.clear();
+    this.needKey = true;
   }
 
   private clear() {
@@ -223,7 +259,112 @@ export class FrameSender {
   }
 }
 
-function createPeer() {
+/**
+ * Reacts to a sudden loss of bandwidth faster than the estimator: when many of the packets just
+ * sent are reported missing, the rate that did get through becomes a limit, which then relaxes.
+ */
+export class LossGuard {
+  private sent: { at: number; bytes: number }[] = [];
+  private lost = new Map<number, number>();
+  private limit = Infinity;
+  private changedAt = -Infinity;
+
+  send(bytes: number, now = performance.now()) {
+    this.sent.push({ at: now, bytes });
+    while (now - this.sent[0]!.at > WINDOW_MS) this.sent.shift();
+  }
+
+  /** Returns true when the limit just dropped. */
+  report(sequences: number[], now = performance.now()) {
+    // Reports about packets sent before the last cut still trickle in.
+    if (now - this.changedAt < WINDOW_MS) return false;
+    for (const sequence of sequences)
+      if (!this.lost.has(sequence)) this.lost.set(sequence, now);
+    for (const [sequence, at] of this.lost)
+      if (now - at > WINDOW_MS) this.lost.delete(sequence);
+    const recent = this.sent.filter((packet) => now - packet.at <= WINDOW_MS);
+    const ratio = Math.min(0.9, this.lost.size / Math.max(1, recent.length));
+    if (this.lost.size < 20 || ratio < 0.2) return false;
+    const bits = recent.reduce((total, packet) => total + packet.bytes * 8, 0);
+    // One cut never takes more than two thirds: a short window can overstate the loss.
+    this.limit = Math.max(
+      RTC_MIN_BITRATE,
+      this.limit === Infinity ? 0 : this.limit / 3,
+      (bits / WINDOW_MS) * 1000 * (1 - ratio) * 0.8,
+    );
+    this.changedAt = now;
+    this.lost.clear();
+    this.sent = [];
+    return true;
+  }
+
+  /** A probe showed that the bandwidth is back. */
+  release() {
+    this.limit = Infinity;
+  }
+
+  /** Applies the limit to the estimator's rate and raises it by a quarter every second. */
+  apply(estimate: number, now = performance.now()) {
+    if (this.limit === Infinity) return estimate;
+    if (now - this.changedAt > 1000) {
+      this.limit *= 1.25;
+      this.changedAt = now;
+      if (this.limit > estimate * 1.5) this.limit = Infinity;
+    }
+    return Math.min(estimate, this.limit);
+  }
+}
+
+/**
+ * Notices packets the viewer still misses after they became too old to send again. Browsers wait
+ * about three seconds before they ask for a key frame themselves.
+ */
+export class MissingPackets {
+  private readonly since = new Map<number, number>();
+  private askedAt = -Infinity;
+
+  /** Returns true when only a new key frame can repair the picture. */
+  report(sequences: number[], now = performance.now()) {
+    let beyondRepair = false;
+    for (const sequence of sequences) {
+      const first = this.since.get(sequence);
+      if (first === undefined) this.since.set(sequence, now);
+      else if (now - first > RESEND_MS) beyondRepair = true;
+    }
+    for (const [sequence, first] of this.since)
+      if (now - first > 5000) this.since.delete(sequence);
+    if (!beyondRepair || now - this.askedAt < 700) return false;
+    this.askedAt = now;
+    return true;
+  }
+}
+
+/** Picks the longest side for a bitrate; steps down at once and back up only when it is stable. */
+export class SizeLadder {
+  side = DISPLAY_SIDES[0]!.side;
+  private roomSince?: number;
+
+  update(bitrate: number, now = performance.now()) {
+    const current = DISPLAY_SIDES.findIndex((step) => step.side === this.side);
+    const fit = DISPLAY_SIDES.findIndex((step) => bitrate >= step.min);
+    if (fit > current) {
+      this.side = DISPLAY_SIDES[fit]!.side;
+      this.roomSince = undefined;
+      return true;
+    }
+    if (!current || bitrate < DISPLAY_SIDES[current - 1]!.min * 1.4) {
+      this.roomSince = undefined;
+      return false;
+    }
+    this.roomSince ??= now;
+    if (now - this.roomSince < 2000) return false;
+    this.side = DISPLAY_SIDES[current - 1]!.side;
+    this.roomSince = undefined;
+    return true;
+  }
+}
+
+function createPeer(created?: (estimator: UnpacedEstimator) => void) {
   const feedback = [useNACK(), usePLI(), useTWCC()];
   return new RTCPeerConnection({
     iceServers: DEFAULT_ICE_SERVERS,
@@ -248,12 +389,13 @@ function createPeer() {
         RTC_START_BITRATE,
         RTC_MAX_BITRATE,
       );
+      created?.(estimator);
       return estimator;
     },
     // Without limits, repeated requests for the same packets flood a link that is already full.
     retransmissionHistory: {
       maxPackets: 1024,
-      durationMs: 250,
+      durationMs: RESEND_MS,
       minRetransmitIntervalMs: 80,
     },
   });
@@ -310,18 +452,21 @@ async function answer(pc: RTCPeerConnection, offer: string) {
   };
 }
 
-/** Sends one phone display encoder to a browser and adapts its bitrate to the network. */
+/**
+ * Connects one browser to one phone display. The encoder runs only while the picture is wanted,
+ * and its bitrate and size follow the network.
+ */
 export async function sendDisplay(
   offer: string,
-  openEncoder: (bitrate: number) => Promise<Adb.Socket>,
-): Promise<RtcSession> {
-  const pc = createPeer();
-  let socket: Adb.Socket | undefined;
-  let writer: ReturnType<Adb.Socket["writable"]["getWriter"]> | undefined;
-  const session = watch(pc, () => {
-    void writer?.abort().catch(() => undefined);
-    void Promise.resolve(socket?.close()).catch(() => undefined);
+  openEncoder: (bitrate: number, maxSide: number) => Promise<Adb.Socket>,
+): Promise<DisplaySession> {
+  let estimator: UnpacedEstimator | undefined;
+  const pc = createPeer((created) => {
+    estimator = created;
   });
+  let encoder: AbortController | undefined;
+  let writer: ReturnType<Adb.Socket["writable"]["getWriter"]> | undefined;
+  const session = watch(pc, () => encoder?.abort());
   try {
     const finish = await answer(pc, offer);
     const track = new MediaStreamTrack({ kind: "video" });
@@ -331,11 +476,12 @@ export async function sendDisplay(
     const { sender } = transceiver;
 
     const command = (kind: number, value: number) => {
-      if (!writer || session.isClosed()) return;
+      if (!writer) return;
       const packet = Buffer.alloc(5);
       packet[0] = kind;
       packet.writeInt32BE(value, 1);
-      void writer.write(packet).catch(session.close);
+      const failing = encoder;
+      void writer.write(packet).catch(() => failing?.abort());
     };
     let keyAt = -Infinity;
     const requestKey = () => {
@@ -345,19 +491,48 @@ export async function sendDisplay(
       command(2, 0);
     };
     sender.onKeyFrameRequest.subscribe(requestKey);
+
+    const guard = new LossGuard();
+    const missing = new MissingPackets();
+    const ladder = new SizeLadder();
+    let estimate = RTC_START_BITRATE;
     let target = RTC_START_BITRATE;
     let changedAt = -Infinity;
-    sender.onAvailableBitrate.subscribe((estimate) => {
+    let calmSince = performance.now();
+    const adapt = () => {
+      const now = performance.now();
       // Leave room for RTP headers and retransmissions.
       const next = Math.round(
-        Math.min(RTC_MAX_BITRATE, Math.max(RTC_MIN_BITRATE, estimate * 0.9)),
+        Math.min(
+          RTC_MAX_BITRATE,
+          Math.max(RTC_MIN_BITRATE, guard.apply(estimate, now) * 0.9),
+        ),
       );
-      const now = performance.now();
+      if (now - calmSince > PROBE_INTERVAL_MS) {
+        calmSince = now;
+        estimator?.probeUp();
+      }
+      if (ladder.update(next, now)) command(3, ladder.side);
       const drop = next < target * 0.9;
+      if (drop) calmSince = now;
       if (!drop && (next < target * 1.08 || now - changedAt < 500)) return;
       target = frames.bitrate = next;
       changedAt = now;
       command(1, next);
+    };
+    sender.onAvailableBitrate.subscribe((bitrate) => {
+      // Only a successful probe raises the estimate this much at once.
+      if (bitrate > estimate * 1.3) guard.release();
+      estimate = bitrate;
+      adapt();
+    });
+    sender.onGenericNack.subscribe((nack) => {
+      if (missing.report(nack.lost)) requestKey();
+      if (!guard.report(nack.lost)) return;
+      // What is still queued was made for the old rate.
+      frames.reset();
+      adapt();
+      requestKey();
     });
 
     const packetizer = new H264Packetizer({
@@ -371,34 +546,57 @@ export async function sendDisplay(
           Number(((unit.pts * 9n) / 100n) & 0xffffffffn),
           { isKeyframe: unit.key },
         ),
-      (packet) => sender.sendRtp(packet),
+      (packet) => {
+        guard.send(packet.payload.length);
+        return sender.sendRtp(packet);
+      },
       requestKey,
     );
-    const pump = async () => {
-      socket = await openEncoder(target);
-      if (session.isClosed()) {
-        await socket.close();
-        return;
-      }
-      writer = socket.writable.getWriter();
+    const pump = async (signal: AbortSignal) => {
+      const socket = await openEncoder(target, ladder.side);
+      const output = socket.writable.getWriter();
+      const stop = () => {
+        void output.abort().catch(() => undefined);
+        void Promise.resolve(socket.close()).catch(() => undefined);
+      };
+      if (signal.aborted) return stop();
+      signal.addEventListener("abort", stop, { once: true });
+      writer = output;
       const reader = socket.readable.getReader();
       const units = new EncodedUnitReader();
-      while (true) {
+      while (!signal.aborted) {
         const part = await reader.read();
         if (part.done) return;
+        if (signal.aborted) return;
         for (const unit of units.push(part.value)) frames.push(unit);
+        adapt();
       }
+    };
+    const setActive = (active: boolean) => {
+      if (session.isClosed() || active === !!encoder) return;
+      frames.reset();
+      if (!active) {
+        const running = encoder;
+        encoder = writer = undefined;
+        running?.abort();
+        return;
+      }
+      const current = (encoder = new AbortController());
+      void pump(current.signal)
+        .catch((error: unknown) => {
+          if (!current.signal.aborted)
+            console.error("WebRTC 应用画面中断", error);
+        })
+        .finally(() => {
+          // The encoder ended by itself: the browser reconnects or falls back.
+          if (encoder === current) session.close();
+          else current.abort();
+        });
     };
     pc.connectionStateChange.subscribe((state) => {
       if (state === "connected") frames.start();
     });
-    // The encoder starts while the path is still being set up, so its first picture is ready.
-    void pump()
-      .catch((error: unknown) => {
-        if (!session.isClosed()) console.error("WebRTC 应用画面中断", error);
-      })
-      .finally(session.close);
-    return { answer: await finish(), ...session };
+    return { answer: await finish(), ...session, setActive };
   } catch (error) {
     session.close();
     throw error;

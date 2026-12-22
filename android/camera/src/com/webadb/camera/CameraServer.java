@@ -94,12 +94,12 @@ public final class CameraServer implements AutoCloseable {
         ImageReader source = displayReaders.get(id);
         String socketName = request.getString("socketName");
         int maxSide = request.getInt("maxSide");
-        if (source == null || !socketName.matches("webadb-video-[a-f0-9-]{36}") || maxSide < 320 || maxSide > 2560)
+        if (source == null || !socketName.matches("webadb-video-[a-f0-9-]{36}") || !DisplayEncoder.validMaxSide(maxSide))
             throw new IllegalArgumentException("无效的视频编码请求");
         if (encoders.size() >= 8) throw new IllegalStateException("同时编码的窗口过多");
         int[] size = DisplayEncoder.encodedSize(source.getWidth(), source.getHeight(), maxSide);
         java.util.concurrent.atomic.AtomicReference<DisplayEncoder> self = new java.util.concurrent.atomic.AtomicReference<>();
-        DisplayEncoder encoder = new DisplayEncoder(id, size[0], size[1], request.getInt("bitrate"), socketName,
+        DisplayEncoder encoder = new DisplayEncoder(id, source.getWidth(), source.getHeight(), maxSide, request.getInt("bitrate"), socketName,
                 () -> { DisplayEncoder done = self.get(); if (done != null) encoders.remove(done); });
         self.set(encoder);
         encoders.add(encoder);

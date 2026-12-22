@@ -5,19 +5,19 @@ import { InspectStream } from "@yume-chan/stream-extra";
 import { videoServerPath } from "../../shared/sessions";
 import { getAdbClient } from "./adb-client";
 import { isMeshNodeRelayed, nodeFetch } from "./node-transport";
-import { rtcAvailable, rtcFailed, streamRtcVideo } from "./rtc";
+import { rtcFailed, type RtcViewer } from "./rtc";
 import { scrcpyServerVersion, startScrcpyServer } from "./scrcpy-server";
 
 export async function streamAppVideo(
   nodeId: string, transportId: string, displayId: number, path: string, signal: AbortSignal,
   draw: (frame: VideoFrame) => void, received: (bytes: number) => void,
-  changes: () => number,
+  changes: () => number, viewer?: RtcViewer,
 ) {
   signal.throwIfAborted();
-  if (rtcAvailable(nodeId)) {
+  if (viewer && !viewer.closed) {
     // WebRTC adapts to the network and drops late frames instead of queueing them.
     try {
-      await streamRtcVideo(nodeId, path + "/rtc", signal, draw, received, changes);
+      await viewer.play(signal, draw, received, changes);
     } catch (error) {
       if (!signal.aborted) {
         console.warn("WebRTC 应用画面不可用，改用 ADB 视频流", error);

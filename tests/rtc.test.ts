@@ -12,6 +12,9 @@ import {
 import {
   EncodedUnitReader,
   FrameSender,
+  LossGuard,
+  MissingPackets,
+  SizeLadder,
   receiveCamera,
   RtpFrameAssembler,
   sendDisplay,
@@ -90,10 +93,11 @@ test("display video reaches a WebRTC viewer and its requests reach the encoder",
   const commands: number[] = [];
   let push!: (bytes: Uint8Array) => void;
   let encoderClosed = false;
+  let opened = 0;
   const viewer = new RTCPeerConnection(settings());
   const frames: boolean[] = [];
   const assembler = new RtpFrameAssembler();
-  const done = Promise.withResolvers<void>();
+  let done = Promise.withResolvers<void>();
   const keyRequested = Promise.withResolvers<void>();
   let ssrc = 0;
   viewer.onTrack.subscribe((track) => {
@@ -105,7 +109,7 @@ test("display video reaches a WebRTC viewer and its requests reach the encoder",
   });
   viewer.addTransceiver("video", { direction: "recvonly" });
   await viewer.setLocalDescription(await viewer.createOffer());
-  const session = await sendDisplay(viewer.localDescription!.sdp, async () => ({
+  const session = await sendDisplay(viewer.localDescription!.sdp, async () => (opened++, {
     readable: new ReadableStream<Uint8Array>({
       start(controller) {
         push = (bytes) => controller.enqueue(bytes);
@@ -125,11 +129,23 @@ test("display video reaches a WebRTC viewer and its requests reach the encoder",
   }) as never);
   try {
     await viewer.setRemoteDescription(new RTCSessionDescription(session.answer, "answer"));
+    expect(opened).toBe(0);
+    session.setActive(true);
     await Promise.race([done.promise, Bun.sleep(6000)]);
     expect(frames.slice(0, 5)).toEqual([true, false, false, false, false]);
     await viewer.getTransceivers()[0]!.receiver.sendRtcpPLI(ssrc);
     await Promise.race([keyRequested.promise, Bun.sleep(3000)]);
     expect(commands).toContain(2);
+    // Stopping releases the encoder but keeps the connection for the next motion.
+    session.setActive(false);
+    await Bun.sleep(50);
+    expect(encoderClosed).toBe(true);
+    done = Promise.withResolvers<void>();
+    frames.length = 0;
+    session.setActive(true);
+    await Promise.race([done.promise, Bun.sleep(3000)]);
+    expect(opened).toBe(2);
+    expect(frames[0]).toBe(true);
   } finally {
     await viewer.close();
     session.close();
@@ -169,4 +185,46 @@ test("a late sender skips to a new key frame instead of adding delay", async () 
   release();
   await Bun.sleep(900);
   expect(sent).toEqual([0, 7]);
+});
+
+test("a sudden bandwidth drop limits the rate to what got through", () => {
+  const guard = new LossGuard();
+  // 10 Mbps sent, four of five packets lost.
+  for (let i = 0; i < 400; i++) guard.send(1250, i);
+  const lost = Array.from({ length: 400 }, (_, i) => i).filter((i) => i % 5);
+  expect(guard.report(lost, 400)).toBe(true);
+  const limit = guard.apply(8_000_000, 401);
+  expect(limit).toBeGreaterThan(1_000_000);
+  expect(limit).toBeLessThan(2_500_000);
+  // Late reports about the same loss do not cut again.
+  expect(guard.report(lost, 500)).toBe(false);
+  for (let now = 1500; now < 12_000; now += 100) guard.apply(8_000_000, now);
+  expect(guard.apply(8_000_000, 12_000)).toBe(8_000_000);
+});
+
+test("ordinary packet loss does not limit the rate", () => {
+  const guard = new LossGuard();
+  for (let i = 0; i < 400; i++) guard.send(1250, i);
+  expect(guard.report(Array.from({ length: 20 }, (_, i) => i * 20), 400)).toBe(false);
+  expect(guard.apply(8_000_000, 401)).toBe(8_000_000);
+});
+
+test("the picture shrinks at once on a slow link and grows back when it is stable", () => {
+  const ladder = new SizeLadder();
+  expect(ladder.update(1_500_000, 0)).toBe(true);
+  expect(ladder.side).toBe(1280);
+  expect(ladder.update(5_000_000, 100)).toBe(false);
+  expect(ladder.update(1_000_000, 200)).toBe(false);
+  expect(ladder.update(5_000_000, 300)).toBe(false);
+  expect(ladder.update(5_000_000, 2400)).toBe(true);
+  expect(ladder.side).toBe(1920);
+});
+
+test("packets that can no longer be resent lead to one key frame request", () => {
+  const missing = new MissingPackets();
+  expect(missing.report([7, 8], 0)).toBe(false);
+  expect(missing.report([8], 100)).toBe(false);
+  expect(missing.report([8], 300)).toBe(true);
+  expect(missing.report([8], 350)).toBe(false);
+  expect(missing.report([8], 1100)).toBe(true);
 });

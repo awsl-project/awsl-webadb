@@ -102,32 +102,45 @@ interface TrackProcessor {
   readable: ReadableStream<VideoFrame>;
 }
 
-/** Plays an app window over WebRTC until aborted. Rejects when the path is lost. */
-export async function streamRtcVideo(
-  nodeId: string,
-  path: string,
-  signal: AbortSignal,
-  draw: (frame: VideoFrame) => void,
-  received: (bytes: number) => void,
-  changes: () => number,
-) {
-  const pc = new RTCPeerConnection({ iceServers: DEFAULT_ICE_SERVERS });
-  let viewerId: string | undefined;
-  const leave = () => {
-    pc.close();
-    if (!viewerId) return;
-    void nodeFetch(nodeId, `${path}/${viewerId}`, {
-      method: "DELETE",
-      keepalive: true,
-    }).catch(() => undefined);
-    viewerId = undefined;
-  };
-  window.addEventListener("pagehide", leave);
-  const video = document.createElement("video");
-  let stats: ReturnType<typeof setInterval> | undefined;
-  let silence: ReturnType<typeof setInterval> | undefined;
-  try {
-    const transceiver = pc.addTransceiver("video", { direction: "recvonly" });
+/**
+ * One WebRTC connection for an app window. It is set up ahead of time, so when the picture starts
+ * moving only the phone encoder has to start.
+ */
+export class RtcViewer {
+  private readonly controller = new AbortController();
+  private readonly pc = new RTCPeerConnection({
+    iceServers: DEFAULT_ICE_SERVERS,
+  });
+  private readonly video = document.createElement("video");
+  private readonly connected: Promise<void>;
+  private readonly lost: Promise<void>;
+  private viewerId?: string;
+  private show?: (frame: VideoFrame) => void;
+  private bytes = 0;
+  private requests = Promise.resolve();
+  closed = false;
+
+  constructor(
+    private readonly nodeId: string,
+    private readonly path: string,
+  ) {
+    window.addEventListener("pagehide", this.close);
+    this.lost = untilClosed(this.pc, this.controller.signal);
+    this.connected = this.connect();
+    this.lost.catch(this.close);
+    this.connected.catch((error) => {
+      if (!this.closed) {
+        console.warn("WebRTC 应用画面不可用，改用 ADB 视频流", error);
+        rtcFailed(this.nodeId);
+      }
+      this.close();
+    });
+  }
+
+  private async connect() {
+    const transceiver = this.pc.addTransceiver("video", {
+      direction: "recvonly",
+    });
     preferH264(transceiver);
     const receiver = transceiver.receiver as RTCRtpReceiver & {
       jitterBufferTarget?: number | null;
@@ -136,34 +149,22 @@ export async function streamRtcVideo(
     // Interactive picture: show frames as soon as they are complete.
     if ("jitterBufferTarget" in receiver) receiver.jitterBufferTarget = 0;
     if ("playoutDelayHint" in receiver) receiver.playoutDelayHint = 0;
-    await connect(pc, nodeId, path, {}, signal, (id) => {
-      viewerId = id;
-    });
-    // A still window sends nothing. Moving previews without any video mean this path is broken.
-    const seen = changes();
-    const silent = new Promise<never>((_, reject) => {
-      const since = performance.now();
-      silence = setInterval(() => {
-        if (performance.now() - since > 2500 && changes() - seen >= 15)
-          reject(new Error("WebRTC 已连接但没有画面"));
-      }, 500);
-    });
-    const show = (frame: VideoFrame) => {
-      clearInterval(silence);
-      draw(frame);
-    };
-    const ended = Promise.race([untilClosed(pc, signal), silent]);
-    const { track } = receiver;
-    let bytes = 0;
-    stats = setInterval(() => {
-      void receiver.getStats().then((report) => {
-        report.forEach((item) => {
-          if (item.type !== "inbound-rtp") return;
-          received(Math.max(0, item.bytesReceived - bytes));
-          bytes = item.bytesReceived;
-        });
-      });
-    }, 1000);
+    await connect(
+      this.pc,
+      this.nodeId,
+      this.path,
+      {},
+      this.controller.signal,
+      (id) => {
+        this.viewerId = id;
+        // Closed while the answer was on its way.
+        if (this.closed) this.leave();
+      },
+    );
+    this.watchFrames(receiver.track);
+  }
+
+  private watchFrames(track: MediaStreamTrack) {
     const Processor = (
       window as {
         MediaStreamTrackProcessor?: new (init: {
@@ -173,48 +174,139 @@ export async function streamRtcVideo(
       }
     ).MediaStreamTrackProcessor;
     if (Processor) {
-      const reader = new Processor({ track, maxBufferSize: 2 }).readable.getReader();
-      const frames = (async () => {
-        while (!signal.aborted) {
+      const reader = new Processor({
+        track,
+        maxBufferSize: 2,
+      }).readable.getReader();
+      void (async () => {
+        while (!this.closed) {
           const { value, done } = await reader.read();
           if (done) return;
           try {
-            show(value);
+            this.show?.(value);
           } finally {
             value.close();
           }
         }
-      })();
-      try {
-        await Promise.race([ended, frames]);
-      } finally {
-        void reader.cancel().catch(() => undefined);
-      }
-    } else {
-      video.muted = true;
-      video.playsInline = true;
-      video.srcObject = new MediaStream([track]);
-      const next = () => {
-        if (signal.aborted || !video.srcObject) return;
+      })().catch(this.close);
+      return;
+    }
+    const { video } = this;
+    video.muted = true;
+    video.playsInline = true;
+    video.srcObject = new MediaStream([track]);
+    const next = () => {
+      if (this.closed) return;
+      if (this.show) {
         const frame = new VideoFrame(video);
         try {
-          show(frame);
+          this.show(frame);
+        } catch {
+          this.close();
         } finally {
           frame.close();
         }
-        video.requestVideoFrameCallback(next);
-      };
+      }
       video.requestVideoFrameCallback(next);
-      await video.play();
-      await ended;
-    }
-  } finally {
-    clearInterval(stats);
-    clearInterval(silence);
-    window.removeEventListener("pagehide", leave);
-    video.srcObject = null;
-    leave();
+    };
+    video.requestVideoFrameCallback(next);
+    void video.play().catch(() => undefined);
   }
+
+  /** One request at a time, so a stop can never overtake the next start. */
+  private setActive(active: boolean) {
+    const request = this.requests.then(() => this.requestActive(active));
+    this.requests = request.catch(() => undefined);
+    return request;
+  }
+
+  private async requestActive(active: boolean) {
+    if (!this.viewerId || this.closed) return;
+    const response = await nodeFetch(
+      this.nodeId,
+      `${this.path}/${this.viewerId}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active }),
+      },
+    );
+    if (!response.ok) throw new Error("WebRTC 连接已断开");
+  }
+
+  /** Plays until aborted. Rejects when the path is lost or stays silent. */
+  async play(
+    signal: AbortSignal,
+    draw: (frame: VideoFrame) => void,
+    received: (bytes: number) => void,
+    changes: () => number,
+  ) {
+    let stats: ReturnType<typeof setInterval> | undefined;
+    let silence: ReturnType<typeof setInterval> | undefined;
+    const stopped = new Promise<void>((resolve) => {
+      if (signal.aborted) resolve();
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    });
+    try {
+      await Promise.race([this.connected, stopped]);
+      if (signal.aborted) return;
+      this.show = (frame) => {
+        clearInterval(silence);
+        draw(frame);
+      };
+      await this.setActive(true);
+      if (signal.aborted) return;
+      stats = setInterval(() => {
+        void this.pc.getStats().then((report) => {
+          report.forEach((item) => {
+            if (item.type !== "inbound-rtp") return;
+            received(Math.max(0, item.bytesReceived - this.bytes));
+            this.bytes = item.bytesReceived;
+          });
+        });
+      }, 1000);
+      // A still window sends nothing. Moving previews without any video mean this path is broken.
+      const seen = changes();
+      const silent = new Promise<never>((_, reject) => {
+        const since = performance.now();
+        silence = setInterval(() => {
+          if (performance.now() - since > 2500 && changes() - seen >= 15)
+            reject(new Error("WebRTC 已连接但没有画面"));
+        }, 500);
+      });
+      const lost = this.lost.then(() => {
+        if (!signal.aborted) throw new Error("WebRTC 连接已断开");
+      });
+      await Promise.race([lost, silent, stopped]);
+    } catch (error) {
+      this.close();
+      throw error;
+    } finally {
+      clearInterval(stats);
+      clearInterval(silence);
+      this.show = undefined;
+      void this.setActive(false).catch(this.close);
+    }
+  }
+
+  private leave() {
+    if (!this.viewerId) return;
+    void nodeFetch(this.nodeId, `${this.path}/${this.viewerId}`, {
+      method: "DELETE",
+      keepalive: true,
+    }).catch(() => undefined);
+    this.viewerId = undefined;
+  }
+
+  close = () => {
+    if (this.closed) return;
+    this.closed = true;
+    window.removeEventListener("pagehide", this.close);
+    this.controller.abort();
+    this.video.srcObject = null;
+    this.pc.close();
+    this.leave();
+  };
 }
 
 /** Sends the webcam over WebRTC. Resolves once connected; `lost` settles when it ends. */
