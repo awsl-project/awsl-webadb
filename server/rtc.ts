@@ -23,6 +23,8 @@ import { DEFAULT_ICE_SERVERS } from "../shared/mesh/protocol";
 const PLAYOUT_DELAY_URI =
   "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay";
 const NO_PLAYOUT_DELAY = Buffer.alloc(3);
+/** Round trips below this mean the same local network, which takes a whole frame at once. */
+const NEAR_MS = 20;
 const CONNECT_TIMEOUT_MS = 12_000;
 const DISCONNECT_GRACE_MS = 5_000;
 export const RTC_MIN_BITRATE = 300_000;
@@ -40,7 +42,7 @@ const DISPLAY_SIDES = [
 
 export interface DisplaySession extends RtcSession {
   /** Starts or stops the phone encoder; the connection stays ready in between. */
-  setActive: (active: boolean) => void;
+  setActive: (active: boolean, latency?: unknown) => void;
 }
 
 export interface RtcSession {
@@ -187,6 +189,7 @@ export class FrameSender {
   private needKey = true;
   private started = false;
   bitrate = RTC_START_BITRATE;
+  near = false;
 
   constructor(
     private readonly packetize: (unit: EncodedUnit) => RtpPacket[],
@@ -245,8 +248,8 @@ export class FrameSender {
         this.queuedBytes -= unit.bytes.length;
         for (const packet of this.packetize(unit)) {
           // Five times the target rate, twice what libwebrtc uses, in bursts of at most 5 ms: a
-          // large frame arrives a screen refresh earlier.
-          const rate = (this.bitrate * 5) / 8000;
+          // large frame arrives a screen refresh earlier. A nearby browser gets it at once.
+          const rate = (this.bitrate * (this.near ? 25 : 5)) / 8000;
           const burst = Math.max(12_000, rate * 5);
           while (true) {
             const now = performance.now();
@@ -615,9 +618,10 @@ export async function sendDisplay(
         adapt();
       }
     };
-    const setActive = (active: boolean) => {
+    const setActive = (active: boolean, latency?: unknown) => {
       if (session.isClosed() || active === !!encoder) return;
       frames.reset();
+      frames.near = typeof latency === "number" && latency < NEAR_MS;
       if (!active) {
         const running = encoder;
         encoder = writer = undefined;

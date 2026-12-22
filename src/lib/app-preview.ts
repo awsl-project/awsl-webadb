@@ -122,7 +122,7 @@ export class AppPreview {
     if (this.viewer && !this.viewer.closed) return;
     this.viewer = undefined;
     if (!this.displayId || !window.VideoDecoder || this.controller.signal.aborted || !rtcAvailable(this.nodeId)) return;
-    this.viewer = new RtcViewer(this.nodeId, this.path + "/rtc", this.stats.latency);
+    this.viewer = new RtcViewer(this.nodeId, this.path + "/rtc", this.canvas, this.stats.latency);
   }
 
   private async startVideo() {
@@ -155,7 +155,12 @@ export class AppPreview {
     try {
       const { streamAppVideo } = await import("./app-video");
       await streamAppVideo(this.nodeId, this.transportId, this.displayId, this.path, controller.signal, frame => {
-        this.draw(frame);
+        // Without a frame, the video element is already showing the picture.
+        if (frame) this.draw(frame);
+        else {
+          this.stats.tiles = 0;
+          this.stats.frames++;
+        }
         rendered++;
         this.stats.transport = this.viewer && !this.viewer.closed ? "WebRTC" : "ADB";
         if (!this.playing) {

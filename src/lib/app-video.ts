@@ -10,7 +10,7 @@ import { scrcpyServerVersion, startScrcpyServer } from "./scrcpy-server";
 
 export async function streamAppVideo(
   nodeId: string, transportId: string, displayId: number, path: string, signal: AbortSignal,
-  draw: (frame: VideoFrame) => void, received: (bytes: number) => void,
+  draw: (frame?: VideoFrame) => void, received: (bytes: number) => void,
   changes: () => number, viewer?: RtcViewer,
 ) {
   signal.throwIfAborted();

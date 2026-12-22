@@ -1217,7 +1217,7 @@ export function installAppSessions(
           res.status(404).json({ message: "视频连接已关闭" });
           return;
         }
-        viewer.setActive(req.body?.active === true);
+        viewer.setActive(req.body?.active === true, req.body?.latency);
         res.status(204).end();
         return;
       }

@@ -100,6 +100,50 @@ function untilClosed(pc: RTCPeerConnection, signal: AbortSignal) {
   });
 }
 
+/**
+ * Lays a video exactly over a canvas, so the browser shows each frame itself. Copying frames from a
+ * video element into the canvas would show them one screen refresh later.
+ */
+function coverCanvas(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
+  Object.assign(video.style, {
+    position: "absolute",
+    margin: "0",
+    maxWidth: "none",
+    maxHeight: "none",
+    objectFit: "contain",
+    pointerEvents: "none",
+    opacity: "0",
+  });
+  video.ariaHidden = "true";
+  canvas.after(video);
+  const place = () => {
+    const parent = canvas.offsetParent;
+    let left = canvas.offsetLeft;
+    let top = canvas.offsetTop;
+    if (parent) {
+      const outer = parent.getBoundingClientRect();
+      const inner = canvas.getBoundingClientRect();
+      // Offsets are whole pixels; the exact place keeps text from jumping when the picture switches.
+      // An animated window is scaled for a moment, and then only the offsets are right.
+      const x = inner.left - outer.left - parent.clientLeft;
+      const y = inner.top - outer.top - parent.clientTop;
+      if (Math.abs(x - left) <= 1 && Math.abs(y - top) <= 1) [left, top] = [x, y];
+    }
+    video.style.left = `${left}px`;
+    video.style.top = `${top}px`;
+    video.style.width = `${canvas.offsetWidth}px`;
+    video.style.height = `${canvas.offsetHeight}px`;
+  };
+  place();
+  const observer = new ResizeObserver(place);
+  observer.observe(canvas);
+  if (canvas.parentElement) observer.observe(canvas.parentElement);
+  return () => {
+    observer.disconnect();
+    video.remove();
+  };
+}
+
 interface TrackProcessor {
   readable: ReadableStream<VideoFrame>;
 }
@@ -117,7 +161,8 @@ export class RtcViewer {
   private readonly connected: Promise<void>;
   private readonly lost: Promise<void>;
   private viewerId?: string;
-  private show?: (frame: VideoFrame) => void;
+  private show?: (frame?: VideoFrame) => void;
+  private uncover?: () => void;
   private bytes = 0;
   private requests = Promise.resolve();
   closed = false;
@@ -125,6 +170,7 @@ export class RtcViewer {
   constructor(
     private readonly nodeId: string,
     private readonly path: string,
+    private readonly canvas: HTMLCanvasElement,
     private readonly latency = 0,
   ) {
     window.addEventListener("pagehide", this.close);
@@ -199,22 +245,34 @@ export class RtcViewer {
     video.muted = true;
     video.playsInline = true;
     video.srcObject = new MediaStream([track]);
+    this.uncover = coverCanvas(video, this.canvas);
     const next = () => {
       if (this.closed) return;
       if (this.show) {
-        const frame = new VideoFrame(video);
-        try {
-          this.show(frame);
-        } catch {
-          this.close();
-        } finally {
-          frame.close();
-        }
+        video.style.opacity = "1";
+        this.show();
       }
       video.requestVideoFrameCallback(next);
     };
     video.requestVideoFrameCallback(next);
-    void video.play().catch(() => undefined);
+    const play = () => {
+      if (!this.closed) void video.play().catch(() => undefined);
+    };
+    // Browsers may pause a video that was covered or in the background.
+    video.addEventListener("pause", play);
+    play();
+  }
+
+  /** Leaves the last picture on the canvas and hides the video above it. */
+  private freeze() {
+    const { video, canvas } = this;
+    if (video.style.opacity !== "1") return;
+    if (video.videoWidth) {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext("2d", { alpha: false })?.drawImage(video, 0, 0);
+    }
+    video.style.opacity = "0";
   }
 
   /** One request at a time, so a stop can never overtake the next start. */
@@ -226,13 +284,14 @@ export class RtcViewer {
 
   private async requestActive(active: boolean) {
     if (!this.viewerId || this.closed) return;
+    const latency = active ? await roundTrip(this.pc) : undefined;
     const response = await nodeFetch(
       this.nodeId,
       `${this.path}/${this.viewerId}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ active }),
+        body: JSON.stringify({ active, latency }),
       },
     );
     if (!response.ok) throw new Error("WebRTC 连接已断开");
@@ -241,7 +300,7 @@ export class RtcViewer {
   /** Plays until aborted. Rejects when the path is lost or stays silent. */
   async play(
     signal: AbortSignal,
-    draw: (frame: VideoFrame) => void,
+    draw: (frame?: VideoFrame) => void,
     received: (bytes: number) => void,
     changes: () => number,
   ) {
@@ -289,6 +348,7 @@ export class RtcViewer {
       clearInterval(stats);
       clearInterval(silence);
       this.show = undefined;
+      this.freeze();
       void this.setActive(false).catch(this.close);
     }
   }
@@ -307,13 +367,14 @@ export class RtcViewer {
     this.closed = true;
     window.removeEventListener("pagehide", this.close);
     this.controller.abort();
+    this.freeze();
+    this.uncover?.();
     this.video.srcObject = null;
     this.pc.close();
     this.leave();
   };
 }
 
-/** Sends the webcam over WebRTC. Resolves once connected; `lost` settles when it ends. */
 /** Network round trip of the path in use, in milliseconds. */
 export async function roundTrip(pc: RTCPeerConnection) {
   let time: number | undefined;
@@ -329,6 +390,7 @@ export async function roundTrip(pc: RTCPeerConnection) {
   return time;
 }
 
+/** Sends the webcam over WebRTC. Resolves once connected; `lost` settles when it ends. */
 export async function sendRtcCamera(
   nodeId: string,
   path: string,
