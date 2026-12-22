@@ -6,6 +6,7 @@ import {
   MediaStreamTrack,
   RTCPeerConnection,
   RTCRtpCodecParameters,
+  RTCRtpHeaderExtensionParameters,
   RTCSessionDescription,
   type RtpPacket,
   useAbsSendTime,
@@ -18,6 +19,10 @@ import {
 } from "werift";
 import { DEFAULT_ICE_SERVERS } from "../shared/mesh/protocol";
 
+/** Tells the browser how long to hold frames back; zero shows them at once. */
+const PLAYOUT_DELAY_URI =
+  "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay";
+const NO_PLAYOUT_DELAY = Buffer.alloc(3);
 const CONNECT_TIMEOUT_MS = 12_000;
 const DISCONNECT_GRACE_MS = 5_000;
 export const RTC_MIN_BITRATE = 300_000;
@@ -239,8 +244,9 @@ export class FrameSender {
         const unit = this.queue.shift()!;
         this.queuedBytes -= unit.bytes.length;
         for (const packet of this.packetize(unit)) {
-          // 2.5 times the target rate, as libwebrtc does, in bursts of at most 5 ms.
-          const rate = (this.bitrate * 2.5) / 8000;
+          // Five times the target rate, twice what libwebrtc uses, in bursts of at most 5 ms: a
+          // large frame arrives a screen refresh earlier.
+          const rate = (this.bitrate * 5) / 8000;
           const burst = Math.max(12_000, rate * 5);
           while (true) {
             const now = performance.now();
@@ -399,7 +405,12 @@ function createPeer(
     },
     headerExtensions: {
       audio: [],
-      video: [useSdesMid(), useAbsSendTime(), useTransportWideCC()],
+      video: [
+        useSdesMid(),
+        useAbsSendTime(),
+        useTransportWideCC(),
+        new RTCRtpHeaderExtensionParameters({ uri: PLAYOUT_DELAY_URI }),
+      ],
     },
     bandwidthEstimator: () => {
       const estimator = new UnpacedEstimator(RTC_START_BITRATE);
@@ -569,6 +580,17 @@ export async function sendDisplay(
         ),
       (packet) => {
         guard.send(packet.payload.length);
+        // Browsers smooth video by default, which makes touches feel late.
+        const playout = transceiver.headerExtensions.find(
+          ({ uri }) => uri === PLAYOUT_DELAY_URI,
+        );
+        if (playout) {
+          packet.header.extension = true;
+          packet.header.extensions.push({
+            id: playout.id,
+            payload: NO_PLAYOUT_DELAY,
+          });
+        }
         return sender.sendRtp(packet);
       },
       requestKey,
