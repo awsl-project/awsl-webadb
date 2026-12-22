@@ -3,6 +3,14 @@ import { DevicePrompt } from "./components/DevicePrompt";
 import { LakeWallpaper } from "./components/LakeWallpaper";
 import { Icon } from "@/components/Icon";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import {
   lazy,
@@ -1030,69 +1038,53 @@ export default function App() {
               )}
             </Button>
           )}
-          {appWindow.keyboardOpen ? (
-            <Input
-              autoFocus
-              className="app-stream-text-input"
-              aria-label={`向${appWindow.app.name}输入文字`}
-              placeholder="输入后回车发送"
-              maxLength={4096}
-              value={appWindow.textInput}
-              onChange={(event) =>
-                appWindows.patchWindow(appWindow.id, {
-                  textInput: event.currentTarget.value,
-                })
-              }
-              onKeyDown={(event) => {
-                if (
-                  event.key === "Enter" &&
-                  !event.nativeEvent.isComposing &&
-                  !appWindow.inputPending
-                ) {
-                  event.preventDefault();
-                  if (!appWindow.textInput) {
-                    void appWindows.pressEnter(appWindow.id);
-                    return;
-                  }
-                  const content = appWindow.textInput;
-                  void appWindows.inputText(appWindow.id, content);
-                }
-              }}
-            />
-          ) : null}
-          <Button
-            variant="unstyled"
-            size="unstyled"
-            className={appWindow.keyboardOpen ? "active" : ""}
-            onClick={() =>
-              appWindows.patchWindow(appWindow.id, {
-                keyboardOpen: !appWindow.keyboardOpen,
-              })
-            }
-            aria-label={appWindow.keyboardOpen ? "关闭输入栏" : "打开输入栏"}
-            title="外部输入栏"
-            type="button"
+          <Dialog
+            open={appWindow.textDialogOpen}
+            onOpenChange={(open) => appWindows.patchWindow(appWindow.id, { textDialogOpen: open })}
           >
-            <Icon aria-hidden="true" className="ui-icon" name="edit_note" />
-          </Button>
-          {appWindow.keyboardOpen ? (
-            <Button
-              variant="unstyled"
-              size="unstyled"
-              onClick={() => {
-                if (!appWindow.textInput) {
-                  return;
-                }
-                const content = appWindow.textInput;
-                void appWindows.inputText(appWindow.id, content);
-              }}
-              disabled={appWindow.inputPending || !appWindow.textInput}
-              aria-label="发送输入内容"
-              type="button"
+            <DialogTrigger asChild>
+              <Button variant="unstyled" size="unstyled" aria-label="输入文字" title="输入文字">
+                <Icon aria-hidden="true" className="ui-icon" name="edit_note" />
+              </Button>
+            </DialogTrigger>
+            <DialogContent
+              showCloseButton={false}
+              aria-describedby={undefined}
+              className="top-[calc(var(--app-viewport-height,100dvh)/2)] max-h-[var(--app-viewport-height,100dvh)] overflow-y-auto bg-card sm:max-w-sm"
             >
-              <Icon aria-hidden="true" className="ui-icon" name="send" />
-            </Button>
-          ) : null}
+              <DialogTitle className="truncate leading-normal">
+                向{appLabel(appWindow.app)}输入文字
+              </DialogTitle>
+              <Input
+                autoFocus
+                aria-label="输入文字"
+                placeholder="输入后回车发送"
+                maxLength={4096}
+                readOnly={appWindow.inputPending}
+                value={appWindow.textInput}
+                onChange={(event) => appWindows.patchWindow(appWindow.id, { textInput: event.currentTarget.value })}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  event.preventDefault();
+                  if (appWindow.inputPending) return;
+                  if (!appWindow.textInput) return void appWindows.pressEnter(appWindow.id);
+                  void appWindows.inputText(appWindow.id, appWindow.textInput);
+                }}
+              />
+              <div className="flex justify-end gap-2">
+                <DialogClose asChild>
+                  <Button variant="ghost">取消</Button>
+                </DialogClose>
+                <Button
+                  loading={appWindow.inputPending}
+                  disabled={!appWindow.textInput}
+                  onClick={() => void appWindows.inputText(appWindow.id, appWindow.textInput)}
+                >
+                  发送
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
           <Button
             variant="unstyled"
             size="unstyled"
@@ -1107,27 +1099,33 @@ export default function App() {
           >
             <Icon aria-hidden="true" className="ui-icon" name="code" />
           </Button>
-          <Button
-            variant="unstyled"
-            size="unstyled"
-            className={appWindow.nativeKeyboard ? "active" : ""}
-            onClick={() => appWindows.toggleNativeKeyboard(appWindow.id)}
-            aria-label={
-              appWindow.nativeKeyboard ? "切换到外部输入模式" : "启用手机软键盘"
-            }
-            title={
-              appWindow.nativeKeyboard
-                ? "手机软键盘：已开启"
-                : "手机软键盘：已关闭"
-            }
-            type="button"
-          >
-            <Icon
-              aria-hidden="true"
-              className="ui-icon"
-              name={appWindow.nativeKeyboard ? "keyboard" : "keyboard_hide"}
-            />
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="unstyled"
+                size="unstyled"
+                className="keyboard-mode"
+                aria-label={appWindow.nativeKeyboard ? "键盘模式，当前为手机软键盘" : "键盘模式，当前为电脑键盘"}
+                title="切换键盘模式"
+              >
+                <Icon name="keyboard" />
+                {appWindow.nativeKeyboard ? "手机" : "电脑"}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" side="top" aria-label="键盘模式">
+              <DropdownMenuRadioGroup
+                value={appWindow.keyboardMode}
+                onValueChange={(mode) => {
+                  if (mode === "auto" || mode === "phone" || mode === "computer")
+                    appWindows.patchWindow(appWindow.id, { keyboardMode: mode });
+                }}
+              >
+                <DropdownMenuRadioItem value="auto">自动跟随设备</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="phone">手机软键盘</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="computer">电脑键盘</DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </nav>
       </div>
     </DesktopWindow>

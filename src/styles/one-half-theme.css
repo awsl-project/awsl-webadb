@@ -305,15 +305,13 @@ textarea:focus-visible {
   background: rgba(229, 192, 123, 0.12);
 }
 
-.field input,
-.app-stream-text-input {
+.field input {
   color: var(--oh-text);
   border-color: var(--oh-line);
   background: var(--oh-bg-deep);
 }
 
-.field input:focus,
-.app-stream-text-input:focus {
+.field input:focus {
   border-color: var(--oh-blue);
   box-shadow: 0 0 0 3px var(--primary-soft);
 }

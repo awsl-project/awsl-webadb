@@ -295,6 +295,21 @@ export async function checkWorkspace(url) {
         await click("还原Beta");
         assert.deepEqual((await restoring).postDataJSON(), { width: 1080, height: 1920 });
         assert.equal(actions[0].fling, false);
+        await click("输入文字");
+        const dialog = page.getByRole("dialog");
+        const input = dialog.getByRole("textbox");
+        await input.fill("中文测试");
+        await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+        assert.equal(actions.length, 3);
+        await input.press("Enter");
+        await dialog.waitFor({ state: "hidden" });
+        assert.deepEqual(actions.slice(3), [{ type: "setText", value: "中文测试" }]);
+        await click("键盘模式，当前为电脑键盘");
+        const phoneKeyboard = page.waitForRequest(req =>
+          req.method() === "PATCH" && req.url().endsWith("/api/app-sessions/scroll") &&
+          req.postDataJSON().nativeKeyboard === true);
+        await page.getByRole("menuitemradio", { name: "手机软键盘" }).click();
+        await phoneKeyboard;
       }
       assert.deepEqual(errors, []);
       await page.close();
