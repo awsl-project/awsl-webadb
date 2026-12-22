@@ -44,7 +44,7 @@ export class AppPreview {
     const height = "height" in image ? image.height : image.displayHeight;
     const canvas = this.canvas;
     const context = canvas.getContext("2d", { alpha: false });
-    if (!context || context.isContextLost()) throw new Error("画布不可用");
+    if (!context || context.isContextLost?.()) throw new Error("画布不可用");
     if (patch.length && this.frame === "0") throw new Error("缺少画面基准帧");
     if (patch[0] === "t") {
       const blocks: [number, number, number, number, number][] = [];
