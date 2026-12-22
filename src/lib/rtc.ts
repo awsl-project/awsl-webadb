@@ -1,7 +1,8 @@
 import { DEFAULT_ICE_SERVERS } from "../../shared/mesh/protocol";
 import { nodeFetch } from "./node-transport";
 
-const CONNECT_TIMEOUT_MS = 4_000;
+// ICE and DTLS take several round trips; mobile links can need half a second for each.
+const CONNECT_TIMEOUT_MS = 10_000;
 const RETRY_AFTER_MS = 5 * 60_000;
 const failedNodes = new Map<string, number>();
 
@@ -38,6 +39,7 @@ async function connect(
   headers: Record<string, string>,
   signal: AbortSignal,
   answered?: (id?: string) => void,
+  latency?: number,
 ) {
   await pc.setLocalDescription(await pc.createOffer());
   if (pc.iceGatheringState !== "complete")
@@ -54,7 +56,7 @@ async function connect(
   const response = await nodeFetch(nodeId, path, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
-    body: JSON.stringify({ sdp: pc.localDescription!.sdp }),
+    body: JSON.stringify({ sdp: pc.localDescription!.sdp, latency }),
     signal,
   });
   const result = (await response.json().catch(() => ({}))) as {
@@ -123,6 +125,7 @@ export class RtcViewer {
   constructor(
     private readonly nodeId: string,
     private readonly path: string,
+    private readonly latency = 0,
   ) {
     window.addEventListener("pagehide", this.close);
     this.lost = untilClosed(this.pc, this.controller.signal);
@@ -160,6 +163,7 @@ export class RtcViewer {
         // Closed while the answer was on its way.
         if (this.closed) this.leave();
       },
+      this.latency,
     );
     this.watchFrames(receiver.track);
   }

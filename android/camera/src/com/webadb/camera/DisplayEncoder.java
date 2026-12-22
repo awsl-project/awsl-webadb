@@ -1,6 +1,5 @@
 package com.webadb.camera;
 
-import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
@@ -32,6 +31,10 @@ final class DisplayEncoder implements AutoCloseable {
     static final int MAX_BITRATE = 20_000_000;
     private static final int CONNECT_TIMEOUT_MS = 10_000;
 
+    /** Creates a display that copies the app display into a surface. */
+    interface Mirror { VirtualDisplay create(int width, int height, Surface surface); }
+
+    private final Mirror mirrors;
     private final String socketName;
     private final LocalServerSocket listener;
     private final int displayId;
@@ -45,7 +48,7 @@ final class DisplayEncoder implements AutoCloseable {
     private LocalSocket client;
     private boolean closed;
 
-    DisplayEncoder(int displayId, int width, int height, int maxSide, int bitrate, String socketName, Runnable onClosed)
+    DisplayEncoder(int displayId, int width, int height, int maxSide, int bitrate, String socketName, Mirror mirrors, Runnable onClosed)
             throws IOException {
         this.displayId = displayId;
         sourceWidth = width;
@@ -53,6 +56,7 @@ final class DisplayEncoder implements AutoCloseable {
         size = encodedSize(width, height, maxSide);
         this.bitrate = clampBitrate(bitrate);
         this.socketName = socketName;
+        this.mirrors = mirrors;
         this.onClosed = onClosed;
         listener = new LocalServerSocket(socketName);
         new Thread(this::run, "webadb-display-encoder").start();
@@ -155,7 +159,7 @@ final class DisplayEncoder implements AutoCloseable {
                 encoder = codec;
             }
             // A still display gives no picture until something on it changes.
-            mirror = DisplayManager.createVirtualDisplay("webadb-encoder", current[0], current[1], displayId, surface);
+            mirror = mirrors.create(current[0], current[1], surface);
             if (mirror == null) throw new IllegalStateException("无法镜像应用显示");
             return writeUnits(codec, output);
         } finally {

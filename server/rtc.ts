@@ -18,7 +18,7 @@ import {
 } from "werift";
 import { DEFAULT_ICE_SERVERS } from "../shared/mesh/protocol";
 
-const CONNECT_TIMEOUT_MS = 8_000;
+const CONNECT_TIMEOUT_MS = 12_000;
 const DISCONNECT_GRACE_MS = 5_000;
 export const RTC_MIN_BITRATE = 300_000;
 export const RTC_START_BITRATE = 4_000_000;
@@ -323,13 +323,15 @@ export class MissingPackets {
   private readonly since = new Map<number, number>();
   private askedAt = -Infinity;
 
+  constructor(private readonly resendMs = RESEND_MS) {}
+
   /** Returns true when only a new key frame can repair the picture. */
   report(sequences: number[], now = performance.now()) {
     let beyondRepair = false;
     for (const sequence of sequences) {
       const first = this.since.get(sequence);
       if (first === undefined) this.since.set(sequence, now);
-      else if (now - first > RESEND_MS) beyondRepair = true;
+      else if (now - first > this.resendMs) beyondRepair = true;
     }
     for (const [sequence, first] of this.since)
       if (now - first > 5000) this.since.delete(sequence);
@@ -364,7 +366,16 @@ export class SizeLadder {
   }
 }
 
-function createPeer(created?: (estimator: UnpacedEstimator) => void) {
+/** A request for a lost packet arrives a round trip after it was sent, so keep packets longer. */
+export function resendWindow(latency: unknown) {
+  const roundTrip = typeof latency === "number" && latency > 0 ? latency : 0;
+  return Math.round(Math.min(1000, Math.max(RESEND_MS, roundTrip * 1.6)));
+}
+
+function createPeer(
+  created?: (estimator: UnpacedEstimator) => void,
+  resendMs = RESEND_MS,
+) {
   const feedback = [useNACK(), usePLI(), useTWCC()];
   return new RTCPeerConnection({
     iceServers: DEFAULT_ICE_SERVERS,
@@ -395,8 +406,8 @@ function createPeer(created?: (estimator: UnpacedEstimator) => void) {
     // Without limits, repeated requests for the same packets flood a link that is already full.
     retransmissionHistory: {
       maxPackets: 1024,
-      durationMs: RESEND_MS,
-      minRetransmitIntervalMs: 80,
+      durationMs: resendMs,
+      minRetransmitIntervalMs: Math.round(resendMs / 3),
     },
   });
 }
@@ -459,11 +470,13 @@ async function answer(pc: RTCPeerConnection, offer: string) {
 export async function sendDisplay(
   offer: string,
   openEncoder: (bitrate: number, maxSide: number) => Promise<Adb.Socket>,
+  latency?: unknown,
 ): Promise<DisplaySession> {
+  const resendMs = resendWindow(latency);
   let estimator: UnpacedEstimator | undefined;
   const pc = createPeer((created) => {
     estimator = created;
-  });
+  }, resendMs);
   let encoder: AbortController | undefined;
   let writer: ReturnType<Adb.Socket["writable"]["getWriter"]> | undefined;
   const session = watch(pc, () => encoder?.abort());
@@ -493,7 +506,7 @@ export async function sendDisplay(
     sender.onKeyFrameRequest.subscribe(requestKey);
 
     const guard = new LossGuard();
-    const missing = new MissingPackets();
+    const missing = new MissingPackets(resendMs);
     const ladder = new SizeLadder();
     let estimate = RTC_START_BITRATE;
     let target = RTC_START_BITRATE;

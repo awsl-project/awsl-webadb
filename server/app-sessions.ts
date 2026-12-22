@@ -1182,7 +1182,7 @@ export function installAppSessions(
             socketName,
           });
           return current.adb.createSocket(`localabstract:${socketName}`);
-        });
+        }, req.body?.latency);
         if (shuttingDown || sessions.get(session.id) !== session) {
           viewer.close();
           throw new Error("应用会话已关闭");

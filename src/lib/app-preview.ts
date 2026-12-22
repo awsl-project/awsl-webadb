@@ -80,7 +80,7 @@ export class AppPreview {
     if (this.viewer && !this.viewer.closed) return;
     this.viewer = undefined;
     if (!this.displayId || !window.VideoDecoder || this.controller.signal.aborted || !rtcAvailable(this.nodeId)) return;
-    this.viewer = new RtcViewer(this.nodeId, this.path + "/rtc");
+    this.viewer = new RtcViewer(this.nodeId, this.path + "/rtc", this.stats.latency);
   }
 
   private async startVideo() {
@@ -136,9 +136,11 @@ export class AppPreview {
   private sample(time: number, size: number) {
     if (this.video || !this.displayId || !window.VideoDecoder || time < this.retryAt) return;
     const last = this.samples.at(-1);
-    if (last && time - last.time > 500) this.samples = [];
+    // Each picture waits for a round trip, so a distant phone gives few samples however fast it moves.
+    const latency = this.stats.latency ?? 0;
+    if (last && time - last.time > Math.max(500, latency * 2)) this.samples = [];
     this.samples.push({ time, size });
-    while (time - this.samples[0]!.time > 2000) this.samples.shift();
+    while (time - this.samples[0]!.time > Math.max(2000, latency * 6)) this.samples.shift();
     const warm = time < this.warmUntil;
     const bytes = this.samples.reduce((total, sample) => total + sample.size, 0);
     // Back-to-back large updates are motion: switch within half a second.
@@ -147,7 +149,10 @@ export class AppPreview {
       recent.reduce((total, sample) => total + sample.size, 0) >= (warm ? 45_000 : 65_000);
     const sustained = this.samples.length >= 12 && bytes >= 160_000;
     const heavy = this.samples.length >= (warm ? 5 : 8) && bytes >= (warm ? 180_000 : 260_000);
-    if (burst || sustained || heavy) void this.startVideo();
+    // Three changes in a row, each fetched as soon as the last arrived.
+    const distant = latency > 100 && this.samples.length >= 3 &&
+      this.samples.slice(-3).reduce((total, sample) => total + sample.size, 0) >= 30_000;
+    if (burst || sustained || heavy || distant) void this.startVideo();
   }
 
   async read() {

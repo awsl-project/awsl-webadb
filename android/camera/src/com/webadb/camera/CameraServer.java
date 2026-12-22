@@ -100,6 +100,7 @@ public final class CameraServer implements AutoCloseable {
         int[] size = DisplayEncoder.encodedSize(source.getWidth(), source.getHeight(), maxSide);
         java.util.concurrent.atomic.AtomicReference<DisplayEncoder> self = new java.util.concurrent.atomic.AtomicReference<>();
         DisplayEncoder encoder = new DisplayEncoder(id, source.getWidth(), source.getHeight(), maxSide, request.getInt("bitrate"), socketName,
+                (width, height, surface) -> createMirror(id, width, height, surface),
                 () -> { DisplayEncoder done = self.get(); if (done != null) encoders.remove(done); });
         self.set(encoder);
         encoders.add(encoder);
@@ -200,6 +201,26 @@ public final class CameraServer implements AutoCloseable {
         } catch (NoSuchMethodError unsupported) {
             return device.createVirtualDisplay(width, height, 320, surface, flags, Runnable::run, null);
         }
+    }
+
+    /**
+     * Copies an app display for video. The copy joins the virtual device's display group: any other
+     * mirror follows the phone's own screen and gives no picture while that screen is off.
+     */
+    private VirtualDisplay createMirror(int id, int width, int height, Surface surface) {
+        try {
+            android.hardware.display.VirtualDisplayConfig config = new android.hardware.display.VirtualDisplayConfig.Builder(
+                    "webadb-encoder", width, height, 320).setSurface(surface).setDisplayIdToMirror(id)
+                    .setFlags(DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR
+                            | DisplayManager.VIRTUAL_DISPLAY_FLAG_TRUSTED
+                            | DisplayManager.VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP)
+                    .setRequestedRefreshRate(panelRefreshRate()).build();
+            VirtualDisplay mirror = device.createVirtualDisplay(config, Runnable::run, null);
+            if (mirror != null) return mirror;
+        } catch (RuntimeException | NoSuchMethodError unsupported) {
+            System.err.println("Virtual device mirror: " + unsupported);
+        }
+        return DisplayManager.createVirtualDisplay("webadb-encoder", width, height, id, surface);
     }
 
     private VirtualDisplay createDisplay(int width, int height) {

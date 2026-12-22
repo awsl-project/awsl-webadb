@@ -16,6 +16,7 @@ import {
   MissingPackets,
   SizeLadder,
   receiveCamera,
+  resendWindow,
   RtpFrameAssembler,
   sendDisplay,
 } from "../server/rtc";
@@ -227,4 +228,17 @@ test("packets that can no longer be resent lead to one key frame request", () =>
   expect(missing.report([8], 300)).toBe(true);
   expect(missing.report([8], 350)).toBe(false);
   expect(missing.report([8], 1100)).toBe(true);
+  // A distant viewer gets the resent packet only after a longer round trip.
+  const distant = new MissingPackets(resendWindow(342));
+  expect(distant.report([8], 0)).toBe(false);
+  expect(distant.report([8], 500)).toBe(false);
+  expect(distant.report([8], 600)).toBe(true);
+});
+
+test("the resend window follows the round trip within limits", () => {
+  expect(resendWindow(undefined)).toBe(250);
+  expect(resendWindow("900")).toBe(250);
+  expect(resendWindow(5)).toBe(250);
+  expect(resendWindow(342)).toBe(547);
+  expect(resendWindow(60_000)).toBe(1000);
 });
