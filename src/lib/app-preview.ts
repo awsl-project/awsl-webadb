@@ -78,6 +78,7 @@ export class AppPreview {
     this.samples = [];
     let motion = performance.now();
     let rendered = 0;
+    const previews = this.stats.frames;
     const resume = () => {
       if (!this.playing || this.controller.signal.aborted) return;
       this.playing = false;
@@ -92,7 +93,8 @@ export class AppPreview {
       if (rendered >= 4) motion = now;
       rendered = 0;
       if (now - motion < 10_000) return;
-      if (!this.playing) this.retryAt = now + 60_000;
+      // Video that never came although the window kept moving; a window that went still is fine.
+      if (!this.playing && this.stats.frames - previews >= 15) this.retryAt = now + 60_000;
       controller.abort();
     }, 1000);
     try {
@@ -108,7 +110,7 @@ export class AppPreview {
         }
       }, size => {
         this.stats.bytes += size;
-      });
+      }, () => this.stats.frames);
     } catch {
       if (!controller.signal.aborted) this.retryAt = performance.now() + 60_000;
     } finally {

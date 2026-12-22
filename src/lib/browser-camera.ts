@@ -10,6 +10,7 @@ import {
 import { LOCAL_NODE_ID } from "../../shared/nodes";
 import { sessionRequest } from "./app-sessions";
 import { nodeFetch } from "./node-transport";
+import { rtcAvailable, rtcFailed, sendRtcCamera } from "./rtc";
 
 export const cameraStopRequested = Symbol("camera stop requested");
 
@@ -239,159 +240,217 @@ export async function startBrowserCamera(
     };
 
     const track = stream.getVideoTracks()[0];
-    const fps = Math.min(
-      maxFps,
-      Math.max(15, Math.round(track.getSettings().frameRate || jpegFps)),
-    );
-    const config = await h264Config(canvas.width, canvas.height, fps);
-    signal.throwIfAborted();
-    if (!config) {
-      await sendJpeg();
-      return;
-    }
-
-    // Preferred: hardware H.264 through WebCodecs. Encoding never waits for the
-    // network; chunks queue up and go out in ordered batches.
-    let fallenBack = false;
-    const pending: { kind: number; bytes: Uint8Array }[] = [];
-    let preview: { kind: number; bytes: Uint8Array } | undefined;
-    let sending = false;
-    let needKey = true;
-    let waitingKey = false;
-    let keyAt = -Infinity;
-    let encodedAt = -Infinity;
-    let heartbeat: ReturnType<typeof setInterval>;
-    let previewAt = -Infinity;
-    const fallback = (error: unknown) => {
-      if (fallenBack || signal.aborted) return;
-      fallenBack = true;
-      console.warn("H.264 摄像头推流不可用，改用 JPEG", error);
-      clearTimeout(timer);
-      clearInterval(heartbeat);
-      if (encoder.state !== "closed") encoder.close();
-      pending.length = 0;
-      void sendJpeg().catch(fail);
-    };
-    const flush = async () => {
-      if (sending || fallenBack || signal.aborted || !pending.length) return;
-      sending = true;
+    if (rtcAvailable(nodeId)) {
+      let previews: ReturnType<typeof setInterval> | undefined;
       try {
-        if (pending.length > Math.max(8, fps / 4)) {
-          // The link is slower than the encoder: drop the backlog and restart
-          // from a key frame instead of building latency.
-          pending.length = 0;
-          needKey = waitingKey = true;
-          return;
-        }
-        const units = pending.splice(0);
-        if (preview) units.push(preview);
-        preview = undefined;
-        const result = await post(
-          new Blob([encodeVideoBatch(units)]),
-          VIDEO_CONTENT_TYPE,
+        const { lost } = await sendRtcCamera(
+          nodeId,
+          path + "/rtc" + query,
+          producerId,
+          track,
+          signal,
         );
-        if (result?.keyframe) needKey = waitingKey = true;
+        let busy = false;
+        // The panel still shows a small JPEG; a 409 also tells us another source took over.
+        previews = setInterval(() => {
+          if (busy) return;
+          busy = true;
+          draw();
+          void jpeg(0.6)
+            .then((blob) => blob.arrayBuffer())
+            .then((buffer) =>
+              post(
+                new Blob([
+                  encodeVideoBatch([
+                    { kind: VIDEO_PREVIEW, bytes: new Uint8Array(buffer) },
+                  ]),
+                ]),
+                VIDEO_CONTENT_TYPE,
+              ),
+            )
+            .catch(() => undefined)
+            .finally(() => {
+              busy = false;
+            });
+        }, 1000);
+        signal.addEventListener("abort", () => clearInterval(previews), {
+          once: true,
+        });
+        void lost
+          .catch((error) => {
+            if (signal.aborted) return;
+            console.warn("WebRTC 摄像头推流中断，改用 HTTP", error);
+            clearInterval(previews);
+            rtcFailed(nodeId);
+            return sendOverHttp();
+          })
+          .catch(fail);
+        return;
       } catch (error) {
-        fallback(error);
-      } finally {
-        sending = false;
-        if (pending.length) void flush();
+        clearInterval(previews);
+        if (signal.aborted) return;
+        console.warn("WebRTC 摄像头推流不可用，改用 HTTP", error);
+        rtcFailed(nodeId);
       }
-    };
-    const encoder = new VideoEncoder({
-      output: (chunk) => {
-        const key = chunk.type === "key";
-        if (waitingKey && !key) return;
-        if (key) waitingKey = false;
-        const bytes = new Uint8Array(chunk.byteLength);
-        chunk.copyTo(bytes);
-        pending.push({ kind: key ? VIDEO_KEY : VIDEO_DELTA, bytes });
-        void flush();
-      },
-      error: fallback,
-    });
-    signal.addEventListener(
-      "abort",
-      () => {
-        clearInterval(heartbeat);
-        if (encoder.state !== "closed") encoder.close();
-      },
-      { once: true },
-    );
-    encoder.configure(config);
-    const encode = (source?: VideoFrame) => {
-      if (fallenBack || signal.aborted || encoder.encodeQueueSize > 2) return;
-      const now = performance.now();
-      encodedAt = now;
-      draw(source);
-      const frame = new VideoFrame(canvas, {
-        timestamp: Math.round(now * 1000),
-      });
-      const keyFrame = needKey || now - keyAt >= 2000;
-      if (keyFrame) keyAt = now;
-      needKey = false;
-      try {
-        encoder.encode(frame, { keyFrame });
-      } finally {
-        frame.close();
-      }
-      if (now - previewAt < 1000) return;
-      previewAt = now;
-      void jpeg(0.6)
-        .then((blob) => blob.arrayBuffer())
-        .then((buffer) => {
-          preview = { kind: VIDEO_PREVIEW, bytes: new Uint8Array(buffer) };
-        })
-        .catch(() => undefined);
-    };
-    // Encode once per real camera frame. The track processor also keeps running
-    // in a background tab, where video frame callbacks stop.
-    const followVideo = () => {
-      if (fallenBack || signal.aborted) return;
-      if (!("requestVideoFrameCallback" in video)) {
-        timer = setInterval(encodeSafely, 1000 / fps);
+    }
+    await sendOverHttp();
+
+    // Hoisted: also the way back when a WebRTC connection is lost later.
+    async function sendOverHttp() {
+      const fps = Math.min(
+        maxFps,
+        Math.max(15, Math.round(track.getSettings().frameRate || jpegFps)),
+      );
+      const config = await h264Config(canvas.width, canvas.height, fps);
+      signal.throwIfAborted();
+      if (!config) {
+        await sendJpeg();
         return;
       }
-      const next = () => {
+
+      // Preferred: hardware H.264 through WebCodecs. Encoding never waits for the
+      // network; chunks queue up and go out in ordered batches.
+      let fallenBack = false;
+      const pending: { kind: number; bytes: Uint8Array }[] = [];
+      let preview: { kind: number; bytes: Uint8Array } | undefined;
+      let sending = false;
+      let needKey = true;
+      let waitingKey = false;
+      let keyAt = -Infinity;
+      let encodedAt = -Infinity;
+      let heartbeat: ReturnType<typeof setInterval>;
+      let previewAt = -Infinity;
+      const fallback = (error: unknown) => {
         if (fallenBack || signal.aborted) return;
-        encodeSafely();
+        fallenBack = true;
+        console.warn("H.264 摄像头推流不可用，改用 JPEG", error);
+        clearTimeout(timer);
+        clearInterval(heartbeat);
+        if (encoder.state !== "closed") encoder.close();
+        pending.length = 0;
+        void sendJpeg().catch(fail);
+      };
+      const flush = async () => {
+        if (sending || fallenBack || signal.aborted || !pending.length) return;
+        sending = true;
+        try {
+          if (pending.length > Math.max(8, fps / 4)) {
+            // The link is slower than the encoder: drop the backlog and restart
+            // from a key frame instead of building latency.
+            pending.length = 0;
+            needKey = waitingKey = true;
+            return;
+          }
+          const units = pending.splice(0);
+          if (preview) units.push(preview);
+          preview = undefined;
+          const result = await post(
+            new Blob([encodeVideoBatch(units)]),
+            VIDEO_CONTENT_TYPE,
+          );
+          if (result?.keyframe) needKey = waitingKey = true;
+        } catch (error) {
+          fallback(error);
+        } finally {
+          sending = false;
+          if (pending.length) void flush();
+        }
+      };
+      const encoder = new VideoEncoder({
+        output: (chunk) => {
+          const key = chunk.type === "key";
+          if (waitingKey && !key) return;
+          if (key) waitingKey = false;
+          const bytes = new Uint8Array(chunk.byteLength);
+          chunk.copyTo(bytes);
+          pending.push({ kind: key ? VIDEO_KEY : VIDEO_DELTA, bytes });
+          void flush();
+        },
+        error: fallback,
+      });
+      signal.addEventListener(
+        "abort",
+        () => {
+          clearInterval(heartbeat);
+          if (encoder.state !== "closed") encoder.close();
+        },
+        { once: true },
+      );
+      encoder.configure(config);
+      const encode = (source?: VideoFrame) => {
+        if (fallenBack || signal.aborted || encoder.encodeQueueSize > 2) return;
+        const now = performance.now();
+        encodedAt = now;
+        draw(source);
+        const frame = new VideoFrame(canvas, {
+          timestamp: Math.round(now * 1000),
+        });
+        const keyFrame = needKey || now - keyAt >= 2000;
+        if (keyFrame) keyAt = now;
+        needKey = false;
+        try {
+          encoder.encode(frame, { keyFrame });
+        } finally {
+          frame.close();
+        }
+        if (now - previewAt < 1000) return;
+        previewAt = now;
+        void jpeg(0.6)
+          .then((blob) => blob.arrayBuffer())
+          .then((buffer) => {
+            preview = { kind: VIDEO_PREVIEW, bytes: new Uint8Array(buffer) };
+          })
+          .catch(() => undefined);
+      };
+      // Encode once per real camera frame. The track processor also keeps running
+      // in a background tab, where video frame callbacks stop.
+      const followVideo = () => {
+        if (fallenBack || signal.aborted) return;
+        if (!("requestVideoFrameCallback" in video)) {
+          timer = setInterval(encodeSafely, 1000 / fps);
+          return;
+        }
+        const next = () => {
+          if (fallenBack || signal.aborted) return;
+          encodeSafely();
+          video.requestVideoFrameCallback(next);
+        };
         video.requestVideoFrameCallback(next);
       };
-      video.requestVideoFrameCallback(next);
-    };
-    const followTrack = async (Processor: TrackProcessorConstructor) => {
-      const reader = new Processor({ track, maxBufferSize: 1 }).readable.getReader();
-      try {
-        while (!fallenBack && !signal.aborted) {
-          const { value, done } = await reader.read();
-          if (done) return;
-          try {
-            encodeSafely(value);
-          } finally {
-            value.close();
+      const followTrack = async (Processor: TrackProcessorConstructor) => {
+        const reader = new Processor({ track, maxBufferSize: 1 }).readable.getReader();
+        try {
+          while (!fallenBack && !signal.aborted) {
+            const { value, done } = await reader.read();
+            if (done) return;
+            try {
+              encodeSafely(value);
+            } finally {
+              value.close();
+            }
           }
+        } finally {
+          void reader.cancel().catch(() => undefined);
         }
-      } finally {
-        void reader.cancel().catch(() => undefined);
-      }
-    };
-    const encodeSafely = (source?: VideoFrame) => {
-      try {
-        encode(source);
-      } catch (error) {
-        fallback(error);
-      }
-    };
-    encodeSafely();
-    // A camera that stops delivering frames still has to keep the source alive.
-    heartbeat = setInterval(() => {
-      if (performance.now() - encodedAt >= 1000) encodeSafely();
-    }, 500);
-    const Processor = (
-      window as { MediaStreamTrackProcessor?: TrackProcessorConstructor }
-    ).MediaStreamTrackProcessor;
-    if (Processor) void followTrack(Processor).catch(followVideo);
-    else followVideo();
+      };
+      const encodeSafely = (source?: VideoFrame) => {
+        try {
+          encode(source);
+        } catch (error) {
+          fallback(error);
+        }
+      };
+      encodeSafely();
+      // A camera that stops delivering frames still has to keep the source alive.
+      heartbeat = setInterval(() => {
+        if (performance.now() - encodedAt >= 1000) encodeSafely();
+      }, 500);
+      const Processor = (
+        window as { MediaStreamTrackProcessor?: TrackProcessorConstructor }
+      ).MediaStreamTrackProcessor;
+      if (Processor) void followTrack(Processor).catch(followVideo);
+      else followVideo();
+    }
   } catch (error) {
     if (signal.aborted) return;
     controller.abort();

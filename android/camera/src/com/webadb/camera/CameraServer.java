@@ -66,6 +66,7 @@ public final class CameraServer implements AutoCloseable {
     private VirtualCamera front;
     private VirtualCamera back;
     private MicrophoneInput microphone;
+    private final java.util.Set<DisplayEncoder> encoders = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private int microphoneDisplayId;
     private int recordingSessionId;
     private int cameraWidth;
@@ -86,6 +87,28 @@ public final class CameraServer implements AutoCloseable {
         MicrophoneInput input = microphone;
         microphone = null;
         if (input != null) input.close();
+    }
+
+    private int[] startEncoder(JSONObject request) throws Exception {
+        int id = request.getInt("displayId");
+        ImageReader source = displayReaders.get(id);
+        String socketName = request.getString("socketName");
+        int maxSide = request.getInt("maxSide");
+        if (source == null || !socketName.matches("webadb-video-[a-f0-9-]{36}") || maxSide < 320 || maxSide > 2560)
+            throw new IllegalArgumentException("无效的视频编码请求");
+        if (encoders.size() >= 8) throw new IllegalStateException("同时编码的窗口过多");
+        int[] size = DisplayEncoder.encodedSize(source.getWidth(), source.getHeight(), maxSide);
+        java.util.concurrent.atomic.AtomicReference<DisplayEncoder> self = new java.util.concurrent.atomic.AtomicReference<>();
+        DisplayEncoder encoder = new DisplayEncoder(id, size[0], size[1], request.getInt("bitrate"), socketName,
+                () -> { DisplayEncoder done = self.get(); if (done != null) encoders.remove(done); });
+        self.set(encoder);
+        encoders.add(encoder);
+        return size;
+    }
+
+    private void stopEncoders(int displayId) {
+        for (DisplayEncoder encoder : encoders)
+            if (displayId < 0 || encoder.displayId() == displayId) { encoders.remove(encoder); encoder.close(); }
     }
 
     private static void command(String... args) throws Exception {
@@ -610,7 +633,11 @@ public final class CameraServer implements AutoCloseable {
                         VirtualDisplay created = createDisplay(request.getInt("width"), request.getInt("height"));
                         wakeUpIfSupported();
                         send(output, new JSONObject().put("type", "display").put("displayId", created.getDisplay().getDisplayId()));
+                    } else if (request.getString("type").equals("startEncoder")) {
+                        int[] size = startEncoder(request);
+                        send(output, new JSONObject().put("type", "encoder").put("width", size[0]).put("height", size[1]));
                     } else if (request.getString("type").equals("resizeDisplay")) {
+                        stopEncoders(request.getInt("displayId"));
                         resizeDisplay(request.getInt("displayId"), request.getInt("width"), request.getInt("height"));
                         send(output, new JSONObject().put("type", "resized"));
                     } else if (request.getString("type").equals("touch")) {
@@ -672,6 +699,7 @@ public final class CameraServer implements AutoCloseable {
                         send(output, new JSONObject().put("type", "microphone"));
                     } else if (request.getString("type").equals("releaseDisplay")) {
                         int id = request.getInt("displayId");
+                        stopEncoders(id);
                         if (microphone != null && !microphone.isShared() && id == microphoneDisplayId)
                             stopMicrophone();
                         android.hardware.input.VirtualTouchscreen touchscreen = touchscreens.remove(id);
@@ -753,6 +781,7 @@ public final class CameraServer implements AutoCloseable {
     @Override public void close() {
         if (!closed.compareAndSet(false, true)) return;
         try { stopMicrophone(); } catch (RuntimeException ignored) {}
+        stopEncoders(-1);
         automation.close();
         revokeCameraPermissions();
         for (android.hardware.input.VirtualTouchscreen touchscreen : touchscreens.values()) {

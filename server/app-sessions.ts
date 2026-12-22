@@ -20,6 +20,7 @@ import {
 } from "../src/lib/file-camera";
 import type { AdbConnection } from "../src/types";
 import { createTaskQueue } from "./task-queue";
+import { receiveCamera, sendDisplay, type RtcSession } from "./rtc";
 import {
   browserCameraSize,
   cameraFormat,
@@ -518,12 +519,31 @@ export function installAppSessions(
       throw error;
     }
   };
+  // WebRTC media runs beside the command queue; these only track what must be closed.
+  const viewers = new Map<string, Set<RtcSession>>();
+  const cameraPeers = new Map<string, RtcSession>();
+  const closeViewers = (id: string) => {
+    for (const viewer of viewers.get(id) ?? []) viewer.close();
+    viewers.delete(id);
+  };
+  const closeCameraPeer = (transportId: string) => {
+    const peer = cameraPeers.get(transportId);
+    cameraPeers.delete(transportId);
+    peer?.close();
+  };
+  const offerSdp = (value: unknown) => {
+    if (typeof value !== "string" || !value.startsWith("v=0") || value.length > 32_000)
+      throw new Error("WebRTC 请求无效");
+    return value;
+  };
+
   const resizeSession = async (
     session: Session,
     width: number,
     height: number,
   ) => {
     if (width === session.width && height === session.height) return;
+    closeViewers(session.id);
     const current = await device(session.transportId);
     await current.helper.request({
       type: "resizeDisplay",
@@ -539,6 +559,7 @@ export function installAppSessions(
     const session = sessions.get(id);
     if (!session) return;
     sessions.delete(id);
+    closeViewers(id);
     await syncMicrophone(session.transportId);
     const current = await devices
       .get(session.transportId)
@@ -614,8 +635,10 @@ export function installAppSessions(
       emit();
       throw error;
     }
-    if (!enabled) await stopSource(transportId);
-    else emit();
+    if (!enabled) {
+      closeCameraPeer(transportId);
+      await stopSource(transportId);
+    } else emit();
   };
 
   const receiveFrame = async (transportId: string, bytes: Buffer) => {
@@ -730,7 +753,7 @@ export function installAppSessions(
   });
   app.use(
     "/api/system-camera",
-    express.json({ limit: "8kb" }),
+    express.json({ limit: "40kb" }),
     express.raw({ type: ["image/jpeg", VIDEO_CONTENT_TYPE], limit: "8mb" }),
   );
   app.all(/^\/api\/system-camera(?:\/.*)?$/, async (req, res) => {
@@ -848,6 +871,42 @@ export function installAppSessions(
         });
         return;
       }
+      if (operation === "rtc" && req.method === "POST") {
+        const offer = offerSdp(req.body?.sdp);
+        const producerId = req.headers["x-source-id"];
+        const owns = () =>
+          !shuttingDown &&
+          camera.enabled &&
+          camera.managedBy === "browser" &&
+          camera.producerId === producerId;
+        if (!owns()) {
+          res.status(409).json({ message: "此视频源已停止或已被接管" });
+          return;
+        }
+        closeCameraPeer(transportId);
+        const peer = await receiveCamera(offer, async (bytes, key) => {
+          const current = await devices.get(transportId);
+          if (!owns() || !current || cameraPeers.get(transportId) !== peer)
+            throw new Error("此视频源已停止或已被接管");
+          const result = await current.helper.sendVideo(bytes, key);
+          camera.frames = result.frames;
+          camera.lastSeen = camera.lastFrameAt = Date.now();
+          return result;
+        });
+        if (!owns()) {
+          peer.close();
+          res.status(409).json({ message: "此视频源已停止或已被接管" });
+          return;
+        }
+        closeCameraPeer(transportId);
+        cameraPeers.set(transportId, peer);
+        void peer.closed.then(() => {
+          if (cameraPeers.get(transportId) === peer)
+            cameraPeers.delete(transportId);
+        });
+        res.json({ sdp: peer.answer });
+        return;
+      }
       if (operation === "frame" && req.method === "POST") {
         await enqueue(transportId, async () => {
           if (
@@ -951,10 +1010,10 @@ export function installAppSessions(
     }
   });
 
-  app.use("/api/app-sessions", express.json({ limit: "24kb" }));
+  app.use("/api/app-sessions", express.json({ limit: "40kb" }));
   app.all(/^\/api\/app-sessions(?:\/.*)?$/, async (req, res, next) => {
     try {
-      const [id, operation] = req.path.split("/").filter(Boolean).slice(2);
+      const [id, operation, viewerId] = req.path.split("/").filter(Boolean).slice(2);
       if (id === "devices" && req.method === "GET") {
         res.json(
           (await client.getDevices(["device"])).map((item) => ({
@@ -1057,6 +1116,44 @@ export function installAppSessions(
         if (!current || sessions.get(session.id) !== session) throw new Error("应用会话已关闭");
         current.video ??= prepareVideo(current);
         res.json({ token: await current.video });
+        return;
+      }
+      if (operation === "rtc" && req.method === "POST") {
+        const offer = offerSdp(req.body?.sdp);
+        const viewer = await sendDisplay(offer, async (bitrate) => {
+          const current = await devices.get(session.transportId);
+          if (!current || sessions.get(session.id) !== session)
+            throw new Error("应用会话已关闭");
+          const socketName = `webadb-video-${crypto.randomUUID()}`;
+          await current.helper.request({
+            type: "startEncoder",
+            displayId: session.displayId,
+            maxSide: 1920,
+            bitrate,
+            socketName,
+          });
+          return current.adb.createSocket(`localabstract:${socketName}`);
+        });
+        if (shuttingDown || sessions.get(session.id) !== session) {
+          viewer.close();
+          throw new Error("应用会话已关闭");
+        }
+        const active = viewers.get(session.id) ?? new Set<RtcSession>();
+        viewers.set(session.id, active);
+        active.add(viewer);
+        void viewer.closed.then(() => {
+          active.delete(viewer);
+          if (!active.size && viewers.get(session.id) === active)
+            viewers.delete(session.id);
+        });
+        res.json({ sdp: viewer.answer, id: viewer.id });
+        return;
+      }
+      if (operation === "rtc" && req.method === "DELETE") {
+        // Browsers do not always announce a closed peer; this frees the phone encoder at once.
+        for (const viewer of viewers.get(session.id) ?? [])
+          if (viewer.id === viewerId) viewer.close();
+        res.status(204).end();
         return;
       }
       if (operation === "ping" && req.method === "GET") {
@@ -1348,6 +1445,8 @@ export function installAppSessions(
     process.removeListener("SIGINT", shutdown);
     process.removeListener("SIGTERM", shutdown);
     for (const response of listeners) response.end();
+    for (const id of [...viewers.keys()]) closeViewers(id);
+    for (const id of [...cameraPeers.keys()]) closeCameraPeer(id);
     listeners.clear();
     const ids = new Set([
       ...devices.keys(),

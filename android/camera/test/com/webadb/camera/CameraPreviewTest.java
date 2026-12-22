@@ -39,6 +39,12 @@ public final class CameraPreviewTest {
             throw new AssertionError("parameter sets " + Arrays.deepToString(sets));
         if (VideoRenderer.parameterSets(new byte[] {0, 0, 1, 0x41, 5})[0] != null)
             throw new AssertionError("delta frame has no SPS");
+        if (!Arrays.equals(DisplayEncoder.encodedSize(1080, 1920, 1920), new int[] {1080, 1920})
+                || !Arrays.equals(DisplayEncoder.encodedSize(1081, 2403, 1080), new int[] {486, 1080}))
+            throw new AssertionError("encoded size");
+        if (DisplayEncoder.clampBitrate(1) != DisplayEncoder.MIN_BITRATE
+                || DisplayEncoder.clampBitrate(Integer.MAX_VALUE) != DisplayEncoder.MAX_BITRATE)
+            throw new AssertionError("encoder bitrate limits");
         expectUids(null, new int[0]);
         expectUids(new int[0], new int[0]);
         expectUids(new int[] { 10200, -1, 10100, 10200, 0 }, new int[] { 0, 10100, 10200 });

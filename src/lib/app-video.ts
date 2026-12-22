@@ -5,13 +5,27 @@ import { InspectStream } from "@yume-chan/stream-extra";
 import { videoServerPath } from "../../shared/sessions";
 import { getAdbClient } from "./adb-client";
 import { isMeshNodeRelayed, nodeFetch } from "./node-transport";
+import { rtcAvailable, rtcFailed, streamRtcVideo } from "./rtc";
 import { scrcpyServerVersion, startScrcpyServer } from "./scrcpy-server";
 
 export async function streamAppVideo(
   nodeId: string, transportId: string, displayId: number, path: string, signal: AbortSignal,
   draw: (frame: VideoFrame) => void, received: (bytes: number) => void,
+  changes: () => number,
 ) {
   signal.throwIfAborted();
+  if (rtcAvailable(nodeId)) {
+    // WebRTC adapts to the network and drops late frames instead of queueing them.
+    try {
+      await streamRtcVideo(nodeId, path + "/rtc", signal, draw, received, changes);
+    } catch (error) {
+      if (!signal.aborted) {
+        console.warn("WebRTC 应用画面不可用，改用 ADB 视频流", error);
+        rtcFailed(nodeId);
+      }
+    }
+    if (signal.aborted) return;
+  }
   const response = await nodeFetch(nodeId, path + "/video-server", { method: "POST", signal });
   const token = response.ok ? (await response.json()).token : undefined;
   const cached = typeof token === "string" ? videoServerPath(token) : undefined;

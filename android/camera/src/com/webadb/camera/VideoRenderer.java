@@ -57,6 +57,8 @@ final class VideoRenderer implements AutoCloseable {
     private final HandlerThread thread = new HandlerThread("webadb-video");
     private final Handler handler;
     private long sourceFrame;
+    private int configuredWidth;
+    private int configuredHeight;
     private long sourceChangedAt;
     private final Map<String, Target> targets = new HashMap<>();
     private final float[] transform = new float[16];
@@ -337,7 +339,7 @@ final class VideoRenderer implements AutoCloseable {
             call(() -> { stopDecoderNow(); return null; });
         }
         MediaCodec codec = decoder;
-        if (codec == null || (key && (width != videoWidth || height != videoHeight))) {
+        if (codec == null || (key && (width != configuredWidth || height != configuredHeight))) {
             if (!key) return true;
             byte[][] sets = parameterSets(unit);
             if (sets[0] == null || sets[1] == null) throw new IllegalArgumentException("关键帧缺少 SPS/PPS");
@@ -366,6 +368,8 @@ final class VideoRenderer implements AutoCloseable {
         MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
         format.setByteBuffer("csd-0", ByteBuffer.wrap(sps));
         format.setByteBuffer("csd-1", ByteBuffer.wrap(pps));
+        format.setInteger(MediaFormat.KEY_MAX_WIDTH, 1920);
+        format.setInteger(MediaFormat.KEY_MAX_HEIGHT, 1920);
         format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
         format.setInteger(MediaFormat.KEY_PRIORITY, 0);
         format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, CameraServer.MAX_FRAME);
@@ -382,14 +386,22 @@ final class VideoRenderer implements AutoCloseable {
                 System.err.println("Camera decoder: " + error);
                 if (c == decoder) videoFailed = true;
             }
-            @Override public void onOutputFormatChanged(MediaCodec c, MediaFormat format) {}
+            @Override public void onOutputFormatChanged(MediaCodec c, MediaFormat format) {
+                // WebRTC sources pick their own size and may change it with the network.
+                if (c != decoder) return;
+                boolean crop = format.containsKey("crop-right") && format.containsKey("crop-bottom");
+                videoWidth = crop ? format.getInteger("crop-right") - format.getInteger("crop-left") + 1
+                        : format.getInteger(MediaFormat.KEY_WIDTH);
+                videoHeight = crop ? format.getInteger("crop-bottom") - format.getInteger("crop-top") + 1
+                        : format.getInteger(MediaFormat.KEY_HEIGHT);
+            }
         }, handler);
         surfaceTexture.setDefaultBufferSize(width, height);
         try {
             codec.configure(format, decoderSurface, null, 0);
             inputs.clear();
-            videoWidth = width;
-            videoHeight = height;
+            configuredWidth = videoWidth = width;
+            configuredHeight = videoHeight = height;
             decoder = codec;
             codec.start();
         } catch (Exception error) {
