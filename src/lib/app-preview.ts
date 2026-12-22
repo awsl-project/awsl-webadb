@@ -104,7 +104,8 @@ export class AppPreview {
       const now = performance.now();
       if (rendered >= 4) motion = now;
       rendered = 0;
-      if (now - motion < 10_000) return;
+      // Before the first picture, leave time to give up on WebRTC and then connect over ADB.
+      if (now - motion < (this.playing ? 10_000 : 25_000)) return;
       // Video that never came although the window kept moving; a window that went still is fine.
       if (!this.playing && this.stats.frames - previews >= 15) this.retryAt = now + 60_000;
       controller.abort();

@@ -2,7 +2,7 @@ import { DEFAULT_ICE_SERVERS } from "../../shared/mesh/protocol";
 import { nodeFetch } from "./node-transport";
 
 // ICE and DTLS take several round trips; mobile links can need half a second for each.
-const CONNECT_TIMEOUT_MS = 10_000;
+const CONNECT_TIMEOUT_MS = 6_000;
 const RETRY_AFTER_MS = 5 * 60_000;
 const failedNodes = new Map<string, number>();
 
