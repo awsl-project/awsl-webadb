@@ -10,7 +10,15 @@ import {
 import { LOCAL_NODE_ID } from "../../shared/nodes";
 import { sessionRequest } from "./app-sessions";
 import { nodeFetch } from "./node-transport";
-import { rtcAvailable, rtcFailed, sendRtcCamera } from "./rtc";
+import { roundTrip, rtcAvailable, rtcFailed, sendRtcCamera } from "./rtc";
+
+/** Round trip measured by this browser for the webcam it is sending. */
+export const webcamLatency: {
+  producerId?: string;
+  milliseconds?: number;
+  /** HTTP replies arrive after the phone confirmed the frame; WebRTC only covers the network. */
+  includesPhone?: boolean;
+} = {};
 
 export const cameraStopRequested = Symbol("camera stop requested");
 
@@ -209,7 +217,11 @@ export async function startBrowserCamera(
           quality,
         );
       });
+    const measure = (milliseconds?: number, includesPhone = false) =>
+      Object.assign(webcamLatency, { producerId, milliseconds, includesPhone });
+    measure();
     const post = async (body: Blob, type: string) => {
+      const startedAt = performance.now();
       const response = await nodeFetch(nodeId, path + "/frame" + query, {
         method: "POST",
         headers: { "Content-Type": type, "X-Source-Id": producerId },
@@ -226,9 +238,11 @@ export async function startBrowserCamera(
         keyframe?: boolean;
       };
       if (!response.ok) throw new Error(result.message || "摄像头推流失败");
+      if (!overRtc) measure(performance.now() - startedAt, true);
       return result;
     };
 
+    let overRtc = false;
     // Fallback: one JPEG per frame, sent one at a time.
     const sendJpeg = async () => {
       const startedAt = performance.now();
@@ -243,16 +257,22 @@ export async function startBrowserCamera(
     if (rtcAvailable(nodeId)) {
       let previews: ReturnType<typeof setInterval> | undefined;
       try {
-        const { lost } = await sendRtcCamera(
+        const { pc, lost } = await sendRtcCamera(
           nodeId,
           path + "/rtc" + query,
           producerId,
           track,
           signal,
         );
+        overRtc = true;
         let busy = false;
         // The panel still shows a small JPEG; a 409 also tells us another source took over.
         previews = setInterval(() => {
+          void roundTrip(pc)
+            .then((time) => {
+              if (overRtc && !signal.aborted) measure(time);
+            })
+            .catch(() => undefined);
           if (busy) return;
           busy = true;
           draw();
@@ -281,6 +301,7 @@ export async function startBrowserCamera(
             if (signal.aborted) return;
             console.warn("WebRTC 摄像头推流中断，改用 HTTP", error);
             clearInterval(previews);
+            overRtc = false;
             rtcFailed(nodeId);
             return sendOverHttp();
           })
@@ -288,6 +309,7 @@ export async function startBrowserCamera(
         return;
       } catch (error) {
         clearInterval(previews);
+        overRtc = false;
         if (signal.aborted) return;
         console.warn("WebRTC 摄像头推流不可用，改用 HTTP", error);
         rtcFailed(nodeId);

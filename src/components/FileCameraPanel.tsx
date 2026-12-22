@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CameraFps } from "./CameraFps";
+import { CameraStats } from "./CameraStats";
 import {
   Camera,
   Image,
@@ -318,13 +318,13 @@ export function FileCameraPanel({
             </div>
           </div>
           {enabled && (
-            <div className="camera-monitor-label">
+            <div className="camera-monitor-label flex-wrap">
               <span className="truncate" title={camera?.sourceName}>
                 {camera?.sourceName}
               </span>
               {camera && camera.sourceKind !== "image" && (
                 <span className="shrink-0">
-                  <CameraFps camera={camera} />
+                  <CameraStats camera={camera} />
                 </span>
               )}
             </div>

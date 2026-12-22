@@ -12,6 +12,9 @@ test("the camera label shows a rate, not the running total", () => {
   // Updates close together keep the last value.
   expect(update(1_061, 11_100)).toBeCloseTo(60);
   expect(update(1_090, 12_000)).toBeCloseTo(30);
+  rate.update({ producerId: "c", frames: 0, lastFrameAt: 1_000, bytes: 500 });
+  rate.update({ producerId: "c", frames: 30, lastFrameAt: 2_000, bytes: 100_500 });
+  expect(rate.bytesPerSecond).toBeCloseTo(100_000);
   // A new source starts over.
   expect(update(5, 12_500, "b")).toBeUndefined();
   expect(update(35, 13_500, "b")).toBeCloseTo(30);

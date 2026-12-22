@@ -165,6 +165,7 @@ export function installAppSessions(
     camera.preview = undefined;
     camera.frames = 0;
     camera.lastFrameAt = 0;
+    camera.link = undefined;
     camera.lastSeen = 0;
     try {
       await disposeMediaSource(transportId);
@@ -646,12 +647,37 @@ export function installAppSessions(
     } else emit();
   };
 
+  /** Sends one frame to the phone and records what the camera panel shows about it. */
+  const measured = async <T>(
+    camera: Camera,
+    codec: "H.264" | "JPEG",
+    transport: "WebRTC" | "HTTP" | undefined,
+    bytes: Buffer,
+    send: (bytes: Buffer) => Promise<T>,
+  ) => {
+    const start = performance.now();
+    const result = await send(bytes);
+    camera.link = {
+      codec,
+      transport,
+      bytes: (camera.link?.bytes ?? 0) + bytes.length,
+      latency: performance.now() - start,
+    };
+    return result;
+  };
+
   const receiveFrame = async (transportId: string, bytes: Buffer) => {
     const camera = cameraFor(transportId);
     const current = await devices.get(transportId);
     if (!current) throw new Error("摄像头服务已断开");
     camera.lastSeen = Date.now();
-    camera.frames = await current.helper.sendFrame(bytes);
+    camera.frames = await measured(
+      camera,
+      "JPEG",
+      camera.managedBy === "browser" ? "HTTP" : undefined,
+      bytes,
+      (data) => current.helper.sendFrame(data),
+    );
     camera.lastFrameAt = Date.now();
     camera.preview = bytes;
     if (Date.now() - lastFrameEvent > 1000) {
@@ -676,7 +702,9 @@ export function installAppSessions(
       const key = unit.kind === VIDEO_KEY;
       // After a decoder reset only a key frame can resume the picture.
       if (keyframe && !key) continue;
-      const result = await current.helper.sendVideo(unit.bytes, key);
+      const result = await measured(camera, "H.264", "HTTP", unit.bytes, (data) =>
+        current.helper.sendVideo(data, key),
+      );
       camera.frames = result.frames;
       keyframe = result.keyframe;
     }
@@ -699,6 +727,7 @@ export function installAppSessions(
     camera.preview = undefined;
     camera.frames = 0;
     camera.lastFrameAt = 0;
+    camera.link = undefined;
     camera.producerId = crypto.randomUUID();
     camera.managedBy = "server";
     camera.paused = false;
@@ -893,7 +922,9 @@ export function installAppSessions(
           const current = await devices.get(transportId);
           if (!owns() || !current || cameraPeers.get(transportId) !== peer)
             throw new Error("此视频源已停止或已被接管");
-          const result = await current.helper.sendVideo(bytes, key);
+          const result = await measured(camera, "H.264", "WebRTC", bytes, (data) =>
+            current.helper.sendVideo(data, key),
+          );
           camera.frames = result.frames;
           camera.lastSeen = camera.lastFrameAt = Date.now();
           return result;
@@ -988,6 +1019,7 @@ export function installAppSessions(
         camera.aspect = aspect;
         camera.frames = 0;
         camera.lastFrameAt = 0;
+        camera.link = undefined;
         camera.preview = undefined;
         camera.managedBy = "browser";
         camera.paused = false;

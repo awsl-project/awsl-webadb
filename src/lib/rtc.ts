@@ -310,6 +310,21 @@ export class RtcViewer {
 }
 
 /** Sends the webcam over WebRTC. Resolves once connected; `lost` settles when it ends. */
+/** Network round trip of the path in use, in milliseconds. */
+export async function roundTrip(pc: RTCPeerConnection) {
+  let time: number | undefined;
+  (await pc.getStats()).forEach((report) => {
+    if (
+      report.type === "candidate-pair" &&
+      report.nominated &&
+      report.state === "succeeded" &&
+      report.currentRoundTripTime !== undefined
+    )
+      time = report.currentRoundTripTime * 1000;
+  });
+  return time;
+}
+
 export async function sendRtcCamera(
   nodeId: string,
   path: string,
