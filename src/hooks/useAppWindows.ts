@@ -52,6 +52,8 @@ export interface AppWindow extends DesktopWindowState {
   revision: number;
   focusedAt: number;
   inspectorOpen?: boolean;
+  /** Set from the window's own button; otherwise follows the device menu. */
+  debugVideo?: boolean;
 }
 
 export function useAppWindows(

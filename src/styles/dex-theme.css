@@ -88,14 +88,17 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  container-type: inline-size;
+  gap: 4px;
   padding: 0 max(10px, env(safe-area-inset-right)) env(safe-area-inset-bottom)
     max(10px, env(safe-area-inset-left));
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .app-stream-navigation button {
-  width: 44px;
+  /* Six buttons, five gaps; the keyboard menu takes 66px. */
+  width: min(44px, (100cqw - 86px) / 5);
+  padding: 0;
   min-height: 36px;
   display: grid;
   place-items: center;

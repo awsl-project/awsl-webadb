@@ -114,6 +114,7 @@ export class AppPreview {
       await streamAppVideo(this.nodeId, this.transportId, this.displayId, this.path, controller.signal, frame => {
         this.draw(frame);
         rendered++;
+        this.stats.transport = this.viewer && !this.viewer.closed ? "WebRTC" : "ADB";
         if (!this.playing) {
           motion = performance.now();
           this.playing = true;

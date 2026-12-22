@@ -4,6 +4,8 @@ export interface VideoStats {
   latency?: number;
   debug?: boolean;
   h264?: boolean;
+  /** How app window video arrives. */
+  transport?: "WebRTC" | "ADB";
   tiles?: number;
   rendered?: () => number;
 }
