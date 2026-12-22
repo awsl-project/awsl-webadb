@@ -35,7 +35,7 @@ import java.util.Map;
 import org.json.JSONObject;
 
 public final class CameraServer implements AutoCloseable {
-    private static final int MAX_FRAME = 2 * 1024 * 1024;
+    static final int MAX_FRAME = 2 * 1024 * 1024;
     private final Context context;
     private final Map<String, Surface> surfaces = new HashMap<>();
     private final Map<Integer, android.hardware.input.VirtualTouchscreen> touchscreens = new HashMap<>();
@@ -56,6 +56,9 @@ public final class CameraServer implements AutoCloseable {
     private final android.os.HandlerThread displayThread = new android.os.HandlerThread("webadb-display");
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private Bitmap frame;
+    // GPU path for every camera surface; null with glFailed means canvas fallback.
+    private VideoRenderer renderer;
+    private boolean glFailed;
     private final Automation automation = new Automation();
     private final java.util.Set<String> cameraPermissions = new java.util.HashSet<>();
     private VirtualDeviceManager.VirtualDevice device;
@@ -151,6 +154,16 @@ public final class CameraServer implements AutoCloseable {
                 .put("frontCameraId", front == null ? JSONObject.NULL : front.getId());
     }
 
+    /** Virtual displays default to 60 Hz; follow the phone's own panel instead, up to 120 Hz. */
+    private float panelRefreshRate() {
+        float rate = 60;
+        android.view.Display panel = context.getSystemService(DisplayManager.class).getDisplay(0);
+        if (panel != null)
+            for (android.view.Display.Mode mode : panel.getSupportedModes())
+                rate = Math.max(rate, mode.getRefreshRate());
+        return Math.min(rate, 120);
+    }
+
     private VirtualDisplay createVirtualDisplay(int width, int height, Surface surface, int flags) {
         try {
             // A nonzero top inset keeps apps from using the physical phone's status-bar height.
@@ -158,7 +171,8 @@ public final class CameraServer implements AutoCloseable {
                     new android.graphics.Rect(0, 1, 0, 0),
                     java.util.List.of(new android.graphics.Rect(width / 2 - 1, 0, width / 2 + 1, 1)));
             android.hardware.display.VirtualDisplayConfig config = new android.hardware.display.VirtualDisplayConfig.Builder(
-                    "WebADB", width, height, 320).setSurface(surface).setFlags(flags).setDisplayCutout(cutout).build();
+                    "WebADB", width, height, 320).setSurface(surface).setFlags(flags).setDisplayCutout(cutout)
+                    .setRequestedRefreshRate(panelRefreshRate()).build();
             return device.createVirtualDisplay(config, Runnable::run, null);
         } catch (NoSuchMethodError unsupported) {
             return device.createVirtualDisplay(width, height, 320, surface, flags, Runnable::run, null);
@@ -366,6 +380,10 @@ public final class CameraServer implements AutoCloseable {
         // monitor across Binder calls, which can wait for a stream to close.
         synchronized (this) {
             cameraGeneration++;
+            if (renderer != null) {
+                try { renderer.detachAll(); renderer.clear(); }
+                catch (Exception error) { System.err.println("Camera render reset: " + error); }
+            }
             for (Surface surface : surfaces.values()) surface.release();
             surfaces.clear();
             if (frame != null) { frame.recycle(); frame = null; }
@@ -382,11 +400,11 @@ public final class CameraServer implements AutoCloseable {
 
     private VirtualCamera createCamera(String name, int facing) {
         VirtualCameraConfig.Builder builder = new VirtualCameraConfig.Builder(name)
-                .addStreamConfig(cameraWidth, cameraHeight, PixelFormat.RGBA_8888, 30);
+                .addStreamConfig(cameraWidth, cameraHeight, PixelFormat.RGBA_8888, 60);
         // Camera1 requires an initial preview size no larger than 1920 x 1080.
         int[] preview = legacyPreviewSize(cameraWidth, cameraHeight);
         if (preview != null)
-            builder.addStreamConfig(preview[0], preview[1], PixelFormat.RGBA_8888, 30);
+            builder.addStreamConfig(preview[0], preview[1], PixelFormat.RGBA_8888, 60);
         return device.createVirtualCamera(builder
                 .setSensorOrientation(0).setLensFacing(facing)
                 .setVirtualCameraCallback(Runnable::run, new CameraStreams(name)).build());
@@ -402,22 +420,29 @@ public final class CameraServer implements AutoCloseable {
             synchronized (CameraServer.this) {
                 if (generation != cameraGeneration) { surface.release(); return; }
                 Surface old = surfaces.put(key(id), surface);
+                if (ensureRenderer() != null) {
+                    if (old != null) detachTarget(key(id));
+                    renderer.attach(key(id), surface);
+                } else draw(surface);
                 if (old != null) old.release();
-                draw(surface);
             }
         }
         @Override public void onProcessCaptureRequest(int id, long frameId) {
             synchronized (CameraServer.this) {
                 if (generation != cameraGeneration) return;
                 Surface surface = surfaces.get(key(id));
-                if (surface != null) draw(surface);
+                if (surface == null) return;
+                if (renderer != null) renderer.request(key(id));
+                else draw(surface);
             }
         }
         @Override public void onStreamClosed(int id) {
             synchronized (CameraServer.this) {
                 if (generation != cameraGeneration) return;
                 Surface surface = surfaces.remove(key(id));
-                if (surface != null) surface.release();
+                if (surface == null) return;
+                detachTarget(key(id));
+                surface.release();
             }
         }
     }
@@ -446,6 +471,43 @@ public final class CameraServer implements AutoCloseable {
         }
     }
 
+    private VideoRenderer ensureRenderer() {
+        if (renderer == null && !glFailed) {
+            try {
+                renderer = new VideoRenderer();
+            } catch (Exception | LinkageError error) {
+                glFailed = true;
+                System.err.println("Camera GPU path unavailable, using canvas: " + error);
+            }
+        }
+        return renderer;
+    }
+
+    private void detachTarget(String key) {
+        if (renderer == null) return;
+        try { renderer.detach(key); } catch (Exception error) { System.err.println("Camera render detach: " + error); }
+    }
+
+    private void redrawAll() throws Exception {
+        if (renderer != null) renderer.renderAll();
+        else for (Surface surface : surfaces.values()) draw(surface);
+    }
+
+    /** Returns true when a key frame is needed before decoding can continue. */
+    private boolean acceptVideo(byte[] unit, boolean key) throws Exception {
+        VideoRenderer target;
+        int width, height;
+        // Feed outside the monitor: waiting for a decoder input buffer must not
+        // stall camera stream callbacks.
+        synchronized (this) {
+            target = ensureRenderer();
+            width = cameraWidth;
+            height = cameraHeight;
+        }
+        if (target == null) throw new UnsupportedOperationException("此手机不支持视频流推流");
+        return target.feed(unit, key, width, height);
+    }
+
     private synchronized void acceptFrame(byte[] bytes) {
         Bitmap replacement = null;
         if (bytes.length != 0) {
@@ -460,8 +522,11 @@ public final class CameraServer implements AutoCloseable {
         }
         Bitmap previous = frame;
         frame = replacement;
+        if (ensureRenderer() != null) {
+            try { renderer.showBitmap(replacement); }
+            catch (Exception error) { throw new IllegalStateException("摄像头画面渲染失败", error); }
+        } else for (Surface surface : surfaces.values()) draw(surface);
         if (previous != null) previous.recycle();
-        for (Surface surface : surfaces.values()) draw(surface);
     }
 
     private int[] resolveMicrophoneUids(JSONObject request) {
@@ -538,7 +603,7 @@ public final class CameraServer implements AutoCloseable {
                     } else if (request.getString("type").equals("repeatFrame")) {
                         synchronized (this) {
                             if (frame == null) throw new IllegalStateException("尚无可重复的摄像头帧");
-                            for (Surface surface : surfaces.values()) draw(surface);
+                            redrawAll();
                         }
                         send(output, new JSONObject().put("type", "frame").put("frames", ++frames));
                     } else if (request.getString("type").equals("createDisplay")) {
@@ -645,6 +710,23 @@ public final class CameraServer implements AutoCloseable {
                     }
                     continue;
                 }
+                if (length == -2) {
+                    int flags = input.readInt();
+                    int unitLength = input.readInt();
+                    if (unitLength < 1 || unitLength > MAX_FRAME) throw new IllegalArgumentException("视频帧长度无效");
+                    byte[] unit = new byte[unitLength];
+                    input.readFully(unit);
+                    boolean needKey;
+                    try {
+                        needKey = back == null || acceptVideo(unit, (flags & 1) != 0);
+                    } catch (Exception error) {
+                        send(output, new JSONObject().put("type", "error").put("message", "视频解码失败: " + error));
+                        continue;
+                    }
+                    if (!needKey) frames++;
+                    send(output, new JSONObject().put("type", "frame").put("frames", frames).put("keyframe", needKey));
+                    continue;
+                }
                 if (length < 0 || length > MAX_FRAME) throw new IllegalArgumentException("输入帧长度无效");
                 byte[] bytes = new byte[length];
                 input.readFully(bytes);
@@ -685,6 +767,7 @@ public final class CameraServer implements AutoCloseable {
         displayReaders.clear();
         displayThread.quitSafely();
         try { releaseCameras(); } catch (RuntimeException ignored) {}
+        if (renderer != null) renderer.close();
         if (device != null) { try { device.close(); } catch (RuntimeException ignored) {} }
         if (associationMac != null) {
             try { command("cmd", "companiondevice", "disassociate", "0", "com.android.shell", associationMac); }

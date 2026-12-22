@@ -20,8 +20,9 @@ export async function streamAppVideo(
   const relayed = isMeshNodeRelayed(nodeId);
   const options = new AdbScrcpyOptionsLatest({
     displayId, scid: ScrcpyInstanceId.random(),
-    video: true, videoCodec: "h264", maxFps: 24, maxSize: relayed ? 720 : 1080,
-    videoBitRate: relayed ? 550_000 : 900_000,
+    // Direct links follow the display refresh rate; relayed links keep the conservative caps.
+    video: true, videoCodec: "h264", maxFps: relayed ? 24 : 0, maxSize: relayed ? 720 : 1080,
+    videoBitRate: relayed ? 550_000 : 8_000_000,
     audio: false, control: false, powerOn: false, sendDeviceMeta: false,
     tunnelForward: true, cleanup: !cached,
   }, { version: scrcpyServerVersion });

@@ -15,7 +15,7 @@ import { ANDROID_KEYS, videoPoint, wheelScroll } from "../lib/android-input";
 import { cameraStopRequested, startBrowserCamera } from "../lib/browser-camera";
 import { streamBrowserMicrophone } from "../lib/browser-microphone";
 import { createAppSessionsClient, sessionRequest } from "../lib/app-sessions";
-import { isMeshNodeId, nodeFetch } from "../lib/node-transport";
+import { isMeshNodeId, isMeshNodeRelayed, nodeFetch } from "../lib/node-transport";
 import { MAX_MESH_BODY_BYTES } from "../../shared/mesh/protocol";
 import { LOCAL_NODE_ID, nodeApiPath } from "../../shared/nodes";
 import type {
@@ -329,6 +329,7 @@ export function useAppWindows(
   visibility.current = { previewScope, previewFloor };
   useEffect(() => {
     const streams = previews.current;
+    let followUp = 0;
     const tick = () => {
       const { previewScope, previewFloor } = visibility.current;
       const floor = windowsRef.current.reduce((z, item) =>
@@ -354,7 +355,14 @@ export function useAppWindows(
           streams.set(item.id, stream);
         }
         void stream.read().then(updated => {
-          if (updated && item.error && streams.get(item.id) === stream) patchWindow(item.id, { error: "" });
+          if (!updated || streams.get(item.id) !== stream) return;
+          if (item.error) patchWindow(item.id, { error: "" });
+          // Keep reading while the picture changes instead of waiting for the next tick.
+          if (!followUp && !isMeshNodeRelayed(nodeId))
+            followUp = window.setTimeout(() => {
+              followUp = 0;
+              tick();
+            }, 4);
         }).catch(error => {
           if (streams.get(item.id) === stream) patchWindow(item.id, { error: formatError(error) });
         });
@@ -364,6 +372,7 @@ export function useAppWindows(
     tick();
     return () => {
       clearInterval(timer);
+      clearTimeout(followUp);
       for (const stream of streams.values()) stream.stop();
       streams.clear();
     };

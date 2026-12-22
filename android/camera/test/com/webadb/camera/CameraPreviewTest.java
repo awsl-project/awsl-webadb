@@ -32,6 +32,13 @@ public final class CameraPreviewTest {
         expect(1280, 960, null);
         expect(1280, 720, null);
         expect(640, 480, null);
+        byte[] unit = {0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 9, 9};
+        byte[][] sets = VideoRenderer.parameterSets(unit);
+        if (!Arrays.equals(sets[0], new byte[] {0, 0, 0, 1, 0x67, 1, 2})
+                || !Arrays.equals(sets[1], new byte[] {0, 0, 0, 1, 0x68, 3}))
+            throw new AssertionError("parameter sets " + Arrays.deepToString(sets));
+        if (VideoRenderer.parameterSets(new byte[] {0, 0, 1, 0x41, 5})[0] != null)
+            throw new AssertionError("delta frame has no SPS");
         expectUids(null, new int[0]);
         expectUids(new int[0], new int[0]);
         expectUids(new int[] { 10200, -1, 10100, 10200, 0 }, new int[] { 0, 10100, 10200 });

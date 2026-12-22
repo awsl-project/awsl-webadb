@@ -13,6 +13,18 @@ export function framePacket(bytes: Uint8Array) {
   return packet;
 }
 
+export function videoPacket(bytes: Uint8Array, key: boolean) {
+  if (!bytes.byteLength || bytes.byteLength > MAX_CAMERA_FRAME)
+    throw new Error("视频帧长度无效");
+  const packet = new Uint8Array(12 + bytes.byteLength);
+  const view = new DataView(packet.buffer);
+  view.setInt32(0, -2);
+  view.setInt32(4, key ? 1 : 0);
+  view.setUint32(8, bytes.byteLength);
+  packet.set(bytes, 12);
+  return packet;
+}
+
 export interface FileCameraSession {
   disconnected: Promise<void>;
   request: (value: object) => Promise<Record<string, unknown>>;
@@ -24,6 +36,11 @@ export interface FileCameraSession {
   displayFrame: (id: number) => Promise<string>;
   touch: (id: number, action: number, x: number, y: number) => Promise<void>;
   sendFrame: (bytes: Uint8Array) => Promise<number>;
+  /** Sends one H.264 access unit; `keyframe` asks the producer for a key frame. */
+  sendVideo: (
+    bytes: Uint8Array,
+    key: boolean,
+  ) => Promise<{ frames: number; keyframe: boolean }>;
   close: () => Promise<void>;
 }
 
@@ -193,6 +210,7 @@ export async function createFileCamera(
         frames?: number;
         enabled?: boolean;
         jpeg?: string;
+        keyframe?: boolean;
         associationMac?: string;
       };
       buffer = buffer.slice(index + 1);
@@ -252,6 +270,19 @@ export async function createFileCamera(
         sending--;
       }
     };
+    const sendVideo = async (bytes: Uint8Array, key: boolean) => {
+      if (closed) throw new Error("摄像头会话已关闭");
+      sending++;
+      try {
+        const event = await exchange(videoPacket(bytes, key));
+        if (event.type !== "frame" || !Number.isSafeInteger(event.frames))
+          throw new Error("摄像头帧确认无效");
+        lastFrame = undefined;
+        return { frames: event.frames!, keyframe: event.keyframe === true };
+      } finally {
+        sending--;
+      }
+    };
     heartbeat = setInterval(() => {
       if (!sending) void sendFrame(new Uint8Array()).catch(() => close());
     }, 4000);
@@ -292,6 +323,7 @@ export async function createFileCamera(
         if (!closed) await command({ type: "releaseDisplay", displayId });
       },
       sendFrame,
+      sendVideo,
       close,
     };
   } catch (error) {

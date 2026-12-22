@@ -1,4 +1,4 @@
-import { nodeFetch } from "./node-transport";
+import { isMeshNodeRelayed, nodeFetch } from "./node-transport";
 import { videoStats, type VideoStats } from "./video-stats";
 
 export class AppPreview {
@@ -125,10 +125,14 @@ export class AppPreview {
     this.samples.push({ time, size });
     while (time - this.samples[0]!.time > 2000) this.samples.shift();
     const warm = time < this.warmUntil;
-    if (this.samples.length < (warm ? 5 : 8)) return;
     const bytes = this.samples.reduce((total, sample) => total + sample.size, 0);
+    // Back-to-back large updates are motion: switch within half a second.
+    const recent = this.samples.filter(sample => time - sample.time <= 500);
+    const burst = recent.length >= 4 &&
+      recent.reduce((total, sample) => total + sample.size, 0) >= (warm ? 45_000 : 65_000);
     const sustained = this.samples.length >= 12 && bytes >= 160_000;
-    if (sustained || bytes >= (warm ? 180_000 : 260_000)) void this.startVideo();
+    const heavy = this.samples.length >= (warm ? 5 : 8) && bytes >= (warm ? 180_000 : 260_000);
+    if (burst || sustained || heavy) void this.startVideo();
   }
 
   async read() {
@@ -151,7 +155,8 @@ export class AppPreview {
       if (response.status === 204) {
         if (signal.aborted || this.playing || this.frame !== since) return;
         this.stats.latency = performance.now() - start;
-        this.next = start + Math.min(750, 125 * Math.floor(++this.idle / 3));
+        // An unchanged poll is a tiny 204, so direct links keep reacting quickly.
+        this.next = start + Math.min(isMeshNodeRelayed(this.nodeId) ? 750 : 250, 125 * Math.floor(++this.idle / 3));
         return;
       }
       const blob = await response.blob();

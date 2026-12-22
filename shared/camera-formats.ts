@@ -29,3 +29,44 @@ export function browserCameraSize(
   const even = (n: number) => Math.max(2, Math.floor((n * scale) / 2) * 2);
   return { width: even(width), height: even(height) };
 }
+
+// Browser H.264 camera upload: a batch of length-prefixed units
+// [u8 kind][u32 length][bytes], kinds below. Preview units carry an occasional
+// JPEG for the control panel and never reach the phone.
+export const VIDEO_CONTENT_TYPE = "application/x-webadb-h264";
+export const VIDEO_DELTA = 1;
+export const VIDEO_KEY = 2;
+export const VIDEO_PREVIEW = 3;
+const MAX_VIDEO_UNIT = 2 * 1024 * 1024;
+
+export function encodeVideoBatch(units: { kind: number; bytes: Uint8Array }[]) {
+  const size = units.reduce((total, unit) => total + 5 + unit.bytes.byteLength, 0);
+  const batch = new Uint8Array(size);
+  const view = new DataView(batch.buffer);
+  let offset = 0;
+  for (const unit of units) {
+    view.setUint8(offset, unit.kind);
+    view.setUint32(offset + 1, unit.bytes.byteLength);
+    batch.set(unit.bytes, offset + 5);
+    offset += 5 + unit.bytes.byteLength;
+  }
+  return batch;
+}
+
+export function parseVideoBatch<T extends Uint8Array>(batch: T) {
+  const units: { kind: number; bytes: T }[] = [];
+  const view = new DataView(batch.buffer, batch.byteOffset, batch.byteLength);
+  let offset = 0;
+  while (offset < batch.byteLength) {
+    if (offset + 5 > batch.byteLength) throw new Error("视频帧数据不完整");
+    const kind = view.getUint8(offset);
+    const length = view.getUint32(offset + 1);
+    if (![VIDEO_DELTA, VIDEO_KEY, VIDEO_PREVIEW].includes(kind) || !length || length > MAX_VIDEO_UNIT)
+      throw new Error("视频帧格式无效");
+    if (offset + 5 + length > batch.byteLength) throw new Error("视频帧数据不完整");
+    units.push({ kind, bytes: batch.subarray(offset + 5, offset + 5 + length) as T });
+    offset += 5 + length;
+  }
+  if (!units.length) throw new Error("视频帧为空");
+  return units;
+}

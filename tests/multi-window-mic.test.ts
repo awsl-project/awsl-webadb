@@ -103,6 +103,7 @@ async function createMultiWindowFixture(
           return {};
         },
         sendFrame: async () => 1,
+        sendVideo: async () => ({ frames: 1, keyframe: false }),
         touch: async () => {},
       };
     },

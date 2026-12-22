@@ -20,7 +20,14 @@ import {
 } from "../src/lib/file-camera";
 import type { AdbConnection } from "../src/types";
 import { createTaskQueue } from "./task-queue";
-import { browserCameraSize, cameraFormat } from "../shared/camera-formats";
+import {
+  browserCameraSize,
+  cameraFormat,
+  parseVideoBatch,
+  VIDEO_CONTENT_TYPE,
+  VIDEO_KEY,
+  VIDEO_PREVIEW,
+} from "../shared/camera-formats";
 import { PACKAGE_PATTERN, parseUserId } from "../shared/apps";
 import { MICROPHONE_PACKET_BYTES } from "../shared/microphone";
 import {
@@ -624,6 +631,34 @@ export function installAppSessions(
       emit();
     }
   };
+  const receiveVideo = async (
+    transportId: string,
+    units: { kind: number; bytes: Buffer }[],
+  ) => {
+    const camera = cameraFor(transportId);
+    const current = await devices.get(transportId);
+    if (!current) throw new Error("摄像头服务已断开");
+    camera.lastSeen = Date.now();
+    let keyframe = false;
+    for (const unit of units) {
+      if (unit.kind === VIDEO_PREVIEW) {
+        camera.preview = unit.bytes;
+        continue;
+      }
+      const key = unit.kind === VIDEO_KEY;
+      // After a decoder reset only a key frame can resume the picture.
+      if (keyframe && !key) continue;
+      const result = await current.helper.sendVideo(unit.bytes, key);
+      camera.frames = result.frames;
+      keyframe = result.keyframe;
+    }
+    camera.lastFrameAt = Date.now();
+    if (Date.now() - lastFrameEvent > 1000) {
+      lastFrameEvent = Date.now();
+      emit();
+    }
+    return keyframe;
+  };
   const startSource = async (
     transportId: string,
     source: CameraUrlSource,
@@ -696,7 +731,7 @@ export function installAppSessions(
   app.use(
     "/api/system-camera",
     express.json({ limit: "8kb" }),
-    express.raw({ type: "image/jpeg", limit: "2mb" }),
+    express.raw({ type: ["image/jpeg", VIDEO_CONTENT_TYPE], limit: "8mb" }),
   );
   app.all(/^\/api\/system-camera(?:\/.*)?$/, async (req, res) => {
     try {
@@ -821,6 +856,15 @@ export function installAppSessions(
             req.headers["x-source-id"] !== camera.producerId
           ) {
             res.status(409).json({ message: "此视频源已停止或已被接管" });
+            return;
+          }
+          if (req.is(VIDEO_CONTENT_TYPE)) {
+            if (!Buffer.isBuffer(req.body)) throw new Error("需要 H.264 视频帧");
+            const keyframe = await receiveVideo(
+              transportId,
+              parseVideoBatch(req.body),
+            );
+            res.json({ frames: camera.frames, keyframe });
             return;
           }
           if (
