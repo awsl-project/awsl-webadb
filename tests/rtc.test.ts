@@ -3,6 +3,8 @@ import {
   H264Packetizer,
   RTCPeerConnection,
   RTCSessionDescription,
+  RtpHeader,
+  RtpPacket,
   useH264,
   useNACK,
   usePLI,
@@ -10,6 +12,7 @@ import {
   useTransportWideCC,
 } from "werift";
 import { createSocket } from "node:dgram";
+import { FlexfecEncoder } from "../server/flexfec";
 import {
   ArrivalSpread,
   CameraPacer,
@@ -132,6 +135,84 @@ test("only an unsteady network makes the browser hold frames back, and not for g
   expect(uneven.delay).toBe(40);
   uneven.uneven(500, 100);
   expect(uneven.delay).toBe(120);
+});
+
+test("repair data brings back any single lost packet of a frame", () => {
+  const encoder = new FlexfecEncoder(77, 39, new Set([4]));
+  for (const count of [1, 5, 20, 60, 96]) {
+    const sent = Array.from({ length: count }, (_, i) => {
+      const header = new RtpHeader({
+        version: 2, payloadType: 98, sequenceNumber: (65_530 + i) & 0xffff, timestamp: 1234,
+        ssrc: 5, marker: i === count - 1, extension: true,
+        extensions: [
+          { id: 4, payload: Buffer.from([i, 1]) },
+          { id: 5, payload: Buffer.from([0, 0x90, 50]) },
+        ],
+      });
+      return { header, payload: Buffer.alloc(100 + ((i * 37) % 900), i + 1) };
+    });
+    const repairs = sent.flatMap(({ header, payload }) => encoder.add(header, payload));
+    expect(repairs).toHaveLength(Math.ceil(count / 8));
+    // What the browser compares: the packet with the changing extension cleared.
+    const seen = sent.map(({ header, payload }) => {
+      const copy = new RtpHeader(header);
+      copy.extensions = [{ id: 4, payload: Buffer.alloc(2) }, header.extensions[1]!];
+      return new RtpPacket(copy, payload).serialize();
+    });
+    for (const { header, payload } of repairs) {
+      expect([header.ssrc, header.payloadType, payload[8], payload.readUInt32BE(12)]).toEqual([77, 39, 1, 5]);
+      const base = payload.readUInt16BE(16);
+      const covered: number[] = [];
+      let at = 18;
+      let first = 0;
+      for (const size of [2, 4, 8]) {
+        const bits = [...payload.subarray(at, at + size)].map((byte) => byte.toString(2).padStart(8, "0")).join("");
+        for (let i = 1; i < bits.length; i++)
+          if (bits[i] === "1") covered.push((base + first + i - 1 - 65_530) & 0xffff);
+        first += bits.length - 1;
+        at += size;
+        if (bits[0] === "1") break;
+      }
+      expect(covered.length).toBeGreaterThan(0);
+      expect(covered.length).toBeLessThanOrEqual(8);
+      const lost = covered[covered.length >> 1]!;
+      const others = covered.filter((i) => i !== lost).map((i) => seen[i]!);
+      const size = others.reduce((all, bytes) => all ^ (bytes.length - 12), payload.readUInt16BE(2));
+      const back = Buffer.alloc(12 + size);
+      for (const i of [0, 1]) back[i] = others.reduce((all, bytes) => all ^ bytes[i]!, payload[i]!);
+      back[0] = (back[0]! & 0x3f) | 0x80;
+      back.writeUInt16BE((65_530 + lost) & 0xffff, 2);
+      for (let i = 4; i < 8; i++) back[i] = others.reduce((all, bytes) => all ^ bytes[i]!, payload[i]!);
+      back.writeUInt32BE(5, 8);
+      for (let i = 0; i < size; i++)
+        back[12 + i] = others.reduce((all, bytes) => all ^ (bytes[12 + i] ?? 0), payload[at + i]!);
+      expect(back.equals(seen[lost]!)).toBe(true);
+    }
+  }
+  const probe = new RtpHeader({ sequenceNumber: 1, ssrc: 5, marker: true, padding: true });
+  expect(encoder.add(probe, Buffer.alloc(0))).toEqual([]);
+  const normal = new RtpHeader({ sequenceNumber: 2, ssrc: 5, marker: true });
+  expect(encoder.add(normal, Buffer.alloc(9), false)).toEqual([]);
+});
+
+test("repair data is only used after a loss on a long round trip", () => {
+  const network = new PlaybackBuffer();
+  network.roundTrip = 300;
+  expect(network.repairs(0)).toBe(false);
+  network.loss(100);
+  expect(network.repairs(200)).toBe(true);
+  // The picture then needs no round trip to recover.
+  network.missing([1, 2, 3], 200);
+  expect(network.delay).toBe(40);
+  expect(network.repairs(20_200)).toBe(false);
+  network.loss(21_000);
+  // Losses on a full link: more data would only make them worse.
+  network.bitrate = 600_000;
+  expect(network.repairs(21_000)).toBe(false);
+  network.bitrate = 4_000_000;
+  expect(network.repairs(21_000)).toBe(true);
+  network.roundTrip = 10;
+  expect(network.repairs(21_000)).toBe(false);
 });
 
 test("the spread of travel times ignores when packets were sent", () => {

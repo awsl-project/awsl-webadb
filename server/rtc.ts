@@ -16,9 +16,11 @@ import {
   useSdesMid,
   useTransportWideCC,
   useTWCC,
+  type RTCRtpSender,
   type SentInfo,
   type TransportWideCC,
 } from "werift";
+import { addFlexfec, FlexfecEncoder, flexfecType } from "./flexfec";
 import { DEFAULT_ICE_SERVERS } from "../shared/mesh/protocol";
 
 /** Tells the browser how long to hold frames back. */
@@ -36,6 +38,9 @@ export const RTC_MAX_BITRATE = 12_000_000;
 
 /** Packet travel times on a steady network vary by one or two milliseconds. */
 const SPREAD_MS = 5;
+/** On shorter round trips, sending a packet again is quick enough. */
+const REPAIR_MS = 40;
+const REPAIR_BITRATE = 1_500_000;
 const RESEND_MS = 250;
 const WINDOW_MS = 400;
 /** Longest wait for a webcam packet; after that a new key frame is quicker. */
@@ -222,6 +227,8 @@ class UnpacedEstimator extends GccBandwidthEstimator {
   private readonly arrivals = new ArrivalSpread();
   /** Called with the spread of packet travel times whenever the browser reports arrivals. */
   spread?: (milliseconds: number) => void;
+  /** Called when packets did not arrive, also when repair data makes up for them. */
+  lost?: () => void;
 
   override rtpPacketSent(info: SentInfo) {
     this.arrivals.sent(info.wideSeq, info.sentAtMs);
@@ -229,7 +236,9 @@ class UnpacedEstimator extends GccBandwidthEstimator {
   }
 
   override receiveTWCC(feedback: TransportWideCC) {
-    const spread = this.arrivals.arrived(feedback.packetResults);
+    const packets = feedback.packetResults;
+    if (packets.some(({ received }) => !received)) this.lost?.();
+    const spread = this.arrivals.arrived(packets);
     if (spread !== undefined) this.spread?.(spread);
     super.receiveTWCC(feedback);
   }
@@ -448,8 +457,10 @@ export class PlaybackBuffer {
   /** Milliseconds, a multiple of 10. */
   delay = 0;
   roundTrip = 0;
+  bitrate = RTC_START_BITRATE;
   private lost = new Map<number, number>();
   private spread = 0;
+  private lostAt = -Infinity;
   private neededAt = -Infinity;
 
   /** Packets the browser asked for again. */
@@ -457,6 +468,23 @@ export class PlaybackBuffer {
     for (const sequence of sequences)
       if (!this.lost.has(sequence)) this.lost.set(sequence, now);
     this.update(now);
+  }
+
+  /** Some packets did not arrive. */
+  loss(now = performance.now()) {
+    this.lostAt = now;
+  }
+
+  /**
+   * Repair data costs bandwidth, so use it only where sending again takes long. A full link loses
+   * packets too, and more data would make that worse.
+   */
+  repairs(now = performance.now()) {
+    return (
+      this.roundTrip >= REPAIR_MS &&
+      this.bitrate >= REPAIR_BITRATE &&
+      now - this.lostAt < 20_000
+    );
   }
 
   /** How much packet travel times vary, in milliseconds. */
@@ -468,7 +496,9 @@ export class PlaybackBuffer {
   private update(now: number) {
     for (const [sequence, at] of this.lost)
       if (now - at > 5000) this.lost.delete(sequence);
-    const repair = this.lost.size >= 3 ? Math.max(40, this.roundTrip + 30) : 0;
+    // Repair data travels right behind the picture; sending again takes a round trip.
+    const again = this.repairs(now) ? 0 : this.roundTrip + 30;
+    const repair = this.lost.size >= 3 ? Math.max(40, again) : 0;
     const uneven = this.spread > SPREAD_MS ? this.spread * 1.5 : 0;
     const wanted = Math.min(120, Math.ceil(Math.max(repair, uneven) / 10) * 10);
     if (wanted && wanted >= this.delay) {
@@ -621,6 +651,19 @@ async function answer(pc: RTCPeerConnection, offer: string) {
   };
 }
 
+/** werift has no repair data, so add it where packets have their final numbers. */
+function sendRepairs(sender: RTCRtpSender, encoder: FlexfecEncoder, wanted: () => boolean) {
+  const transport = sender.dtlsTransport;
+  const send = transport.sendRtpWithMeta.bind(transport);
+  transport.sendRtpWithMeta = async (payload, header) => {
+    const repairs =
+      header.ssrc === sender.ssrc ? encoder.add(header, payload, wanted()) : [];
+    const sent = await send(payload, header);
+    for (const repair of repairs) await send(repair.payload, repair.header);
+    return sent;
+  };
+}
+
 /**
  * Connects one browser to one phone display. The encoder runs only while the picture is wanted,
  * and its bitrate and size follow the network.
@@ -669,18 +712,23 @@ export async function sendDisplay(
     const playback = new PlaybackBuffer();
     if (typeof latency === "number") playback.roundTrip = latency;
     if (estimator)
-      estimator.spread = (milliseconds) => playback.uneven(milliseconds);
+      Object.assign(estimator, {
+        spread: (milliseconds: number) => playback.uneven(milliseconds),
+        lost: () => playback.loss(),
+      });
     let estimate = RTC_START_BITRATE;
     let target = RTC_START_BITRATE;
     let changedAt = -Infinity;
     let calmSince = performance.now();
     const adapt = () => {
       const now = performance.now();
-      // Leave room for RTP headers and retransmissions.
+      playback.bitrate = guard.apply(estimate, now);
+      // Leave room for RTP headers and retransmissions, and for repair data while it is sent.
+      const share = playback.repairs(now) ? 0.78 : 0.9;
       const next = Math.round(
         Math.min(
           RTC_MAX_BITRATE,
-          Math.max(RTC_MIN_BITRATE, guard.apply(estimate, now) * 0.9),
+          Math.max(RTC_MIN_BITRATE, playback.bitrate * share),
         ),
       );
       if (now - calmSince > PROBE_INTERVAL_MS) {
@@ -790,7 +838,26 @@ export async function sendDisplay(
     pc.connectionStateChange.subscribe((state) => {
       if (state === "connected") frames.start();
     });
-    return { answer: await finish(), ...session, setActive };
+    let sdp = await finish();
+    const repairType = flexfecType(offer);
+    if (repairType !== undefined) {
+      const repairSsrc = (sender.ssrc ^ 0x5a5a5a5a) >>> 0;
+      sendRepairs(
+        sender,
+        new FlexfecEncoder(
+          repairSsrc,
+          repairType,
+          new Set(
+            transceiver.headerExtensions
+              .filter(({ uri }) => /abs-send-time|transport-wide-cc/.test(uri))
+              .map(({ id }) => id),
+          ),
+        ),
+        () => playback.repairs(),
+      );
+      sdp = addFlexfec(sdp, sender.ssrc, repairSsrc, repairType);
+    }
+    return { answer: sdp, ...session, setActive };
   } catch (error) {
     session.close();
     throw error;

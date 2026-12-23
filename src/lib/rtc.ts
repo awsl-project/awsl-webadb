@@ -30,6 +30,7 @@ function preferH264(transceiver: RTCRtpTransceiver) {
   const codecs = (RTCRtpReceiver.getCapabilities("video")?.codecs ?? []).filter(
     (codec) =>
       codec.mimeType === "video/rtx" ||
+      codec.mimeType.toLowerCase() === "video/flexfec-03" ||
       (codec.mimeType === "video/H264" &&
         /packetization-mode=1/.test(codec.sdpFmtpLine ?? "") &&
         /profile-level-id=42e0/i.test(codec.sdpFmtpLine ?? "")),
