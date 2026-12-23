@@ -1,7 +1,7 @@
 import { useEffect, useState, type RefObject } from "react";
 import { nodeFetch } from "../lib/node-transport";
 import { audioOutputLevel } from "../lib/scrcpy-audio-player";
-import { videoStats } from "../lib/video-stats";
+import { formatRate, videoStats } from "../lib/video-stats";
 
 export function VideoStatsOverlay({ canvasRef, mirrorNode }: {
   canvasRef: RefObject<HTMLCanvasElement | null>;
@@ -36,12 +36,12 @@ export function VideoStatsOverlay({ canvasRef, mirrorNode }: {
     const timer = window.setInterval(() => {
       const now = performance.now();
       const elapsed = (now - last) / 1000;
-      const rate = (stats.bytes - bytes) / elapsed / 1000;
+      const rate = (stats.bytes - bytes) / elapsed;
       const current = frames();
       const fps = Math.max(0, (current - count) / elapsed);
       const latency = stats.latency === undefined ? "—" : Math.round(stats.latency);
-      const speed = rate < 1000 ? rate.toFixed(1) + " KB/s" : (rate / 1000).toFixed(2) + " MB/s";
-      const codec = mirrorNode || stats.h264 ? "H.264" : stats.tiles ? `JPEG ${stats.tiles}块` : "JPEG";
+      const speed = formatRate(rate);
+      const codec = mirrorNode ? "H.264" : stats.h264 ? `H.264 ${stats.transport ?? ""}`.trim() : stats.tiles ? `JPEG ${stats.tiles}块` : "JPEG";
       const level = mirrorNode ? "" : audioOutputLevel();
       setLabel(`${codec} · ${latency} ms · ↓ ${speed} · ${fps.toFixed(1)} FPS${level ? " · " + level : ""}`);
       last = now;

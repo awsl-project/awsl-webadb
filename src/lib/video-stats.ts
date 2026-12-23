@@ -4,8 +4,15 @@ export interface VideoStats {
   latency?: number;
   debug?: boolean;
   h264?: boolean;
+  /** How app window video arrives. */
+  transport?: "WebRTC" | "ADB";
   tiles?: number;
   rendered?: () => number;
+}
+
+export function formatRate(bytesPerSecond: number) {
+  const rate = bytesPerSecond / 1000;
+  return rate < 1000 ? rate.toFixed(1) + " KB/s" : (rate / 1000).toFixed(2) + " MB/s";
 }
 
 const streams = new WeakMap<HTMLCanvasElement, VideoStats>();

@@ -15,7 +15,7 @@ import { ANDROID_KEYS, videoPoint, wheelScroll } from "../lib/android-input";
 import { cameraStopRequested, startBrowserCamera } from "../lib/browser-camera";
 import { streamBrowserMicrophone } from "../lib/browser-microphone";
 import { createAppSessionsClient, sessionRequest } from "../lib/app-sessions";
-import { isMeshNodeId, nodeFetch } from "../lib/node-transport";
+import { isMeshNodeId, isMeshNodeRelayed, nodeFetch } from "../lib/node-transport";
 import { MAX_MESH_BODY_BYTES } from "../../shared/mesh/protocol";
 import { LOCAL_NODE_ID, nodeApiPath } from "../../shared/nodes";
 import type {
@@ -27,6 +27,7 @@ import { appKey, appLabel } from "../../shared/apps";
 import type { CameraAspect } from "../../shared/camera-formats";
 import { useDeviceAudio } from "./useDeviceAudio";
 import { AppPreview } from "../lib/app-preview";
+import { TouchGesture } from "../lib/touch-gesture";
 
 const windowBorder = 2;
 const windowChrome = 42 + 48 + windowBorder;
@@ -52,6 +53,8 @@ export interface AppWindow extends DesktopWindowState {
   revision: number;
   focusedAt: number;
   inspectorOpen?: boolean;
+  /** Set from the window's own button; otherwise follows the device menu. */
+  debugVideo?: boolean;
 }
 
 export function useAppWindows(
@@ -113,7 +116,7 @@ export function useAppWindows(
   const resizeTimers = useRef(new Map<string, number>());
   const scroll = useRef({ id: "", time: 0, delta: 0, direction: 0, busy: false });
   const pointers = useRef(
-    new Map<string, { pointerId: number; lastMove: number }>(),
+    new Map<string, { pointerId: number; lastMove: number; gesture: TouchGesture }>(),
   );
   const audio = useDeviceAudio(transportId, deviceId, onMessage, nodeId);
   useEffect(() => {
@@ -329,6 +332,7 @@ export function useAppWindows(
   visibility.current = { previewScope, previewFloor };
   useEffect(() => {
     const streams = previews.current;
+    let followUp = 0;
     const tick = () => {
       const { previewScope, previewFloor } = visibility.current;
       const floor = windowsRef.current.reduce((z, item) =>
@@ -354,7 +358,14 @@ export function useAppWindows(
           streams.set(item.id, stream);
         }
         void stream.read().then(updated => {
-          if (updated && item.error && streams.get(item.id) === stream) patchWindow(item.id, { error: "" });
+          if (!updated || streams.get(item.id) !== stream) return;
+          if (item.error) patchWindow(item.id, { error: "" });
+          // Keep reading while the picture changes instead of waiting for the next tick.
+          if (!followUp && !isMeshNodeRelayed(nodeId))
+            followUp = window.setTimeout(() => {
+              followUp = 0;
+              tick();
+            }, 4);
         }).catch(error => {
           if (streams.get(item.id) === stream) patchWindow(item.id, { error: formatError(error) });
         });
@@ -364,6 +375,7 @@ export function useAppWindows(
     tick();
     return () => {
       clearInterval(timer);
+      clearTimeout(followUp);
       for (const stream of streams.values()) stream.stop();
       streams.clear();
     };
@@ -604,48 +616,41 @@ export function useAppWindows(
     event.currentTarget.focus();
     event.currentTarget.setPointerCapture(event.pointerId);
     scroll.current.id = "";
-    pointers.current.set(id, { pointerId: event.pointerId, lastMove: 0 });
+    const gesture = new TouchGesture(
+      position.pointerX,
+      position.pointerY,
+      event.timeStamp,
+      (...touch) => Boolean(previews.current.get(id)?.touch(...touch)),
+      (type, x, y) => void action(id, { type: "touch", action: type, x, y }),
+    );
+    pointers.current.set(id, { pointerId: event.pointerId, lastMove: 0, gesture });
     focusWindow(id);
-    void action(id, {
-      type: "touch",
-      action: 0,
-      x: position.pointerX,
-      y: position.pointerY,
-    });
   };
   const pointerMove = (id: string, event: PointerEvent<HTMLCanvasElement>) => {
     const pointer = pointers.current.get(id);
     if (
       !pointer ||
       pointer.pointerId !== event.pointerId ||
-      Date.now() - pointer.lastMove < 50
+      Date.now() - pointer.lastMove < (pointer.gesture.live ? 4 : 50)
     )
       return;
     const position = point(id, event);
     if (!position) return;
     pointer.lastMove = Date.now();
     event.preventDefault();
-    void action(id, {
-      type: "touch",
-      action: 2,
-      x: position.pointerX,
-      y: position.pointerY,
-    });
+    if (!pointer.gesture.live) previews.current.get(id)?.expectMotion();
+    pointer.gesture.move(position.pointerX, position.pointerY, event.timeStamp);
   };
   const pointerUp = (id: string, event: PointerEvent<HTMLCanvasElement>) => {
-    if (pointers.current.get(id)?.pointerId !== event.pointerId) return;
+    const pointer = pointers.current.get(id);
+    if (pointer?.pointerId !== event.pointerId) return;
     pointers.current.delete(id);
     const position = point(id, event);
     if (!position) return;
     event.preventDefault();
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId);
-    void action(id, {
-      type: "touch",
-      action: event.type === "pointerup" ? 1 : 3,
-      x: position.pointerX,
-      y: position.pointerY,
-    });
+    pointer.gesture.end(event.type !== "pointerup", position.pointerX, position.pointerY, event.timeStamp);
   };
   const inputText = useCallback(
     async (id: string, value: string) => {

@@ -972,7 +972,7 @@ export default function App() {
         className={`app-stream-layout ${appWindow.inspectorOpen ? "with-inspector" : ""}`}
       >
         <MirrorDisplay
-          debugVideo={debugVideo && !appWindow.minimized}
+          debugVideo={(appWindow.debugVideo ?? debugVideo) && !appWindow.minimized}
           canvasRef={appWindows.getCanvasRef(appWindow.id)}
           activeMirrorViewport={appWindow.viewport}
           mirrorRunning={appWindow.running}
@@ -1099,6 +1099,20 @@ export default function App() {
           >
             <Icon aria-hidden="true" className="ui-icon" name="code" />
           </Button>
+          <Button
+            variant="unstyled"
+            size="unstyled"
+            type="button"
+            className={appWindow.debugVideo ?? debugVideo ? "active" : ""}
+            onClick={() => appWindows.patchWindow(appWindow.id, {
+              debugVideo: !(appWindow.debugVideo ?? debugVideo),
+            })}
+            aria-label="视频调试信息"
+            aria-pressed={appWindow.debugVideo ?? debugVideo}
+            title="显示编码、延迟、速率和帧率"
+          >
+            <Icon aria-hidden="true" className="ui-icon" name="speed" />
+          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -1172,7 +1186,11 @@ export default function App() {
         {desktopPreferences.wallpaper === "ocean" && <LakeWallpaper />}
         <PhoneStatusBar
           debugVideo={debugVideo}
-          onDebugVideo={setDebugVideo}
+          onDebugVideo={(enabled) => {
+            setDebugVideo(enabled);
+            // The device menu covers every window, including ones switched on their own.
+            for (const { id } of appWindows.windows) appWindows.patchWindow(id, { debugVideo: undefined });
+          }}
           wireless={isNetworkDevice(selectedRawSerial)}
           deviceName={selectedDeviceName ?? undefined}
           snapshot={controls.snapshot}

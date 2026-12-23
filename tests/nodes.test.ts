@@ -112,7 +112,7 @@ test("nodeRegistry persists nodes and proxies HTTP and binary ADB WebSocket traf
     res.json({ ok: true, q: req.query.v });
   });
 
-  remoteApp.post("/api/system-camera/frame", (req, res) => {
+  remoteApp.post(["/api/system-camera/frame", "/api/system-camera/rtc"], (req, res) => {
     res.sendStatus(req.headers["x-source-id"] === "active" ? 200 : 409);
   });
   const remoteServer = http.createServer(remoteApp);
@@ -184,13 +184,14 @@ test("nodeRegistry persists nodes and proxies HTTP and binary ADB WebSocket traf
     expect(proxiedRes.status).toBe(200);
     expect(await proxiedRes.json()).toEqual({ ok: true, q: "42" });
 
-    for (const source of ["active", "stale"]) {
-      const frame = await fetch(
-        `http://127.0.0.1:${hubPort}/api/nodes/${added.id}/api/system-camera/frame?transportId=1`,
-        { method: "POST", headers: { "X-Source-Id": source } },
-      );
-      expect(frame.status).toBe(source === "active" ? 200 : 409);
-    }
+    for (const route of ["frame", "rtc"])
+      for (const source of ["active", "stale"]) {
+        const reply = await fetch(
+          `http://127.0.0.1:${hubPort}/api/nodes/${added.id}/api/system-camera/${route}?transportId=1`,
+          { method: "POST", headers: { "X-Source-Id": source } },
+        );
+        expect(reply.status).toBe(source === "active" ? 200 : 409);
+      }
 
     const wsReply = await new Promise<Buffer>((resolve, reject) => {
       const ws = new WebSocket(

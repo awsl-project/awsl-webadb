@@ -36,6 +36,16 @@ export interface CameraState {
   producerId: string;
   frames: number;
   lastFrameAt: number;
+  /** How frames reach the phone; missing before the first frame and on older nodes. */
+  link?: {
+    codec: "H.264" | "JPEG";
+    /** Browser to server; unset when the server itself reads the source. */
+    transport?: "WebRTC" | "HTTP";
+    /** Running total of compressed picture bytes sent to the phone. */
+    bytes: number;
+    /** Milliseconds until the phone confirmed the latest frame. */
+    latency: number;
+  };
   width: number;
   height: number;
 }

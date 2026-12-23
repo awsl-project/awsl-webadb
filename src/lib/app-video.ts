@@ -5,13 +5,27 @@ import { InspectStream } from "@yume-chan/stream-extra";
 import { videoServerPath } from "../../shared/sessions";
 import { getAdbClient } from "./adb-client";
 import { isMeshNodeRelayed, nodeFetch } from "./node-transport";
+import { rtcFailed, type RtcViewer } from "./rtc";
 import { scrcpyServerVersion, startScrcpyServer } from "./scrcpy-server";
 
 export async function streamAppVideo(
   nodeId: string, transportId: string, displayId: number, path: string, signal: AbortSignal,
-  draw: (frame: VideoFrame) => void, received: (bytes: number) => void,
+  draw: (frame?: VideoFrame) => void, received: (bytes: number) => void,
+  changes: () => number, viewer?: RtcViewer,
 ) {
   signal.throwIfAborted();
+  if (viewer && !viewer.closed) {
+    // WebRTC adapts to the network and drops late frames instead of queueing them.
+    try {
+      await viewer.play(signal, draw, received, changes);
+    } catch (error) {
+      if (!signal.aborted) {
+        console.warn("WebRTC 应用画面不可用，改用 ADB 视频流", error);
+        rtcFailed(nodeId);
+      }
+    }
+    if (signal.aborted) return;
+  }
   const response = await nodeFetch(nodeId, path + "/video-server", { method: "POST", signal });
   const token = response.ok ? (await response.json()).token : undefined;
   const cached = typeof token === "string" ? videoServerPath(token) : undefined;
@@ -20,8 +34,9 @@ export async function streamAppVideo(
   const relayed = isMeshNodeRelayed(nodeId);
   const options = new AdbScrcpyOptionsLatest({
     displayId, scid: ScrcpyInstanceId.random(),
-    video: true, videoCodec: "h264", maxFps: 24, maxSize: relayed ? 720 : 1080,
-    videoBitRate: relayed ? 550_000 : 900_000,
+    // Direct links follow the display refresh rate; relayed links keep the conservative caps.
+    video: true, videoCodec: "h264", maxFps: relayed ? 24 : 0, maxSize: relayed ? 720 : 1080,
+    videoBitRate: relayed ? 550_000 : 8_000_000,
     audio: false, control: false, powerOn: false, sendDeviceMeta: false,
     tunnelForward: true, cleanup: !cached,
   }, { version: scrcpyServerVersion });

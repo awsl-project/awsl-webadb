@@ -24,6 +24,7 @@ import { installDeviceApi } from "./device-api";
 import { AndroidResources } from "./android-resources";
 import { WebSocketServer } from "ws";
 import { MICROPHONE_PACKET_BYTES } from "../shared/microphone";
+import { TOUCH_PACKET_BYTES } from "../shared/touch";
 
 import {
   PACKAGE_PATTERN,
@@ -112,6 +113,11 @@ const bridge = new WebSocketServer({
 const microphoneBridge = new WebSocketServer({
   noServer: true,
   maxPayload: MICROPHONE_PACKET_BYTES,
+});
+const touchBridge = new WebSocketServer({
+  noServer: true,
+  perMessageDeflate: false,
+  maxPayload: TOUCH_PACKET_BYTES,
 });
 const remoteBridge = new WebSocketServer({
   noServer: true,
@@ -451,7 +457,7 @@ app.get("/camera-test.html", async (_req, res) =>
       ),
     ),
 );
-const { streamMicrophone } = installAppSessions(
+const { streamMicrophone, streamTouch } = installAppSessions(
   app,
   adbClient,
   resolve(production ? distDir : "public", "camera/webadb-camera.jar"),
@@ -1050,6 +1056,13 @@ server.on("upgrade", (request, socket, head) => {
         url.searchParams.get("sessionId") ?? "",
         url.searchParams.get("shared") === "1",
       );
+    });
+    return;
+  }
+
+  if (url.pathname === "/ws/touch") {
+    touchBridge.handleUpgrade(request, socket, head, (webSocket) => {
+      void streamTouch(webSocket, url.searchParams.get("sessionId") ?? "");
     });
     return;
   }

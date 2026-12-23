@@ -32,6 +32,35 @@ public final class CameraPreviewTest {
         expect(1280, 960, null);
         expect(1280, 720, null);
         expect(640, 480, null);
+        byte[] unit = {0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x65, 9, 9};
+        byte[][] sets = VideoRenderer.parameterSets(unit);
+        if (!Arrays.equals(sets[0], new byte[] {0, 0, 0, 1, 0x67, 1, 2})
+                || !Arrays.equals(sets[1], new byte[] {0, 0, 0, 1, 0x68, 3}))
+            throw new AssertionError("parameter sets " + Arrays.deepToString(sets));
+        if (VideoRenderer.parameterSets(new byte[] {0, 0, 1, 0x41, 5})[0] != null)
+            throw new AssertionError("delta frame has no SPS");
+        if (DisplayEncoder.lacksParameters(unit)
+                || !DisplayEncoder.lacksParameters(new byte[] {0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x65, 9})
+                || !DisplayEncoder.lacksParameters(new byte[] {0, 0, 0, 1, 0x68, 1, 0, 0, 0, 1, 0x65, 9})
+                || !DisplayEncoder.lacksParameters(new byte[] {0, 0, 0, 1, 0x65, 9}))
+            throw new AssertionError("A key frame needs both SPS and PPS");
+        if (!Arrays.equals(DisplayEncoder.encodedSize(1080, 1920, 1920), new int[] {1080, 1920})
+                || !Arrays.equals(DisplayEncoder.encodedSize(1081, 2403, 1080), new int[] {486, 1080}))
+            throw new AssertionError("encoded size");
+        TouchInput.Clock clock = new TouchInput.Clock();
+        // The second packet is 40 ms late and the third arrives with it: both keep their own time.
+        if (clock.place(true, 1000, 5000) != 5000 || clock.place(false, 1010, 5050) != 5010
+                || clock.place(false, 1020, 5050) != 5020 || clock.place(false, 1030, 5025) != 5025
+                || clock.place(false, 1030, 5025) != 5025 || clock.place(false, 1040, 5026) != 5026)
+            throw new AssertionError("Touch times must follow the browser and never lie in the future");
+        // Active panel rate: asleep, 60 Hz mode, 90 Hz, 120 Hz mode, faster than the cap.
+        float[][] rates = {{0, 60}, {10, 60}, {60, 60}, {90, 90}, {120, 120}, {165, 120}, {Float.NaN, 60}};
+        for (float[] rate : rates)
+            if (CameraServer.displayRefreshRate(rate[0]) != rate[1])
+                throw new AssertionError("refresh rate for a " + rate[0] + " Hz panel");
+        if (DisplayEncoder.clampBitrate(1) != DisplayEncoder.MIN_BITRATE
+                || DisplayEncoder.clampBitrate(Integer.MAX_VALUE) != DisplayEncoder.MAX_BITRATE)
+            throw new AssertionError("encoder bitrate limits");
         expectUids(null, new int[0]);
         expectUids(new int[0], new int[0]);
         expectUids(new int[] { 10200, -1, 10100, 10200, 0 }, new int[] { 0, 10100, 10200 });

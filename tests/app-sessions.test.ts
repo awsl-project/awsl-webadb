@@ -3,6 +3,13 @@ import express from "express";
 import { installAppSessions } from "../server/app-sessions";
 import type { AdbServerClient } from "@yume-chan/adb";
 import type { CameraUrlSource } from "../server/camera-source";
+import {
+  encodeVideoBatch,
+  VIDEO_CONTENT_TYPE,
+  VIDEO_DELTA,
+  VIDEO_KEY,
+  VIDEO_PREVIEW,
+} from "../shared/camera-formats";
 
 async function fixture(
   prepareSource = async (_url: string) => {},
@@ -23,6 +30,7 @@ async function fixture(
   const touches: { id: string; action: number; displayId: number }[] = [];
   const cameraChanges: [boolean, number, number][] = [];
   const released: number[] = [];
+  const videoUnits: { size: number; key: boolean }[] = [];
   const maybeFail = () => {
     if (failures > 0) {
       failures--;
@@ -62,7 +70,8 @@ async function fixture(
     createFileCamera: async (adb: { id: string }) => {
       maybeFail();
       let disconnect!: () => void,
-        frames = 0;
+        frames = 0,
+        decoding = false;
       return {
         disconnected: new Promise<void>((resolve) => {
           disconnect = resolve;
@@ -99,6 +108,11 @@ async function fixture(
         sendFrame: async () => {
           if (failRestore) throw new Error("simulated frame restore failure");
           return ++frames;
+        },
+        sendVideo: async (bytes: Uint8Array, key: boolean) => {
+          videoUnits.push({ size: bytes.length, key });
+          if (key) decoding = true;
+          return decoding ? { frames: ++frames, keyframe: false } : { frames, keyframe: true };
         },
         touch: async (displayId: number, action: number) => {
           touches.push({ id: adb.id, action, displayId });
@@ -195,6 +209,7 @@ async function fixture(
     requests,
     released,
     cameraChanges,
+    videoUnits,
     url,
     dispose,
     cleanup,
@@ -760,6 +775,51 @@ test("browser webcam negotiates its size and stale frames or cleanup cannot affe
       enabled: true,
       sourceName: "replacement",
     });
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("browser webcam H.264 batches reach the helper in order and ask for key frames", async () => {
+  const f = await fixture();
+  try {
+    const producerId = crypto.randomUUID();
+    await f.request("/api/system-camera?transportId=1", "POST", {
+      producerId,
+      sourceKind: "webcam",
+      sourceName: "本机摄像头",
+      aspect: "16:9",
+      sourceWidth: 1280,
+      sourceHeight: 720,
+    });
+    const post = (units: { kind: number; bytes: Uint8Array }[]) =>
+      fetch(f.url + "/api/system-camera/frame?transportId=1", {
+        method: "POST",
+        headers: { "Content-Type": VIDEO_CONTENT_TYPE, "X-Source-Id": producerId },
+        body: encodeVideoBatch(units),
+      });
+    const delta = { kind: VIDEO_DELTA, bytes: new Uint8Array([0, 0, 1, 0x41, 1]) };
+    const key = { kind: VIDEO_KEY, bytes: new Uint8Array([0, 0, 1, 0x67, 0, 0, 1, 0x68, 0, 0, 1, 0x65]) };
+    const preview = { kind: VIDEO_PREVIEW, bytes: new Uint8Array([255, 216, 255, 217]) };
+    // A delta before any key frame is refused and later deltas in the batch are skipped.
+    expect(await (await post([delta, delta])).json()).toMatchObject({ keyframe: true, frames: 0 });
+    expect(f.videoUnits).toEqual([{ size: 5, key: false }]);
+    expect(await (await post([key, delta, preview])).json()).toMatchObject({ keyframe: false, frames: 2 });
+    expect(f.videoUnits.slice(1)).toEqual([{ size: 12, key: true }, { size: 5, key: false }]);
+    const frame = await fetch(f.url + "/api/system-camera/frame?transportId=1");
+    expect(new Uint8Array(await frame.arrayBuffer())).toEqual(preview.bytes);
+    // A preview alone does not make the phone look as if it still received pictures.
+    const camera = async () => (await f.state()).cameras[0];
+    const { lastFrameAt } = await camera();
+    await Bun.sleep(5);
+    expect(await (await post([preview])).json()).toMatchObject({ frames: 2 });
+    expect((await camera()).lastFrameAt).toBe(lastFrameAt);
+    const broken = await fetch(f.url + "/api/system-camera/frame?transportId=1", {
+      method: "POST",
+      headers: { "Content-Type": VIDEO_CONTENT_TYPE, "X-Source-Id": producerId },
+      body: new Uint8Array([9, 0, 0, 0, 1, 0]),
+    });
+    expect(broken.status).toBe(400);
   } finally {
     await f.cleanup();
   }

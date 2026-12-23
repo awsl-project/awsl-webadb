@@ -1,4 +1,8 @@
-import { nodeFetch } from "./node-transport";
+import { LOCAL_NODE_ID } from "../../shared/nodes";
+import { touchPacket } from "../../shared/touch";
+import { toWebSocketUrl } from "./adb-server-websocket";
+import { isMeshNodeRelayed, nodeFetch } from "./node-transport";
+import { RtcViewer, rtcAvailable } from "./rtc";
 import { videoStats, type VideoStats } from "./video-stats";
 
 export class AppPreview {
@@ -10,8 +14,14 @@ export class AppPreview {
   private idle = 0;
   private next = 0;
   private video?: AbortController;
+  private viewer?: RtcViewer;
   private playing = false;
   private retryAt = 0;
+  private input?: WebSocket;
+  private inputReady = false;
+  /** The connection that has the finger down; another one knows nothing about this gesture. */
+  private gestureInput?: WebSocket;
+  private inputTimer = 0;
   private warmUntil = 0;
   private samples: { time: number; size: number }[] = [];
 
@@ -21,16 +31,56 @@ export class AppPreview {
     private nodeId: string,
     private transportId: string,
     readonly displayId: number,
-    id: string,
+    private id: string,
   ) {
     this.path = `/api/app-sessions/${id}`;
     this.stats = videoStats(canvas);
+    this.connectInput();
   }
 
   stop() {
     this.controller.abort();
     this.video?.abort();
+    this.viewer?.close();
     this.stats.h264 = false;
+    clearTimeout(this.inputTimer);
+    this.input?.close();
+  }
+
+  /** Touches have their own connection; remote nodes keep using one request per touch. */
+  private connectInput() {
+    if (this.nodeId !== LOCAL_NODE_ID) return;
+    const input = new WebSocket(toWebSocketUrl(`/ws/touch?sessionId=${this.id}`));
+    this.input = input;
+    input.onmessage = () => {
+      this.inputReady = true;
+    };
+    input.onclose = () => {
+      this.inputReady = false;
+      if (!this.controller.signal.aborted)
+        this.inputTimer = window.setTimeout(() => this.connectInput(), 3000);
+    };
+  }
+
+  /** Returns false when the caller has to send this touch as a request. */
+  touch(action: number, x: number, y: number, time: number) {
+    // A finger that moves is about to move the picture. Far away, waiting for proof costs seconds.
+    if (action === 2 || (action === 0 && (this.stats.latency ?? 0) > 60)) this.expectMotion();
+    const { input } = this;
+    if (action === 0) this.gestureInput = input;
+    if (!input || input !== this.gestureInput || !this.inputReady || input.readyState !== WebSocket.OPEN)
+      return false;
+    this.wake();
+    // On a stalled link newer positions replace the ones that could not leave.
+    if (action !== 2 || input.bufferedAmount < 1000) input.send(touchPacket(action, time, x, y));
+    return true;
+  }
+
+  /** Starts video before the picture moves. */
+  expectMotion() {
+    if (this.video || !this.displayId || !window.VideoDecoder || this.controller.signal.aborted ||
+        performance.now() < this.retryAt) return;
+    void this.startVideo();
   }
 
   wake() {
@@ -72,12 +122,22 @@ export class AppPreview {
     this.stats.frames++;
   }
 
+  /** Connects ahead of time, so video starts as soon as the picture moves. */
+  private prepare() {
+    if (this.viewer && !this.viewer.closed) return;
+    this.viewer = undefined;
+    if (!this.displayId || !window.VideoDecoder || this.controller.signal.aborted || !rtcAvailable(this.nodeId)) return;
+    this.viewer = new RtcViewer(this.nodeId, this.path + "/rtc", this.canvas, this.stats.latency);
+  }
+
   private async startVideo() {
     const controller = new AbortController();
     this.video = controller;
     this.samples = [];
+    this.prepare();
     let motion = performance.now();
     let rendered = 0;
+    const previews = this.stats.frames;
     const resume = () => {
       if (!this.playing || this.controller.signal.aborted) return;
       this.playing = false;
@@ -91,15 +151,23 @@ export class AppPreview {
       const now = performance.now();
       if (rendered >= 4) motion = now;
       rendered = 0;
-      if (now - motion < 10_000) return;
-      if (!this.playing) this.retryAt = now + 60_000;
+      // Before the first picture, leave time to give up on WebRTC and then connect over ADB.
+      if (now - motion < (this.playing ? 10_000 : 25_000)) return;
+      // Video that never came although the window kept moving; a window that went still is fine.
+      if (!this.playing && this.stats.frames - previews >= 15) this.retryAt = now + 60_000;
       controller.abort();
     }, 1000);
     try {
       const { streamAppVideo } = await import("./app-video");
       await streamAppVideo(this.nodeId, this.transportId, this.displayId, this.path, controller.signal, frame => {
-        this.draw(frame);
+        // Without a frame, the video element is already showing the picture.
+        if (frame) this.draw(frame);
+        else {
+          this.stats.tiles = 0;
+          this.stats.frames++;
+        }
         rendered++;
+        this.stats.transport = this.viewer && !this.viewer.closed ? "WebRTC" : "ADB";
         if (!this.playing) {
           motion = performance.now();
           this.playing = true;
@@ -108,7 +176,7 @@ export class AppPreview {
         }
       }, size => {
         this.stats.bytes += size;
-      });
+      }, () => this.stats.frames, this.viewer);
     } catch {
       if (!controller.signal.aborted) this.retryAt = performance.now() + 60_000;
     } finally {
@@ -121,14 +189,23 @@ export class AppPreview {
   private sample(time: number, size: number) {
     if (this.video || !this.displayId || !window.VideoDecoder || time < this.retryAt) return;
     const last = this.samples.at(-1);
-    if (last && time - last.time > 500) this.samples = [];
+    // Each picture waits for a round trip, so a distant phone gives few samples however fast it moves.
+    const latency = this.stats.latency ?? 0;
+    if (last && time - last.time > Math.max(500, latency * 2)) this.samples = [];
     this.samples.push({ time, size });
-    while (time - this.samples[0]!.time > 2000) this.samples.shift();
+    while (time - this.samples[0]!.time > Math.max(2000, latency * 6)) this.samples.shift();
     const warm = time < this.warmUntil;
-    if (this.samples.length < (warm ? 5 : 8)) return;
     const bytes = this.samples.reduce((total, sample) => total + sample.size, 0);
+    // Back-to-back large updates are motion: switch within half a second.
+    const recent = this.samples.filter(sample => time - sample.time <= 500);
+    const burst = recent.length >= 4 &&
+      recent.reduce((total, sample) => total + sample.size, 0) >= (warm ? 45_000 : 65_000);
     const sustained = this.samples.length >= 12 && bytes >= 160_000;
-    if (sustained || bytes >= (warm ? 180_000 : 260_000)) void this.startVideo();
+    const heavy = this.samples.length >= (warm ? 5 : 8) && bytes >= (warm ? 180_000 : 260_000);
+    // Three changes in a row, each fetched as soon as the last arrived.
+    const distant = latency > 100 && this.samples.length >= 3 &&
+      this.samples.slice(-3).reduce((total, sample) => total + sample.size, 0) >= 30_000;
+    if (burst || sustained || heavy || distant) void this.startVideo();
   }
 
   async read() {
@@ -151,7 +228,8 @@ export class AppPreview {
       if (response.status === 204) {
         if (signal.aborted || this.playing || this.frame !== since) return;
         this.stats.latency = performance.now() - start;
-        this.next = start + Math.min(750, 125 * Math.floor(++this.idle / 3));
+        // An unchanged poll is a tiny 204, so direct links keep reacting quickly.
+        this.next = start + Math.min(isMeshNodeRelayed(this.nodeId) ? 750 : 250, 125 * Math.floor(++this.idle / 3));
         return;
       }
       const blob = await response.blob();
@@ -168,6 +246,7 @@ export class AppPreview {
         this.draw(bitmap, patch);
         this.frame = frame;
         this.idle = 0;
+        this.prepare();
       } finally {
         bitmap.close();
       }

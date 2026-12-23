@@ -498,7 +498,7 @@ export function createNodeRegistry(options: {
     }
 
     const source = req.headers["x-source-id"];
-    if (target.pathname.endsWith("/api/system-camera/frame") && typeof source === "string") {
+    if (/\/api\/system-camera\/(?:frame|rtc)$/.test(target.pathname) && typeof source === "string") {
       forwardHeaders["x-source-id"] = source;
     }
     const upstream = transport.request(

@@ -35,10 +35,12 @@ import java.util.Map;
 import org.json.JSONObject;
 
 public final class CameraServer implements AutoCloseable {
-    private static final int MAX_FRAME = 2 * 1024 * 1024;
+    static final int MAX_FRAME = 2 * 1024 * 1024;
     private final Context context;
     private final Map<String, Surface> surfaces = new HashMap<>();
-    private final Map<Integer, android.hardware.input.VirtualTouchscreen> touchscreens = new HashMap<>();
+    /** Streams the GPU could not draw on. JPEG still reaches them through a canvas. */
+    private final java.util.Set<String> unbound = new java.util.HashSet<>();
+    private final Map<Integer, android.hardware.input.VirtualTouchscreen> touchscreens = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<Integer, VirtualDisplay> displays = new HashMap<>();
     private final Map<Integer, ImageReader> displayReaders = new HashMap<>();
     private static final class DisplayFrame {
@@ -56,6 +58,9 @@ public final class CameraServer implements AutoCloseable {
     private final android.os.HandlerThread displayThread = new android.os.HandlerThread("webadb-display");
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private Bitmap frame;
+    // GPU path for every camera surface; null with glFailed means canvas fallback.
+    private VideoRenderer renderer;
+    private boolean glFailed;
     private final Automation automation = new Automation();
     private final java.util.Set<String> cameraPermissions = new java.util.HashSet<>();
     private VirtualDeviceManager.VirtualDevice device;
@@ -63,6 +68,8 @@ public final class CameraServer implements AutoCloseable {
     private VirtualCamera front;
     private VirtualCamera back;
     private MicrophoneInput microphone;
+    private final java.util.Set<DisplayEncoder> encoders = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final java.util.Set<TouchInput> touchInputs = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private int microphoneDisplayId;
     private int recordingSessionId;
     private int cameraWidth;
@@ -83,6 +90,50 @@ public final class CameraServer implements AutoCloseable {
         MicrophoneInput input = microphone;
         microphone = null;
         if (input != null) input.close();
+    }
+
+    private int[] startEncoder(JSONObject request) throws Exception {
+        int id = request.getInt("displayId");
+        ImageReader source = displayReaders.get(id);
+        String socketName = request.getString("socketName");
+        int maxSide = request.getInt("maxSide");
+        if (source == null || !socketName.matches("webadb-video-[a-f0-9-]{36}") || !DisplayEncoder.validMaxSide(maxSide))
+            throw new IllegalArgumentException("无效的视频编码请求");
+        if (encoders.size() >= 8) throw new IllegalStateException("同时编码的窗口过多");
+        int[] size = DisplayEncoder.encodedSize(source.getWidth(), source.getHeight(), maxSide);
+        java.util.concurrent.atomic.AtomicReference<DisplayEncoder> self = new java.util.concurrent.atomic.AtomicReference<>();
+        DisplayEncoder encoder = new DisplayEncoder(id, source.getWidth(), source.getHeight(), maxSide, request.getInt("bitrate"), socketName,
+                (width, height, surface) -> createMirror(id, width, height, surface),
+                () -> { DisplayEncoder done = self.get(); if (done != null) encoders.remove(done); });
+        self.set(encoder);
+        encoders.add(encoder);
+        return size;
+    }
+
+    private void stopEncoders(int displayId) {
+        for (DisplayEncoder encoder : encoders)
+            if (displayId < 0 || encoder.displayId() == displayId) { encoders.remove(encoder); encoder.close(); }
+    }
+
+    private void startTouch(int id, String socketName) throws java.io.IOException {
+        if (!touchscreens.containsKey(id) || !socketName.matches("webadb-touch-[a-f0-9-]{36}"))
+            throw new IllegalArgumentException("无效的触控请求");
+        if (touchInputs.size() >= 32) throw new IllegalStateException("触控连接过多");
+        java.util.concurrent.atomic.AtomicReference<TouchInput> self = new java.util.concurrent.atomic.AtomicReference<>();
+        TouchInput input = new TouchInput(id, socketName, () -> touchscreens.get(id),
+                () -> { TouchInput done = self.get(); if (done != null) touchInputs.remove(done); });
+        self.set(input);
+        touchInputs.add(input);
+    }
+
+    /** Another sender takes over the one finger this display has: end the gesture in progress first. */
+    private void interruptTouch(int displayId) {
+        for (TouchInput input : touchInputs) if (input.displayId() == displayId) input.interrupt();
+    }
+
+    private void stopTouch(int displayId) {
+        for (TouchInput input : touchInputs)
+            if (displayId < 0 || input.displayId() == displayId) { touchInputs.remove(input); input.close(); }
     }
 
     private static void command(String... args) throws Exception {
@@ -151,6 +202,17 @@ public final class CameraServer implements AutoCloseable {
                 .put("frontCameraId", front == null ? JSONObject.NULL : front.getId());
     }
 
+    /** Virtual displays default to 60 Hz; follow the rate the phone's own panel runs at instead. */
+    private float panelRefreshRate() {
+        android.view.Display panel = context.getSystemService(DisplayManager.class).getDisplay(0);
+        return displayRefreshRate(panel == null ? 0 : panel.getRefreshRate());
+    }
+
+    /** Panels idle at a few Hz while the phone sleeps, so 60 Hz is the floor; 120 Hz is the cap. */
+    static float displayRefreshRate(float panel) {
+        return panel > 60 ? Math.min(panel, 120) : 60;
+    }
+
     private VirtualDisplay createVirtualDisplay(int width, int height, Surface surface, int flags) {
         try {
             // A nonzero top inset keeps apps from using the physical phone's status-bar height.
@@ -158,11 +220,32 @@ public final class CameraServer implements AutoCloseable {
                     new android.graphics.Rect(0, 1, 0, 0),
                     java.util.List.of(new android.graphics.Rect(width / 2 - 1, 0, width / 2 + 1, 1)));
             android.hardware.display.VirtualDisplayConfig config = new android.hardware.display.VirtualDisplayConfig.Builder(
-                    "WebADB", width, height, 320).setSurface(surface).setFlags(flags).setDisplayCutout(cutout).build();
+                    "WebADB", width, height, 320).setSurface(surface).setFlags(flags).setDisplayCutout(cutout)
+                    .setRequestedRefreshRate(panelRefreshRate()).build();
             return device.createVirtualDisplay(config, Runnable::run, null);
         } catch (NoSuchMethodError unsupported) {
             return device.createVirtualDisplay(width, height, 320, surface, flags, Runnable::run, null);
         }
+    }
+
+    /**
+     * Copies an app display for video. The copy joins the virtual device's display group: any other
+     * mirror follows the phone's own screen and gives no picture while that screen is off.
+     */
+    private VirtualDisplay createMirror(int id, int width, int height, Surface surface) {
+        try {
+            android.hardware.display.VirtualDisplayConfig config = new android.hardware.display.VirtualDisplayConfig.Builder(
+                    "webadb-encoder", width, height, 320).setSurface(surface).setDisplayIdToMirror(id)
+                    .setFlags(DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR
+                            | DisplayManager.VIRTUAL_DISPLAY_FLAG_TRUSTED
+                            | DisplayManager.VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP)
+                    .setRequestedRefreshRate(panelRefreshRate()).build();
+            VirtualDisplay mirror = device.createVirtualDisplay(config, Runnable::run, null);
+            if (mirror != null) return mirror;
+        } catch (RuntimeException | NoSuchMethodError unsupported) {
+            System.err.println("Virtual device mirror: " + unsupported);
+        }
+        return DisplayManager.createVirtualDisplay("webadb-encoder", width, height, id, surface);
     }
 
     private VirtualDisplay createDisplay(int width, int height) {
@@ -366,8 +449,13 @@ public final class CameraServer implements AutoCloseable {
         // monitor across Binder calls, which can wait for a stream to close.
         synchronized (this) {
             cameraGeneration++;
+            if (renderer != null) {
+                try { renderer.detachAll(); renderer.clear(); }
+                catch (Exception error) { System.err.println("Camera render reset: " + error); }
+            }
             for (Surface surface : surfaces.values()) surface.release();
             surfaces.clear();
+            unbound.clear();
             if (frame != null) { frame.recycle(); frame = null; }
         }
         VirtualCamera oldFront = front;
@@ -382,11 +470,11 @@ public final class CameraServer implements AutoCloseable {
 
     private VirtualCamera createCamera(String name, int facing) {
         VirtualCameraConfig.Builder builder = new VirtualCameraConfig.Builder(name)
-                .addStreamConfig(cameraWidth, cameraHeight, PixelFormat.RGBA_8888, 30);
+                .addStreamConfig(cameraWidth, cameraHeight, PixelFormat.RGBA_8888, 60);
         // Camera1 requires an initial preview size no larger than 1920 x 1080.
         int[] preview = legacyPreviewSize(cameraWidth, cameraHeight);
         if (preview != null)
-            builder.addStreamConfig(preview[0], preview[1], PixelFormat.RGBA_8888, 30);
+            builder.addStreamConfig(preview[0], preview[1], PixelFormat.RGBA_8888, 60);
         return device.createVirtualCamera(builder
                 .setSensorOrientation(0).setLensFacing(facing)
                 .setVirtualCameraCallback(Runnable::run, new CameraStreams(name)).build());
@@ -402,28 +490,51 @@ public final class CameraServer implements AutoCloseable {
             synchronized (CameraServer.this) {
                 if (generation != cameraGeneration) { surface.release(); return; }
                 Surface old = surfaces.put(key(id), surface);
+                if (ensureRenderer() != null) {
+                    if (old != null) detachTarget(key(id));
+                    if (!bind(key(id), surface) && frame != null) draw(surface);
+                } else draw(surface);
                 if (old != null) old.release();
-                draw(surface);
             }
         }
         @Override public void onProcessCaptureRequest(int id, long frameId) {
             synchronized (CameraServer.this) {
                 if (generation != cameraGeneration) return;
                 Surface surface = surfaces.get(key(id));
-                if (surface != null) draw(surface);
+                if (surface == null) return;
+                if (renderer == null) draw(surface);
+                else if (!unbound.contains(key(id))) renderer.request(key(id));
+                // A canvas keeps the surface to itself, so leave it alone until there is a JPEG.
+                else if (frame != null) draw(surface);
             }
         }
         @Override public void onStreamClosed(int id) {
             synchronized (CameraServer.this) {
                 if (generation != cameraGeneration) return;
                 Surface surface = surfaces.remove(key(id));
-                if (surface != null) surface.release();
+                if (surface == null) return;
+                unbound.remove(key(id));
+                detachTarget(key(id));
+                surface.release();
             }
         }
     }
 
-    private void draw(Surface surface) {
-        if (!surface.isValid()) return;
+    private boolean bind(String key, Surface surface) {
+        try {
+            renderer.attach(key, surface);
+            unbound.remove(key);
+            return true;
+        } catch (Exception error) {
+            unbound.add(key);
+            System.err.println("Camera render attach: " + error);
+            return false;
+        }
+    }
+
+    /** Returns false when an open stream did not take the picture. */
+    private boolean draw(Surface surface) {
+        if (!surface.isValid()) return true;
         Canvas canvas = null;
         try {
             canvas = surface.lockCanvas(null);
@@ -439,11 +550,61 @@ public final class CameraServer implements AutoCloseable {
             }
         } catch (RuntimeException error) {
             System.err.println("Camera render: " + error);
+            return false;
         } finally {
             if (canvas != null) {
                 try { surface.unlockCanvasAndPost(canvas); } catch (RuntimeException ignored) {}
             }
         }
+        return true;
+    }
+
+    /** JPEG for the streams the GPU could not draw on. */
+    private void drawUnbound() {
+        for (String key : unbound)
+            if (!draw(surfaces.get(key))) throw new IllegalStateException("无法绑定摄像头画面");
+    }
+
+    private VideoRenderer ensureRenderer() {
+        if (renderer == null && !glFailed) {
+            try {
+                renderer = new VideoRenderer();
+            } catch (Exception | LinkageError error) {
+                glFailed = true;
+                System.err.println("Camera GPU path unavailable, using canvas: " + error);
+            }
+        }
+        return renderer;
+    }
+
+    private void detachTarget(String key) {
+        if (renderer == null) return;
+        try { renderer.detach(key); } catch (Exception error) { System.err.println("Camera render detach: " + error); }
+    }
+
+    private void redrawAll() throws Exception {
+        if (renderer != null) { renderer.renderAll(); drawUnbound(); }
+        else for (Surface surface : surfaces.values()) draw(surface);
+    }
+
+    /** Returns true when a key frame is needed before decoding can continue. */
+    private boolean acceptVideo(byte[] unit, boolean key) throws Exception {
+        VideoRenderer target;
+        int width, height;
+        // Feed outside the monitor: waiting for a decoder input buffer must not
+        // stall camera stream callbacks.
+        synchronized (this) {
+            target = ensureRenderer();
+            // Decoded video needs the GPU. The error makes the sender fall back to JPEG.
+            for (String stream : unbound.toArray(new String[0])) {
+                Surface surface = surfaces.get(stream);
+                if (surface.isValid() && !bind(stream, surface)) throw new IllegalStateException("无法绑定摄像头画面");
+            }
+            width = cameraWidth;
+            height = cameraHeight;
+        }
+        if (target == null) throw new UnsupportedOperationException("此手机不支持视频流推流");
+        return target.feed(unit, key, width, height);
     }
 
     private synchronized void acceptFrame(byte[] bytes) {
@@ -460,8 +621,15 @@ public final class CameraServer implements AutoCloseable {
         }
         Bitmap previous = frame;
         frame = replacement;
-        if (previous != null) previous.recycle();
-        for (Surface surface : surfaces.values()) draw(surface);
+        try {
+            if (ensureRenderer() != null) {
+                try { renderer.showBitmap(replacement); }
+                catch (Exception error) { throw new IllegalStateException("摄像头画面渲染失败", error); }
+                drawUnbound();
+            } else for (Surface surface : surfaces.values()) draw(surface);
+        } finally {
+            if (previous != null) previous.recycle();
+        }
     }
 
     private int[] resolveMicrophoneUids(JSONObject request) {
@@ -538,25 +706,29 @@ public final class CameraServer implements AutoCloseable {
                     } else if (request.getString("type").equals("repeatFrame")) {
                         synchronized (this) {
                             if (frame == null) throw new IllegalStateException("尚无可重复的摄像头帧");
-                            for (Surface surface : surfaces.values()) draw(surface);
+                            redrawAll();
                         }
                         send(output, new JSONObject().put("type", "frame").put("frames", ++frames));
                     } else if (request.getString("type").equals("createDisplay")) {
                         VirtualDisplay created = createDisplay(request.getInt("width"), request.getInt("height"));
                         wakeUpIfSupported();
                         send(output, new JSONObject().put("type", "display").put("displayId", created.getDisplay().getDisplayId()));
+                    } else if (request.getString("type").equals("startEncoder")) {
+                        int[] size = startEncoder(request);
+                        send(output, new JSONObject().put("type", "encoder").put("width", size[0]).put("height", size[1]));
+                    } else if (request.getString("type").equals("startTouch")) {
+                        startTouch(request.getInt("displayId"), request.getString("socketName"));
+                        send(output, new JSONObject().put("type", "touchInput"));
                     } else if (request.getString("type").equals("resizeDisplay")) {
+                        stopEncoders(request.getInt("displayId"));
                         resizeDisplay(request.getInt("displayId"), request.getInt("width"), request.getInt("height"));
                         send(output, new JSONObject().put("type", "resized"));
                     } else if (request.getString("type").equals("touch")) {
                         android.hardware.input.VirtualTouchscreen touchscreen = touchscreens.get(request.getInt("displayId"));
                         if (touchscreen == null) throw new IllegalArgumentException("应用触控已关闭");
-                        int action = request.getInt("action");
-                        boolean cancel = action == VirtualTouchEvent.ACTION_CANCEL;
-                        touchscreen.sendTouchEvent(new VirtualTouchEvent.Builder()
-                                .setPointerId(0).setToolType(cancel ? VirtualTouchEvent.TOOL_TYPE_PALM : VirtualTouchEvent.TOOL_TYPE_FINGER)
-                                .setAction(action).setX((float) request.getDouble("x"))
-                                .setY((float) request.getDouble("y")).setPressure(cancel || action == VirtualTouchEvent.ACTION_UP ? 0 : 1).build());
+                        interruptTouch(request.getInt("displayId"));
+                        touchscreen.sendTouchEvent(TouchInput.builder(request.getInt("action"),
+                                (float) request.getDouble("x"), (float) request.getDouble("y")).build());
                         send(output, new JSONObject().put("type", "touch"));
                     } else if (request.getString("type").equals("displayFrame")) {
                         ImageReader reader = displayReaders.get(request.getInt("displayId"));
@@ -607,6 +779,7 @@ public final class CameraServer implements AutoCloseable {
                         send(output, new JSONObject().put("type", "microphone"));
                     } else if (request.getString("type").equals("releaseDisplay")) {
                         int id = request.getInt("displayId");
+                        stopEncoders(id); stopTouch(id);
                         if (microphone != null && !microphone.isShared() && id == microphoneDisplayId)
                             stopMicrophone();
                         android.hardware.input.VirtualTouchscreen touchscreen = touchscreens.remove(id);
@@ -645,10 +818,34 @@ public final class CameraServer implements AutoCloseable {
                     }
                     continue;
                 }
+                if (length == -2) {
+                    int flags = input.readInt();
+                    int unitLength = input.readInt();
+                    if (unitLength < 1 || unitLength > MAX_FRAME) throw new IllegalArgumentException("视频帧长度无效");
+                    byte[] unit = new byte[unitLength];
+                    input.readFully(unit);
+                    boolean needKey;
+                    try {
+                        needKey = back == null || acceptVideo(unit, (flags & 1) != 0);
+                    } catch (Exception error) {
+                        send(output, new JSONObject().put("type", "error").put("message", "视频解码失败: " + error));
+                        continue;
+                    }
+                    if (!needKey) frames++;
+                    send(output, new JSONObject().put("type", "frame").put("frames", frames).put("keyframe", needKey));
+                    continue;
+                }
                 if (length < 0 || length > MAX_FRAME) throw new IllegalArgumentException("输入帧长度无效");
                 byte[] bytes = new byte[length];
                 input.readFully(bytes);
-                if (back != null && length > 0) { acceptFrame(bytes); frames++; }
+                if (back != null && length > 0) {
+                    try { acceptFrame(bytes); } catch (IllegalStateException error) {
+                        // The camera failed, not the app windows that share this connection.
+                        send(output, new JSONObject().put("type", "error").put("message", error.getMessage()));
+                        continue;
+                    }
+                    frames++;
+                }
                 send(output, new JSONObject().put("type", "frame").put("frames", frames));
             }
         } catch (Throwable error) {
@@ -671,6 +868,7 @@ public final class CameraServer implements AutoCloseable {
     @Override public void close() {
         if (!closed.compareAndSet(false, true)) return;
         try { stopMicrophone(); } catch (RuntimeException ignored) {}
+        stopEncoders(-1); stopTouch(-1);
         automation.close();
         revokeCameraPermissions();
         for (android.hardware.input.VirtualTouchscreen touchscreen : touchscreens.values()) {
@@ -685,6 +883,7 @@ public final class CameraServer implements AutoCloseable {
         displayReaders.clear();
         displayThread.quitSafely();
         try { releaseCameras(); } catch (RuntimeException ignored) {}
+        if (renderer != null) renderer.close();
         if (device != null) { try { device.close(); } catch (RuntimeException ignored) {} }
         if (associationMac != null) {
             try { command("cmd", "companiondevice", "disassociate", "0", "com.android.shell", associationMac); }
