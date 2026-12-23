@@ -11,11 +11,14 @@ import {
 } from "werift";
 import { createSocket } from "node:dgram";
 import {
+  ArrivalSpread,
+  CameraPacer,
   CameraQueue,
   EncodedUnitReader,
   FrameSender,
   LossGuard,
   MissingPackets,
+  PlaybackBuffer,
   publicDescription,
   SizeLadder,
   receiveCamera,
@@ -83,6 +86,100 @@ test("RTP frames survive reordering and sequence wrap, and resume at a key frame
   expect(push(third.slice(1), 20)).toBe(false);
   expect(push(fourth, 200)).toBe(true);
   expect(got).toEqual([true, false, true]);
+});
+
+test("a packet that comes after it was given up makes later losses wait longer", () => {
+  const packetizer = new H264Packetizer({ maxPayloadSize: 1150, inputFormat: "annexb" });
+  const [first, second, third, fourth, fifth] = [keyFrame, deltaFrame, keyFrame, deltaFrame, deltaFrame]
+    .map((bytes, i) => packetizer.packetize(bytes, (i + 1) * 1000));
+  const assembler = new RtpFrameAssembler(100);
+  const push = (packets: typeof first, now: number) => {
+    const results = packets!.map((packet) => assembler.push(packet, now));
+    return {
+      frames: results.flatMap(({ frames }) => frames).length,
+      lost: results.some(({ lost }) => lost),
+    };
+  };
+  push(first, 0);
+  push(second!.slice(1), 10);
+  expect(push(third, 120)).toEqual({ frames: 1, lost: true });
+  // The missing packet needed 150 ms, so the next one gets that time.
+  push(second!.slice(0, 1), 160);
+  push(fourth!.slice(1), 200);
+  expect(push(fifth, 340)).toEqual({ frames: 0, lost: false });
+  expect(push(fourth!.slice(0, 1), 350)).toEqual({ frames: 2, lost: false });
+});
+
+test("only an unsteady network makes the browser hold frames back, and not for good", () => {
+  const steady = new PlaybackBuffer();
+  steady.roundTrip = 60;
+  steady.uneven(2, 0);
+  steady.missing([1, 1, 2], 100);
+  expect(steady.delay).toBe(0);
+  expect([...steady.extension]).toEqual([0, 0, 0]);
+
+  // Long enough to send a packet again.
+  steady.missing([3], 200);
+  expect(steady.delay).toBe(90);
+  expect([...steady.extension]).toEqual([0, 0x90, 50]);
+  steady.uneven(2, 7000);
+  expect(steady.delay).toBe(90);
+  for (let now = 8300; now < 16_000; now += 100) steady.uneven(2, now);
+  expect(steady.delay).toBe(0);
+
+  const uneven = new PlaybackBuffer();
+  uneven.uneven(21, 0);
+  expect(uneven.delay).toBe(40);
+  uneven.uneven(500, 100);
+  expect(uneven.delay).toBe(120);
+});
+
+test("the spread of travel times ignores when packets were sent", () => {
+  const measure = (late: (i: number) => number) => {
+    const arrivals = new ArrivalSpread();
+    let sent = 0;
+    const packets = Array.from({ length: 100 }, (_, i) => {
+      sent += i % 10 ? 1 : 40;
+      arrivals.sent(65_500 + i, sent);
+      return {
+        sequenceNumber: (65_500 + i) & 0xffff,
+        received: i % 7 > 0,
+        receivedAtMs: i % 7 ? 9_000_000 + sent + late(i) : 0,
+      };
+    });
+    return arrivals.arrived(packets, 0);
+  };
+  expect(measure(() => 30)).toBe(0);
+  expect(measure((i) => (i % 5) * 10)).toBe(40);
+});
+
+test("webcam frames that arrive in bunches go out evenly, and steady ones at once", async () => {
+  const run = async (hold: number) => {
+    const start = performance.now();
+    const out: number[] = [];
+    const pacer = new CameraPacer((frames) => {
+      for (const _ of frames) out.push(performance.now() - start);
+    });
+    let bunch: { key: boolean; bytes: Buffer; timestamp: number }[] = [];
+    for (let i = 0; i < 60; i++) {
+      await Bun.sleep(Math.max(0, i * 20 - (performance.now() - start)));
+      // The RTP clock wraps in the middle.
+      bunch.push({ key: false, bytes: deltaFrame, timestamp: (4_294_967_296 - 54_000 + i * 1800) >>> 0 });
+      if (i % 5 < hold) continue;
+      pacer.push(bunch);
+      bunch = [];
+    }
+    await Bun.sleep(150);
+    pacer.stop();
+    const later = out.slice(-30);
+    const gaps = later.slice(1).map((time, i) => time - later[i]!);
+    return { count: out.length, longest: Math.max(...gaps), delay: later[0]! - 600 };
+  };
+  const [bunched, steady] = await Promise.all([run(4), run(0)]);
+  expect(bunched.count).toBe(60);
+  expect(bunched.longest).toBeLessThan(60);
+  expect(steady.count).toBe(60);
+  expect(steady.delay).toBeLessThan(20);
 });
 
 const settings = () => ({

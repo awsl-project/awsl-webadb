@@ -16,13 +16,14 @@ import {
   useSdesMid,
   useTransportWideCC,
   useTWCC,
+  type SentInfo,
+  type TransportWideCC,
 } from "werift";
 import { DEFAULT_ICE_SERVERS } from "../shared/mesh/protocol";
 
-/** Tells the browser how long to hold frames back; zero shows them at once. */
+/** Tells the browser how long to hold frames back. */
 const PLAYOUT_DELAY_URI =
   "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay";
-const NO_PLAYOUT_DELAY = Buffer.alloc(3);
 /** Round trips below this mean the same local network, which takes a whole frame at once. */
 const NEAR_MS = 20;
 const CONNECT_TIMEOUT_MS = 12_000;
@@ -33,8 +34,13 @@ export const RTC_MIN_BITRATE = 300_000;
 export const RTC_START_BITRATE = 4_000_000;
 export const RTC_MAX_BITRATE = 12_000_000;
 
+/** Packet travel times on a steady network vary by one or two milliseconds. */
+const SPREAD_MS = 5;
 const RESEND_MS = 250;
 const WINDOW_MS = 400;
+/** Longest wait for a webcam packet; after that a new key frame is quicker. */
+const MAX_WAIT_MS = 400;
+const MAX_CAMERA_DELAY_MS = 250;
 const PROBE_INTERVAL_MS = 3000;
 const DISPLAY_SIDES = [
   { side: 1920, min: 2_200_000 },
@@ -84,6 +90,13 @@ export class EncodedUnitReader {
   }
 }
 
+interface CameraFrame {
+  key: boolean;
+  bytes: Buffer;
+  /** RTP time of the picture, 90 per millisecond. */
+  timestamp: number;
+}
+
 /**
  * Rebuilds H.264 access units from RTP. Waits briefly for reordered or retransmitted packets,
  * then gives up on the damaged part and resumes at the next key frame.
@@ -94,16 +107,24 @@ export class RtpFrameAssembler {
   private frame: RtpPacket[] = [];
   private broken = true;
 
-  constructor(private readonly maxWaitMs = 100) {}
+  private skippedAt = new Map<number, number>();
+
+  constructor(private maxWaitMs = 100) {}
 
   push(packet: RtpPacket, now = performance.now()) {
-    const frames: { key: boolean; bytes: Buffer }[] = [];
+    const frames: CameraFrame[] = [];
     let lost = false;
     const sequence = packet.header.sequenceNumber;
     this.next ??= sequence;
     // Later than everything already consumed, modulo the 16-bit sequence space.
     if (((sequence - this.next) & 0xffff) < 0x8000)
       this.packets.set(sequence, { packet, at: now });
+    // It came after all, only later than expected: this network needs more time.
+    const skipped = this.skippedAt.get(sequence);
+    if (skipped !== undefined) {
+      this.skippedAt.delete(sequence);
+      this.maxWaitMs = Math.max(this.maxWaitMs, Math.min(MAX_WAIT_MS, (now - skipped) * 1.25));
+    }
     while (this.packets.size) {
       const entry = this.packets.get(this.next);
       if (!entry) {
@@ -114,6 +135,10 @@ export class RtpFrameAssembler {
           nearest = Math.min(nearest, (number - this.next) & 0xffff);
         }
         if (now - oldest < this.maxWaitMs && this.packets.size < 512) break;
+        for (const [number, at] of this.skippedAt)
+          if (now - at > 2000) this.skippedAt.delete(number);
+        for (let i = 0; i < Math.min(nearest, 100); i++)
+          this.skippedAt.set((this.next + i) & 0xffff, oldest);
         this.next = (this.next + nearest) & 0xffff;
         this.frame = [];
         this.broken = lost = true;
@@ -142,7 +167,12 @@ export class RtpFrameAssembler {
           continue;
         }
         this.broken = false;
-        if (data.length) frames.push({ key: isKeyframe, bytes: data });
+        if (data.length)
+          frames.push({
+            key: isKeyframe,
+            bytes: data,
+            timestamp: current.header.timestamp,
+          });
       } catch {
         this.broken = lost = true;
       }
@@ -152,10 +182,58 @@ export class RtpFrameAssembler {
 }
 
 /**
+ * How much the travel time of packets varies. Unlike the jitter in receiver reports, this leaves
+ * out the uneven rhythm of the encoder.
+ */
+export class ArrivalSpread {
+  private readonly sentAt = new Map<number, number>();
+  private travel: { at: number; time: number }[] = [];
+
+  sent(sequence: number, at: number) {
+    this.sentAt.set(sequence & 0xffff, at);
+    if (this.sentAt.size > 5000)
+      this.sentAt.delete(this.sentAt.keys().next().value!);
+  }
+
+  /** The clocks differ, so only differences between travel times mean something. */
+  arrived(
+    packets: { sequenceNumber: number; received: boolean; receivedAtMs: number }[],
+    now = performance.now(),
+  ) {
+    for (const packet of packets) {
+      const at = this.sentAt.get(packet.sequenceNumber & 0xffff);
+      if (at === undefined || !packet.received) continue;
+      this.sentAt.delete(packet.sequenceNumber & 0xffff);
+      this.travel.push({ at: now, time: packet.receivedAtMs - at });
+    }
+    this.travel = this.travel.filter(({ at }) => now - at < 2000);
+    if (this.travel.length < 50) return undefined;
+    const times = this.travel.map(({ time }) => time).sort((a, b) => a - b);
+    const part = (share: number) => times[Math.floor((times.length - 1) * share)]!;
+    return part(0.95) - part(0.05);
+  }
+}
+
+/**
  * werift paces packets one timer tick at a time, and Bun's 1 ms timers fire late, so a busy
  * picture overflowed its 48-packet queue. A rate of 0 turns that off; FrameSender paces instead.
  */
 class UnpacedEstimator extends GccBandwidthEstimator {
+  private readonly arrivals = new ArrivalSpread();
+  /** Called with the spread of packet travel times whenever the browser reports arrivals. */
+  spread?: (milliseconds: number) => void;
+
+  override rtpPacketSent(info: SentInfo) {
+    this.arrivals.sent(info.wideSeq, info.sentAtMs);
+    super.rtpPacketSent(info);
+  }
+
+  override receiveTWCC(feedback: TransportWideCC) {
+    const spread = this.arrivals.arrived(feedback.packetResults);
+    if (spread !== undefined) this.spread?.(spread);
+    super.receiveTWCC(feedback);
+  }
+
   override getPacingBitrateBps() {
     return 0;
   }
@@ -361,6 +439,56 @@ export class MissingPackets {
   }
 }
 
+/**
+ * Picks how long the browser holds frames back. A steady network needs nothing, and touches feel
+ * best that way. Lost or uneven packets make the picture stop and jump, so frames then wait long
+ * enough for a packet to be sent again.
+ */
+export class PlaybackBuffer {
+  /** Milliseconds, a multiple of 10. */
+  delay = 0;
+  roundTrip = 0;
+  private lost = new Map<number, number>();
+  private spread = 0;
+  private neededAt = -Infinity;
+
+  /** Packets the browser asked for again. */
+  missing(sequences: number[], now = performance.now()) {
+    for (const sequence of sequences)
+      if (!this.lost.has(sequence)) this.lost.set(sequence, now);
+    this.update(now);
+  }
+
+  /** How much packet travel times vary, in milliseconds. */
+  uneven(spread: number, now = performance.now()) {
+    this.spread = spread;
+    this.update(now);
+  }
+
+  private update(now: number) {
+    for (const [sequence, at] of this.lost)
+      if (now - at > 5000) this.lost.delete(sequence);
+    const repair = this.lost.size >= 3 ? Math.max(40, this.roundTrip + 30) : 0;
+    const uneven = this.spread > SPREAD_MS ? this.spread * 1.5 : 0;
+    const wanted = Math.min(120, Math.ceil(Math.max(repair, uneven) / 10) * 10);
+    if (wanted && wanted >= this.delay) {
+      this.delay = wanted;
+      this.neededAt = now;
+    } else if (this.delay && now - this.neededAt > 8000) {
+      // Shrinks in small steps: the picture runs slightly faster instead of jumping.
+      this.delay = Math.max(wanted, this.delay - 20);
+      this.neededAt = now - 7000;
+    }
+  }
+
+  /** Shortest and longest delay, 12 bits each, in units of 10 ms. */
+  get extension() {
+    return this.delay
+      ? Buffer.from([this.delay / 160, ((this.delay / 10) & 15) << 4, 50])
+      : Buffer.alloc(3);
+  }
+}
+
 /** Picks the longest side for a bitrate; steps down at once and back up only when it is stable. */
 export class SizeLadder {
   side = DISPLAY_SIDES[0]!.side;
@@ -538,6 +666,10 @@ export async function sendDisplay(
     const guard = new LossGuard();
     const missing = new MissingPackets(resendMs);
     const ladder = new SizeLadder();
+    const playback = new PlaybackBuffer();
+    if (typeof latency === "number") playback.roundTrip = latency;
+    if (estimator)
+      estimator.spread = (milliseconds) => playback.uneven(milliseconds);
     let estimate = RTC_START_BITRATE;
     let target = RTC_START_BITRATE;
     let changedAt = -Infinity;
@@ -570,6 +702,7 @@ export async function sendDisplay(
       adapt();
     });
     sender.onGenericNack.subscribe((nack) => {
+      playback.missing(nack.lost);
       if (missing.report(nack.lost)) requestKey();
       if (!guard.report(nack.lost, target)) return;
       // What is still queued was made for the old rate.
@@ -591,7 +724,7 @@ export async function sendDisplay(
         ),
       (packet) => {
         guard.send(packet.payload.length);
-        // Browsers smooth video by default, which makes touches feel late.
+        // Left alone, browsers always smooth video, which makes touches feel late.
         const playout = transceiver.headerExtensions.find(
           ({ uri }) => uri === PLAYOUT_DELAY_URI,
         );
@@ -599,7 +732,7 @@ export async function sendDisplay(
           packet.header.extension = true;
           packet.header.extensions.push({
             id: playout.id,
-            payload: NO_PLAYOUT_DELAY,
+            payload: playback.extension,
           });
         }
         return sender.sendRtp(packet);
@@ -635,6 +768,7 @@ export async function sendDisplay(
       if (session.isClosed() || active === !!encoder) return;
       frames.reset();
       frames.near = typeof latency === "number" && latency < NEAR_MS;
+      if (typeof latency === "number") playback.roundTrip = latency;
       if (!active) {
         const running = encoder;
         encoder = writer = undefined;
@@ -721,6 +855,50 @@ export class CameraQueue {
   }
 }
 
+/**
+ * Evens out webcam frames that arrive in bunches. The phone shows each frame at once, so this
+ * holds them back about as long as the late ones need; on a steady network that is nothing.
+ */
+export class CameraPacer {
+  private waiting: { frame: CameraFrame; at: number }[] = [];
+  private late: { at: number; time: number }[] = [];
+  private newest?: number;
+  private captured = 0;
+  private timer?: ReturnType<typeof setTimeout>;
+
+  constructor(private readonly release: (frames: CameraFrame[]) => void) {}
+
+  push(frames: CameraFrame[], now = performance.now()) {
+    for (const frame of frames) {
+      // The RTP clock wraps around about every 13 hours.
+      this.captured += ((frame.timestamp - (this.newest ?? frame.timestamp)) | 0) / 90;
+      this.newest = frame.timestamp;
+      this.late.push({ at: now, time: now - this.captured });
+      this.late = this.late.filter(({ at }) => now - at < 5000);
+      const times = this.late.map(({ time }) => time).sort((a, b) => a - b);
+      const usual = times[Math.floor((times.length - 1) * 0.97)]! - times[0]!;
+      const delay = usual > 12 ? Math.min(MAX_CAMERA_DELAY_MS, usual) : 0;
+      this.waiting.push({ frame, at: times[0]! + this.captured + delay });
+    }
+    this.flush(now);
+  }
+
+  stop() {
+    clearTimeout(this.timer);
+    this.waiting = [];
+  }
+
+  private flush(now = performance.now()) {
+    clearTimeout(this.timer);
+    let due = 0;
+    // Timers fire up to a millisecond early or late.
+    while (due < this.waiting.length && this.waiting[due]!.at <= now + 1) due++;
+    if (due) this.release(this.waiting.splice(0, due).map(({ frame }) => frame));
+    if (this.waiting.length)
+      this.timer = setTimeout(() => this.flush(), this.waiting[0]!.at - now);
+  }
+}
+
 /** Receives the browser webcam and hands over complete access units in order. */
 export async function receiveCamera(
   offer: string,
@@ -743,11 +921,15 @@ export async function receiveCamera(
           .catch(() => undefined);
       };
       const queue = new CameraQueue(consume, askKey, session.close);
-      session.closed.then(() => queue.stop());
+      const pacer = new CameraPacer((frames) => queue.push(frames));
+      session.closed.then(() => {
+        pacer.stop();
+        queue.stop();
+      });
       track.onReceiveRtp.subscribe((packet) => {
         const { frames, lost } = assembler.push(packet);
         if (lost) askKey();
-        queue.push(frames);
+        if (frames.length) pacer.push(frames);
       });
     });
     const finish = await answer(pc, offer);
