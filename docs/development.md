@@ -52,7 +52,7 @@ url = "http://127.0.0.1:3000/mcp"
 | 操作窗口 | `click` 使用 `nodeId`、`text`、`resourceId` 或 `description` 之一。`text`、`insert` 用 `value` 传入内容。`tap`、`long_press` 和 `swipe` 按截图像素定位 |
 | 批量操作 | `batch` 接收 `{"session":"@last","steps":[{"type":"wait","text":"搜索"},{"type":"screenshot"}]}`。时长单位为毫秒，失败即停止，已完成的操作保留 |
 | 文件与相机 | `push`、`pull` 的 `path` 是 Android 路径。`push` 与 `camera_file` 传 `base64`，单文件解码后上限 11 MiB。较大媒体用 `camera_start` 传直链和 `kind`。推流持续到 `camera_stop` |
-| 管理与诊断 | `health`、`doctor`、`adb_status`、`mesh_status` 和 `p2p_debug`。在客户端为 `shell`、文件覆盖、配对、ADB 管理和节点更新保留人工确认 |
+| 只读诊断 | `health`、`doctor`、`node_version`、`adb_status`、`mesh_status` 和 `p2p_debug`。MCP 仅使用已有主机和网络配置，不提供主机软件管理、节点增删或 Mesh 配对审批 |
 
 完整参数由 `tools/list` 提供。客户端也可读取 `webadb://devices`、`webadb://sessions`、`webadb://nodes`，或使用 `inspect_app` 提示词检查窗口。
 

@@ -36,7 +36,7 @@ Start the WebADB server and add `http://127.0.0.1:3000/mcp` to a **Streamable HT
 
 Try asking “List devices, open Settings, take a screenshot and describe the available options.” Use `devices` to get a `transportId`, then pass the `id` returned by `open` as `session` to `elements`, `screenshot` or `click`. Sessions and cameras are shared with the web interface. Screenshots return images. File uploads and downloads use Base64 with an 11 MiB decoded limit.
 
-**Access** is local by default. For remote clients, proxies or host access to a container, set `WEBADB_MCP_TOKEN` on the server and send `Authorization: Bearer <token>` from every client, including local ones. This protects only `/mcp`. Only authorize trusted clients since tools can run Android shell commands, overwrite files and manage host software. Use HTTPS and protect the other WebADB endpoints for remote access.
+**Access** is local by default. For remote clients, proxies or host access to a container, set `WEBADB_MCP_TOKEN` on the server and send `Authorization: Bearer <token>` from every client, including local ones. This protects only `/mcp`. Host and network tools are limited to queries and diagnostics. Only authorize trusted clients since device tools can run Android shell commands and overwrite files. Use HTTPS and protect the other WebADB endpoints for remote access.
 
 ## Control apps from the CLI
 
