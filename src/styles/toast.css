@@ -1,10 +1,10 @@
 .toast-layer {
   position: fixed;
-  bottom: max(18px, env(safe-area-inset-bottom));
-  right: 18px;
+  inset-inline: 0;
+  bottom: calc(var(--phone-dock-clearance) + 8px);
   z-index: 2147483647;
   display: grid;
-  justify-items: end;
+  justify-items: center;
   gap: 10px;
   pointer-events: none;
 }

@@ -302,12 +302,31 @@
 
 /* ===== Home Screen Scroll Stage ===== */
 
-.phone-home-scroll {
+.phone-home {
   position: absolute;
   inset: var(--phone-statusbar-height) 0 var(--phone-dock-clearance);
   z-index: 2;
+  display: flex;
+  flex-direction: column;
+}
+
+.phone-home-scroll {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+}
+
+.phone-home-page {
+  flex: 0 0 100%;
+  min-width: 0;
+  scroll-snap-align: start;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: contain;
   padding: 12px max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
 }
 
@@ -329,7 +348,7 @@
     align-items: center;
     column-gap: 22px;
   }
-  .phone-app-section { grid-column: 1 / -1; }
+  .phone-app-section, .home-search:where(:first-child) { grid-column: 1 / -1; }
   .phone-home-stage .phone-search-results { max-height: max(96px, 100dvh - 200px); }
 }
 
@@ -791,7 +810,7 @@
 }
 
 @media (max-height: 680px) {
-  .phone-home-scroll { padding-top: 8px; }
+  .phone-home-page { padding-top: 8px; }
   .phone-home-stage { gap: 14px; margin-top: 0; }
   .phone-home-stage .phone-clock-hero {
     flex-direction: row;
@@ -825,7 +844,8 @@
     background: linear-gradient(100deg, transparent 20%, #edf8f9bb 65%);
   }
 
-  .phone-home-scroll { inset-block-end: 0; padding: 0 var(--home-right) 0 var(--home-left); }
+  .phone-home { inset-block-end: 0; }
+  .phone-home-page { padding: 0 var(--home-right) 0 var(--home-left); }
   .phone-home-stage {
     position: relative;
     width: min(100%, 1024px);
@@ -848,7 +868,7 @@
     letter-spacing: -.06em;
   }
   .phone-clock-meta { font-size: 14px; font-weight: 500; color: inherit; }
-  .home-search { margin: 0 0 max(16px, env(safe-area-inset-bottom)) 0; width: calc(100% - 50px); }
+  .home-search { grid-area: 2 / 1; margin: 0 0 max(16px, env(safe-area-inset-bottom)) 0; width: calc(100% - 50px); }
   .phone-search-pill-box { border: 0; box-shadow: none; background: #243653ec; gap: 6px; padding-inline: 12px; }
   .app-shell[data-theme="light"] .phone-search-pill-box { background: #f8fcffeb; }
   .home-search input { font-size: 14px; }
@@ -884,7 +904,16 @@
   [data-icon-size="large"] .phone-app-grid { --icon-offset: 5px; }
   .phone-app-label { font-size: clamp(12px, 1.6vw, 14px); font-weight: 400; text-shadow: 0 1px 4px #0007; }
   .phone-app-remove-badge { top: -2px; left: calc(50% - 32px); }
-  .home-pages { margin: 0; align-items: center; padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .home-pages {
+    position: absolute;
+    bottom: 0;
+    left: calc(var(--widget-width) + clamp(16px, 4vw, 52px) + var(--home-left));
+    right: var(--home-right);
+    height: var(--phone-dock-clearance);
+    margin: 0;
+    align-items: center;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
   .home-pages button { width: 24px; }
   .home-pages button::before { width: 6px; height: 6px; }
   .home-pages button[aria-current]::before { width: 16px; border-radius: 4px; transform: none; }

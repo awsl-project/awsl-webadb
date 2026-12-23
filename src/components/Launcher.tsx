@@ -12,7 +12,7 @@ export const tools = {
   files: { title: "文件管理", icon: Folder, color: "#bf7506" },
   controls: { title: "设备控制", icon: SlidersHorizontal, color: "#625bc9" },
   camera: { title: "推流", icon: Radio, color: "#c94863" },
-  settings: { title: "设置", icon: Settings, color: "#53697a" },
+  settings: { title: "WebADB 设置", icon: Settings, color: "#53697a" },
 };
 
 const builtins = ["connect", "mirror", "files", "controls", "camera", "settings"] as const;
@@ -21,7 +21,7 @@ export const internalApps = builtins.map(tool => ({
 }));
 export type LauncherApp = InstalledApp | (typeof internalApps)[number];
 export const launcherKey = (app: LauncherApp) => "tool" in app ? app.key : appKey(app);
-const toolNames = new Set(internalApps.map(app => app.name));
+const toolNames = new Set(["设置", ...internalApps.map(app => app.name)]);
 const phonePrefix = (app: LauncherApp) => !("tool" in app) && toolNames.has(app.name) ? "手机" : "";
 export const launcherLabel = (app: LauncherApp) => "tool" in app ? app.name : phonePrefix(app) + appLabel(app);
 export const launcherName = (app: LauncherApp) => "packageName" in app && app.name === app.packageName
@@ -41,7 +41,7 @@ export function LauncherIcon({ app, className, running, lazy }: {
   );
   const { icon: Icon, color } = tools[app.tool];
   return (
-    <span className={`builtin-icon relative ${className}`} style={{ backgroundColor: color }}>
+    <span data-tool={app.tool} className={`builtin-icon relative ${className}`} style={{ backgroundColor: color }}>
       <Icon aria-hidden="true" strokeWidth={1.8} />
       {running && <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-emerald-400 ring-2 ring-background" aria-label="运行中" />}
     </span>

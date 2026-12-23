@@ -215,7 +215,7 @@ test("app list exposes distinct clone labels, running state and favorites", asyn
   expect(html).toContain('aria-label="打开微信"');
   expect(html).toContain('aria-label="打开微信 · 用户 999"');
   expect(html).toContain('aria-label="打开推流"');
-  expect(html).toContain('aria-label="打开设置"');
+  expect(html).toContain('aria-label="打开WebADB 设置"');
   expect(html.match(/data-pinned="true"/g)).toHaveLength(1);
   expect(html.match(/运行中/g)).toHaveLength(1);
 });

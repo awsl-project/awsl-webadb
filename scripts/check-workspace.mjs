@@ -27,9 +27,10 @@ export async function checkWorkspace(url) {
         });
       }
       await page.goto(url);
-      await page.locator(".phone-app-tile").nth(11).waitFor();
+      const home = page.locator(".phone-home-page:not([inert])");
+      const tiles = home.locator(".phone-app-tile");
+      await tiles.nth(11).waitFor();
       const dock = await page.locator(".phone-dock").boundingBox();
-      const tiles = page.locator(".phone-app-tile");
       assert(await tiles.evaluateAll((buttons, dock) => buttons.every(button => {
         const rect = button.getBoundingClientRect();
         return rect.bottom <= dock.y || rect.left >= dock.x + dock.width;
@@ -37,7 +38,7 @@ export async function checkWorkspace(url) {
       const click = name => page.getByRole("button", { name, exact: true }).click();
       assert.equal(await tiles.count(), 12);
       assert.deepEqual(await tiles.locator(".phone-app-label").allTextContents().then(names => names.slice(0, 6)),
-        ["设备连接", "手机镜像", "文件管理", "设备控制", "推流", "设置"]);
+        ["设备连接", "手机镜像", "文件管理", "设备控制", "推流", "WebADB 设置"]);
       const trigger = page.locator(".phone-dock button");
       assert.equal(await trigger.count(), 1);
       assert.equal(await trigger.innerText(), "");
@@ -45,13 +46,13 @@ export async function checkWorkspace(url) {
       if (width === 812) {
         for (const size of [{ width: 568, height: 320 }, { width, height }]) {
           await page.setViewportSize(size);
-          const grid = await page.locator(".phone-app-grid").boundingBox();
-          const searchBox = await page.locator(".home-search").boundingBox();
+          const grid = await home.locator(".phone-app-grid").boundingBox();
+          const searchBox = await home.locator(".home-search").boundingBox();
           const drawerButton = await trigger.boundingBox();
           assert(searchBox.x + searchBox.width <= drawerButton.x);
           assert(drawerButton.x + drawerButton.width <= grid.x);
           assert.equal((await tiles.nth(4).boundingBox()).x, (await tiles.first().boundingBox()).x);
-          assert(await page.locator(".phone-home-scroll").evaluate(el => el.scrollHeight <= el.clientHeight));
+          assert(await home.evaluate(el => el.scrollHeight <= el.clientHeight));
           const input = page.getByRole("combobox", { name: "搜索或打开全部应用" });
           await input.fill("设");
           const results = await page.locator(".phone-search-results").boundingBox();
@@ -59,9 +60,17 @@ export async function checkWorkspace(url) {
           await input.press("Escape");
         }
       }
-      await click("第 2 页");
+      const goToPage = async number => {
+        await click(`第 ${number} 页`);
+        await page.waitForFunction(number => {
+          const pager = document.querySelector(".phone-home-scroll");
+          return Math.abs(pager.scrollLeft - (number - 1) * pager.clientWidth) < 1;
+        }, number);
+      };
+      await goToPage(2);
       assert.equal(await tiles.count(), 6);
-      await click("第 1 页");
+      assert.equal(await home.locator(".phone-clock-hero").count(), 0);
+      await goToPage(1);
       await click("整理");
       await click("从桌面移除推流");
       await page.reload();
@@ -80,22 +89,22 @@ export async function checkWorkspace(url) {
         await click("从桌面移除应用 000");
         const query = page.getByLabel("搜索应用或包名");
         await query.fill("设置");
-        const settings = page.getByRole("button", { name: "从桌面移除设置" });
+        const settings = page.getByRole("button", { name: "从桌面移除WebADB 设置" });
         assert(await settings.isDisabled());
         await query.press("Enter");
         assert(await settings.isDisabled());
         release();
         await settings.click();
+        await page.getByRole("button", { name: "固定到桌面WebADB 设置" }).waitFor();
         await query.fill("");
         await page.getByRole("button", { name: "固定到桌面应用 000" }).waitFor();
-        await page.getByRole("button", { name: "固定到桌面设置" }).waitFor();
       }
       await click("固定到桌面推流");
       await click("关闭全部应用");
       await page.locator(".desk-panel").waitFor({ state: "hidden" });
-      await click("第 2 页");
+      await goToPage(2);
       await click("排序推流");
-      await click("第 1 页");
+      await goToPage(1);
       await click("排序设备连接");
       await click("完成");
       assert.equal(await tiles.first().getAttribute("aria-label"), "打开推流");
@@ -246,7 +255,7 @@ export async function checkWorkspace(url) {
         await click("设备状态与快捷控制");
         await page.getByRole("switch", { name: "视频调试信息" }).click();
         await page.keyboard.press("Escape");
-        await page.locator(".video-stats").filter({ hasText: "FPS" }).waitFor();
+        await page.locator(".video-stats").filter({ hasText: /32×32 .*FPS/ }).waitFor();
         if (frames.length < 5)
           await page.waitForResponse(response =>
             response.url().includes("/api/app-sessions/scroll/screenshot?") && response.status() === 204);

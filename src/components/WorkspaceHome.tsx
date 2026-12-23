@@ -94,12 +94,23 @@ export const WorkspaceHome = memo(function WorkspaceHome({
     onLaunch(app);
   };
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const pagerRef = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState(0);
   const pageCount = Math.max(1, Math.ceil(apps.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount - 1);
-  const pageApps = apps.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
   const swipe = useRef<{ x: number; y: number; atBottom: boolean } | null>(null);
   const longPressTimer = useRef<number | null>(null);
+
+  const scrollToPage = useCallback((index: number, behavior: ScrollBehavior = "auto") => {
+    const pager = pagerRef.current;
+    if (pager) pager.scrollTo({ left: index * pager.clientWidth, behavior });
+  }, []);
+
+  useEffect(() => {
+    const alignPage = () => scrollToPage(currentPage, "instant");
+    window.addEventListener("resize", alignPage);
+    return () => window.removeEventListener("resize", alignPage);
+  }, [currentPage, scrollToPage]);
 
   const size = {
     compact: "size-12",
@@ -211,10 +222,12 @@ export const WorkspaceHome = memo(function WorkspaceHome({
 
   useEffect(() => clearLongPress, [clearLongPress]);
 
-  return (
-    <section
-      className="phone-home-scroll"
-      aria-label="手机桌面"
+  const renderPage = (index: number) => (
+    <div
+      key={index}
+      className="phone-home-page"
+      inert={index !== currentPage}
+      aria-hidden={index !== currentPage}
       onTouchStart={event => {
         const el = event.currentTarget;
         const touch = event.touches[0];
@@ -236,12 +249,11 @@ export const WorkspaceHome = memo(function WorkspaceHome({
         if (!start) return;
         const dx = start.x - event.changedTouches[0].clientX;
         const dy = start.y - event.changedTouches[0].clientY;
-        if (Math.abs(dx) > Math.max(52, Math.abs(dy))) {
-          setPage(Math.max(0, Math.min(pageCount - 1, currentPage + Math.sign(dx))));
-        } else if (!editMode && start.atBottom && dy > Math.max(72, Math.abs(dx))) {
+        if (!editMode && start.atBottom && dy > Math.max(72, Math.abs(dx))) {
           onOpen("apps");
         }
       }}
+      onTouchCancel={() => { swipe.current = null; }}
       onClick={(event) => {
         if (editMode && event.target === event.currentTarget) {
           setEditMode(false);
@@ -249,10 +261,10 @@ export const WorkspaceHome = memo(function WorkspaceHome({
       }}
     >
       <div className="phone-home-stage">
-        <HomeClockWidget />
+        {index === 0 && <HomeClockWidget />}
 
         <div
-          ref={searchBoxRef}
+          ref={index === currentPage ? searchBoxRef : null}
           className="home-search relative z-10"
           onBlur={event => {
             if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setSearchFocused(false);
@@ -264,11 +276,11 @@ export const WorkspaceHome = memo(function WorkspaceHome({
               aria-hidden="true"
             />
             <input
-              ref={searchInputRef}
+              ref={index === currentPage ? searchInputRef : null}
               type="search"
               role="combobox"
               aria-autocomplete="list"
-              aria-expanded={showResults}
+              aria-expanded={index === currentPage && showResults}
               aria-controls={showResults ? "home-results" : undefined}
               aria-activedescendant={showResults && searchResults[activeIndex] ? `home-result-${activeIndex}` : undefined}
               value={searchQuery}
@@ -337,7 +349,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
             )}
           </div>
 
-          {showResults ? (
+          {index === currentPage && showResults ? (
             <div
               id="home-results"
               className="phone-search-results"
@@ -416,8 +428,8 @@ export const WorkspaceHome = memo(function WorkspaceHome({
           ) : null}
 
           {apps.length ? (
-            <div className="phone-app-grid" key={currentPage} data-paged={pageCount > 1}>
-              {pageApps.map((app) => {
+            <div className="phone-app-grid" data-paged={pageCount > 1}>
+              {apps.slice(index * PAGE_SIZE, (index + 1) * PAGE_SIZE).map((app) => {
                 const key = launcherKey(app);
                 const isRunning = runningPackages.has(key);
                 return (
@@ -525,21 +537,39 @@ export const WorkspaceHome = memo(function WorkspaceHome({
               </Button>
             </div>
           )}
-          {pageCount > 1 && (
-            <nav className="home-pages" aria-label="桌面分页">
-              {Array.from({ length: pageCount }, (_, index) => (
-                <button
-                  key={index}
-                  type="button"
-                  aria-label={`第 ${index + 1} 页`}
-                  aria-current={index === currentPage ? "page" : undefined}
-                  onClick={() => setPage(index)}
-                />
-              ))}
-            </nav>
-          )}
         </section>
       </div>
+    </div>
+  );
+
+  return (
+    <section className="phone-home" aria-label="手机桌面">
+      <div
+        className="phone-home-scroll"
+        ref={pagerRef}
+        onScroll={({ currentTarget }) => {
+          if (!currentTarget.clientWidth) return;
+          const next = Math.round(currentTarget.scrollLeft / currentTarget.clientWidth);
+          if (next === page || next < 0 || next >= pageCount) return;
+          setSearchFocused(false);
+          setPage(next);
+        }}
+      >
+        {Array.from({ length: pageCount }, (_, index) => renderPage(index))}
+      </div>
+      {pageCount > 1 && (
+        <nav className="home-pages" aria-label="桌面分页">
+          {Array.from({ length: pageCount }, (_, index) => (
+            <button
+              key={index}
+              type="button"
+              aria-label={`第 ${index + 1} 页`}
+              aria-current={index === currentPage ? "page" : undefined}
+              onClick={() => scrollToPage(index)}
+            />
+          ))}
+        </nav>
+      )}
     </section>
   );
 });

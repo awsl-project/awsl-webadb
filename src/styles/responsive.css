@@ -43,16 +43,6 @@
     flex-wrap: nowrap;
   }
 
-  .toast-layer {
-    right: 12px;
-    bottom: calc(94px + env(safe-area-inset-bottom));
-  }
-
-  .toast-card {
-    min-width: 0;
-    max-width: calc(100vw - 20px);
-  }
-
   .file-row {
     min-height: 60px;
     padding: 0 12px;

@@ -1109,7 +1109,7 @@ export default function App() {
             })}
             aria-label="视频调试信息"
             aria-pressed={appWindow.debugVideo ?? debugVideo}
-            title="显示编码、延迟、速率和帧率"
+            title="显示编码、分辨率、延迟、速率和帧率"
           >
             <Icon aria-hidden="true" className="ui-icon" name="speed" />
           </Button>
