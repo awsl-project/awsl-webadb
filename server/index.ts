@@ -1,5 +1,6 @@
 import { serveVersionedAssets } from "./static-assets";
 import { rememberedDevices } from "./remembered-devices";
+import { installMcp } from "./mcp";
 import { createOriginGuard } from "./request-origin";
 import { createNodeRegistry, matchesNodeToken } from "./node-registry";
 import { createMeshAgent } from "./mesh/agent";
@@ -154,6 +155,11 @@ function closeWithReason(
 }
 
 const acceptsOrigin = createOriginGuard(webHost, webPort, allowedOrigins);
+
+const apiHost = webHost === "0.0.0.0" ? "127.0.0.1" : webHost === "::" ? "::1" : webHost;
+const apiOrigin = `http://${net.isIPv6(apiHost) ? "[" + apiHost + "]" : apiHost}:${webPort}`;
+const closeMcp = installMcp(app, apiOrigin, acceptsOrigin);
+server.once("close", () => void closeMcp());
 
 app.use("/api", (request, response, next) => {
   if (
@@ -314,7 +320,7 @@ const initialRelays = (process.env.WEBADB_RELAYS ?? "")
 const meshAgent = createMeshAgent({
   adbHost,
   adbPort,
-  localWebOrigin: `http://127.0.0.1:${webPort}`,
+  localWebOrigin: apiOrigin,
   localNodeToken: nodeToken,
   initialRelays,
 });

@@ -2,9 +2,9 @@
 
 **[简体中文](README.md) · [English](README.en.md)**
 
-[CLI 操作 App](#cli-操作-app) · [CLI 后台推流](#cli-后台推流) · [安装](#安装与启动) · [功能](#功能)
+[MCP](#mcp) · [CLI 操作 App](#cli-操作-app) · [CLI 后台推流](#cli-后台推流) · [安装](#安装与启动) · [功能](#功能)
 
-通过网页或 CLI 打开、查看和操作 Android 应用，将图片、视频或视频流作为虚拟摄像头输入。**一个二进制，同时作为服务端和客户端，无需 root。**
+通过网页、MCP 或 CLI 打开、查看和操作 Android 应用，将图片、视频或视频流作为虚拟摄像头输入。**一个二进制，同时作为服务端和客户端，无需 root。**
 
 ![WebADB 桌面主页](docs/images/desktop.webp)
 
@@ -21,6 +21,22 @@
 </table>
 
 </details>
+
+## MCP
+
+启动 WebADB 服务后，在支持 **Streamable HTTP** 的 MCP 客户端中添加 `http://127.0.0.1:3000/mcp`。客户端无需安装 WebADB CLI、ADB 或启动子进程。使用 `mcpServers` 的客户端可参考以下配置。
+
+```json
+{
+  "mcpServers": {
+    "webadb": { "type": "http", "url": "http://127.0.0.1:3000/mcp" }
+  }
+}
+```
+
+可以直接说「列出设备，打开设置并截图，告诉我当前页面有哪些选项」。MCP 与网页共享应用窗口和虚拟摄像头，截图直接返回图片。工具、资源和参数见[接入说明](docs/development.md#mcp)。
+
+**访问权限** 默认仅允许本机直连。远程、反向代理或从宿主机访问容器时，在服务端设置 `WEBADB_MCP_TOKEN`，客户端发送 `Authorization: Bearer <同一令牌>`。设置后本机也需令牌。该令牌仅保护 `/mcp`。工具可执行设备 Shell、覆盖文件和管理主机软件，请仅授权可信客户端。远程访问请使用 HTTPS 并保护其他 WebADB 接口。
 
 ## CLI 操作 App
 

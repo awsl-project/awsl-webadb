@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import express from "express";
+import { installMcp } from "../server/mcp";
+import { createOriginGuard } from "../server/request-origin";
 import { installAppSessions } from "../server/app-sessions";
 import type { AdbServerClient } from "@yume-chan/adb";
 import type { CameraUrlSource } from "../server/camera-source";
@@ -193,6 +195,7 @@ async function fixture(
     await new Promise<void>((resolve) => server.close(() => resolve()));
   };
   return {
+    app,
     request,
     state,
     camera,
@@ -821,6 +824,45 @@ test("browser webcam H.264 batches reach the helper in order and ask for key fra
     });
     expect(broken.status).toBe(400);
   } finally {
+    await f.cleanup();
+  }
+});
+
+test("MCP authenticates requests and controls the same windows as HTTP", async () => {
+  const f = await fixture();
+  const guard = createOriginGuard("127.0.0.1", Number(new URL(f.url).port), new Set());
+  const close = installMcp(f.app, f.url, guard, "test-token");
+  const endpoint = f.url + "/mcp";
+  const authorization = "Bearer test-token";
+  async function call(name: string, args: object) {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { authorization, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    });
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    return JSON.parse(body.match(/^data: (.+)$/m)?.[1] ?? body).result;
+  }
+  try {
+    expect((await fetch(endpoint)).status).toBe(401);
+    expect((await fetch(endpoint, { headers: { authorization, origin: "https://untrusted.example" } })).status).toBe(403);
+    const app = { packageName: "com.example.app", transportId: "1" };
+    const { id, displayId } = (await call("open", app)).structuredContent;
+    expect((await f.open("1")).id).toBe(id);
+    expect((await call("xml", { session: "@last" })).content[0].text).toContain(`display="${displayId}"`);
+    const batch = await call("batch", {
+      session: id.slice(0, 8),
+      steps: [{ type: "tap", x: 10, y: 12 }, { type: "key", key: "BACK" }, { type: "screenshot" }],
+    });
+    expect(batch.content[1]).toMatchObject({ type: "image", mimeType: "image/jpeg", data: "/9j/2Q==" });
+    expect(f.touches).toHaveLength(2);
+    expect(f.requests).toContainEqual(expect.objectContaining({ type: "key", keyCode: 4, displayId }));
+    expect((await call("click", { session: id })).isError).toBe(true);
+    await call("close", { session: app.packageName });
+    expect((await f.state()).sessions).toEqual([]);
+  } finally {
+    await close();
     await f.cleanup();
   }
 });
