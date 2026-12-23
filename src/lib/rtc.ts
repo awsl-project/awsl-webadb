@@ -8,7 +8,9 @@ const GATHER_TIMEOUT_MS = 1_500;
 const OFFER_TIMEOUT_MS = 8_000;
 const REQUEST_TIMEOUT_MS = 5_000;
 /** Long enough for a slow link to repair the picture with a new key frame. */
-const FROZEN_MS = 6_000;
+const FROZEN_MS = 5_000;
+/** The first key frame is large. The caller stops waiting after 25 s and still has to try ADB. */
+const FIRST_PICTURE_MS = 8_000;
 const RETRY_AFTER_MS = 5 * 60_000;
 const failedNodes = new Map<string, number>();
 
@@ -333,12 +335,10 @@ export class RtcViewer {
     try {
       await Promise.race([this.connected, stopped]);
       if (signal.aborted) return;
-      let shownAt: number | undefined;
-      let undrawn = 0;
+      let shown = 0;
       this.show = (frame) => {
         clearInterval(silence);
-        shownAt = performance.now();
-        undrawn = 0;
+        shown++;
         draw(frame);
       };
       const lost = this.lost.then(() => {
@@ -349,7 +349,13 @@ export class RtcViewer {
       // Previews stop while video plays, so only video that arrives without being shown tells a
       // broken picture from a still one.
       const frozen = new Promise<never>((_, reject) => {
+        let counted = -1;
+        let undrawn = 0;
+        let since: number | undefined;
         stats = setInterval(() => {
+          // Bytes up to a poll that follows a new picture may belong to that picture.
+          const fresh = shown !== counted;
+          counted = shown;
           void this.pc
             .getStats()
             .then((report) => {
@@ -360,11 +366,14 @@ export class RtcViewer {
                 undrawn += bytes;
                 received(bytes);
               });
-              if (
-                shownAt !== undefined &&
-                performance.now() - shownAt > FROZEN_MS &&
-                undrawn > 20_000
-              )
+              if (fresh || shown !== counted) undrawn = 0;
+              if (undrawn <= 20_000) {
+                since = undefined;
+                return;
+              }
+              // Timed from the data, not the last picture: a still window may just start to move.
+              since ??= performance.now();
+              if (performance.now() - since >= (shown ? FROZEN_MS : FIRST_PICTURE_MS))
                 reject(new Error("WebRTC 视频画面已停住"));
             })
             .catch(() => undefined);

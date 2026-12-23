@@ -387,6 +387,7 @@ export async function startBrowserCamera(
       let encodedAt = -Infinity;
       let heartbeat: ReturnType<typeof setInterval>;
       let previewAt = -Infinity;
+      let refused = new DeliveryWatch();
       const fallback = (error: unknown) => {
         if (fallenBack || signal.aborted) return;
         fallenBack = true;
@@ -415,7 +416,12 @@ export async function startBrowserCamera(
             new Blob([encodeVideoBatch(units)]),
             VIDEO_CONTENT_TYPE,
           );
-          if (result?.keyframe) needKey = waitingKey = true;
+          if (result?.keyframe) {
+            needKey = waitingKey = true;
+            // One new key frame normally helps; a decoder that takes none never recovers.
+            if (refused.stalled(result.frames, undefined))
+              throw new Error("手机无法解码 H.264 画面");
+          } else refused = new DeliveryWatch();
         } catch (error) {
           fallback(error);
         } finally {
@@ -443,7 +449,13 @@ export async function startBrowserCamera(
         },
         { once: true },
       );
-      encoder.configure(config);
+      try {
+        encoder.configure(config);
+      } catch (error) {
+        // Supported on paper, but the browser could not set the encoder up.
+        fallback(error);
+        return;
+      }
       const encode = (source?: VideoFrame) => {
         if (fallenBack || signal.aborted || encoder.encodeQueueSize > 2) return;
         const now = performance.now();

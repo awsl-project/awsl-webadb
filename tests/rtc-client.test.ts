@@ -92,6 +92,18 @@ function browser(fetching: (url: string, init: RequestInit) => Promise<Response>
   });
 }
 
+function webcam() {
+  define(navigator, "mediaDevices", {
+    getUserMedia: async () => {
+      const track = Object.assign(new EventTarget(), {
+        stop: mock(() => {}),
+        getSettings: () => ({ width: 640, height: 480, frameRate: 30 }),
+      });
+      return { getTracks: () => [track], getVideoTracks: () => [track] };
+    },
+  });
+}
+
 let video: ReadableStreamDefaultController;
 
 /** Resolves only when its request is aborted. */
@@ -156,7 +168,7 @@ test("silent requests and frozen video fail in time, and a still picture does no
     );
     return failed && target.closed;
   };
-  const watched = async (node: string, bytesPerSecond: number) => {
+  const watched = async (node: string, bytesPerSecond: number, first = 0) => {
     const target = viewer(node);
     const peer = FakePeer.made.at(-1)!;
     const stop = new AbortController();
@@ -165,6 +177,7 @@ test("silent requests and frozen video fail in time, and a still picture does no
       () => true,
     );
     await Bun.sleep(30);
+    peer.bytes += first;
     video.enqueue({ close() {} });
     const feed = setInterval(() => (peer.bytes += bytesPerSecond / 10), 100);
     await Bun.sleep(8500);
@@ -179,9 +192,56 @@ test("silent requests and frozen video fail in time, and a still picture does no
   const frozen = watched("frozen", 50_000);
   await Bun.sleep(60);
   const still = watched("still", 100);
-  expect(await Promise.all([offer, activation, frozen, still])).toEqual([true, true, true, false]);
+  await Bun.sleep(60);
+  // One large picture was shown, then the window went still.
+  const large = watched("large", 0, 50_000);
+  expect(await Promise.all([offer, activation, frozen, still, large])).toEqual([
+    true, true, true, false, false,
+  ]);
   expect(abortedOffers).toHaveLength(1);
 }, 12_000);
+
+test("video that arrives without a first picture switches to ADB, and an idle window does not", async () => {
+  const adb: string[] = [];
+  browser(async (url, init) => {
+    if (url.endsWith("/video-server")) {
+      adb.push(url.includes("moving") ? "moving" : "idle");
+      return held(init);
+    }
+    return url.endsWith("/viewer")
+      ? new Response(null, { status: 204 })
+      : Response.json({ sdp: "answer", id: "viewer" });
+  });
+  Object.assign(window, {
+    VideoDecoder: class {}, setInterval, setTimeout, location: new URL("http://localhost/"),
+  });
+  const start = (node: string, bytesPerSecond: number) => {
+    const canvas = { style: {} } as HTMLCanvasElement;
+    const preview = new AppPreview(canvas, 1, node, "1", 7, node);
+    const internals = preview as unknown as {
+      startVideo(): Promise<void>;
+      viewer: RtcViewer;
+      stats: { frames: number };
+    };
+    void internals.startVideo();
+    const peer = FakePeer.made.at(-1)!;
+    const feed = setInterval(() => (peer.bytes += bytesPerSecond / 10), 100);
+    // A slow window: too few previews to call the path silent.
+    const moves = setInterval(() => internals.stats.frames++, 2500);
+    return () => {
+      const closed = internals.viewer.closed;
+      clearInterval(feed);
+      clearInterval(moves);
+      preview.stop();
+      return closed;
+    };
+  };
+  const moving = start("moving", 50_000);
+  const idle = start("idle", 100);
+  await Bun.sleep(12_000);
+  expect(adb).toEqual(["moving"]);
+  expect([moving(), idle()]).toEqual([true, false]);
+}, 15_000);
 
 test("a finger held through a reconnect starts again when it moves", async () => {
   const sockets: FakeSocket[] = [];
@@ -285,15 +345,7 @@ test("a webcam that stops arriving on a live connection switches to HTTP once", 
     counts[producer] = (counts[producer] ?? 0) + 1;
     return Response.json({ frames: producer.startsWith("healthy") ? ++frames : 0 });
   });
-  define(navigator, "mediaDevices", {
-    getUserMedia: async () => {
-      const track = Object.assign(new EventTarget(), {
-        stop: mock(() => {}),
-        getSettings: () => ({ width: 640, height: 480, frameRate: 30 }),
-      });
-      return { getTracks: () => [track], getVideoTracks: () => [track] };
-    },
-  });
+  webcam();
   const controllers = Object.fromEntries(
     ["stalled", "healthy", "stopped", "failing"].map((name) => [name, new AbortController()]),
   );
@@ -319,4 +371,70 @@ test("a webcam that stops arriving on a live connection switches to HTTP once", 
   expect(FakePeer.made).toHaveLength(4);
   expect(errors).toEqual([]);
   for (const controller of Object.values(controllers)) controller.abort();
+}, 12_000);
+
+test("webcam H.264 over HTTP falls back to JPEG when the encoder or the phone refuses it", async () => {
+  const jpegs: Record<string, number> = {};
+  const batches: Record<string, number> = {};
+  browser(async (url, init) => {
+    const headers = new Headers(init.headers);
+    const producer = headers.get("X-Source-Id") ?? "";
+    if (!url.includes("/frame")) return Response.json({});
+    const jpeg = headers.get("Content-Type") === "image/jpeg";
+    const counts = jpeg ? jpegs : batches;
+    const count = (counts[producer] = (counts[producer] ?? 0) + 1);
+    if (jpeg) return Response.json({ frames: count });
+    // "refused" never takes a picture; "recovering" loses some but always resumes.
+    return Response.json(
+      producer === "refused"
+        ? { frames: 3, keyframe: true }
+        : { frames: Math.floor(count / 4), keyframe: count % 4 !== 0 },
+    );
+  });
+  define(globalThis, "RTCPeerConnection", undefined);
+  Object.assign(window, { MediaStreamTrackProcessor: undefined });
+  webcam();
+  define(globalThis, "VideoFrame", class {
+    close() {}
+  });
+  let broken = false;
+  define(globalThis, "VideoEncoder", class {
+    static isConfigSupported = async (config: object) => ({ supported: true, config });
+    state = "unconfigured";
+    encodeQueueSize = 0;
+    constructor(private init: { output: (chunk: object) => void }) {}
+    configure() {
+      if (broken) throw new TypeError("no encoder");
+      this.state = "configured";
+    }
+    encode(_frame: object, { keyFrame }: { keyFrame: boolean }) {
+      this.init.output({ type: keyFrame ? "key" : "delta", byteLength: 4, copyTo() {} });
+    }
+    close() {
+      this.state = "closed";
+    }
+  });
+  const errors: unknown[] = [];
+  const open = async (name: string) => {
+    const controller = new AbortController();
+    await startBrowserCamera("1", name, "original", "", controller, (error) => errors.push(error));
+    return controller;
+  };
+  const working = [await open("refused"), await open("recovering")];
+  broken = true;
+  const controllers = [...working, await open("broken")];
+  await Bun.sleep(500);
+  expect(jpegs.broken).toBeGreaterThan(5);
+  expect(batches.broken).toBeUndefined();
+  expect(jpegs.refused).toBeUndefined();
+  await Bun.sleep(6500);
+  expect(jpegs.refused).toBeGreaterThan(5);
+  expect(jpegs.recovering).toBeUndefined();
+  expect(batches.recovering).toBeGreaterThan(20);
+  expect(controllers.map(({ signal }) => signal.aborted)).toEqual([false, false, false]);
+  expect(errors).toEqual([]);
+  for (const controller of controllers) controller.abort();
+  const sent = jpegs.broken;
+  await Bun.sleep(100);
+  expect(jpegs.broken).toBe(sent!);
 }, 12_000);
