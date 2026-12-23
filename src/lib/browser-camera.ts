@@ -249,7 +249,10 @@ export async function startBrowserCamera(
         headers: { "Content-Type": type, "X-Source-Id": producerId },
         body,
         redirect: "error",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+        signal: AbortSignal.any([
+          signal,
+          AbortSignal.timeout(previewOnly ? 5_000 : 15_000),
+        ]),
       });
       if (response.status === 409) {
         controller.abort();
@@ -323,6 +326,15 @@ export async function startBrowserCamera(
                 true,
               ),
             )
+            // A failing preview says nothing about the video, so ask for the count alone.
+            .catch(async () => {
+              const state = await nodeFetch(nodeId, path + query, {
+                cache: "no-store",
+                signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+              });
+              if (!state.ok) throw new Error("无法读取摄像头状态");
+              return (await state.json()) as { frames?: number };
+            })
             .then((result) => {
               // The connection can stay up while no complete picture gets through.
               if (result && progress.stalled(result.frames, video.currentTime))

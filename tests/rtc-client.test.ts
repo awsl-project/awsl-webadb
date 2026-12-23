@@ -1,11 +1,14 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { DeliveryWatch, startBrowserCamera } from "../src/lib/browser-camera";
+import { AppPreview } from "../src/lib/app-preview";
 import { RtcViewer } from "../src/lib/rtc";
+import { TouchGesture } from "../src/lib/touch-gesture";
 
 /** Connects at once and never delivers media. */
 class FakePeer extends EventTarget {
   static candidateAfter?: number;
   static made: FakePeer[] = [];
+  bytes = 0;
   iceGatheringState = "complete";
   connectionState = "new";
   localDescription?: { sdp: string };
@@ -40,7 +43,7 @@ class FakePeer extends EventTarget {
     this.dispatchEvent(new Event("connectionstatechange"));
   }
   async getStats() {
-    return new Map();
+    return new Map([["in", { type: "inbound-rtp", bytesReceived: this.bytes }]]);
   }
   close() {
     this.connectionState = "closed";
@@ -75,7 +78,7 @@ function browser(fetching: (url: string, init: RequestInit) => Promise<Response>
   define(globalThis, "RTCRtpReceiver", { getCapabilities: () => ({ codecs: [h264] }) });
   define(globalThis, "window", Object.assign(new EventTarget(), {
     MediaStreamTrackProcessor: class {
-      readable = new ReadableStream();
+      readable = new ReadableStream({ start: (controller) => void (video = controller) });
     },
   }));
   define(globalThis, "document", {
@@ -88,6 +91,8 @@ function browser(fetching: (url: string, init: RequestInit) => Promise<Response>
           },
   });
 }
+
+let video: ReadableStreamDefaultController;
 
 /** Resolves only when its request is aborted. */
 const held = (init: RequestInit) =>
@@ -130,16 +135,98 @@ test("aborting playback ends a held activation at once and the next playback can
   target.close();
 });
 
-test("an activation that never answers fails, so playback can use another path", async () => {
-  browser(async (url, init) =>
-    url.endsWith("/viewer") && init.method === "POST"
+// These wait for real time limits, so they run side by side.
+test("silent requests and frozen video fail in time, and a still picture does not", async () => {
+  const abortedOffers: string[] = [];
+  browser(async (url, init) => {
+    if (url.includes("no-answer")) {
+      init.signal!.addEventListener("abort", () => abortedOffers.push(url));
+      return held(init);
+    }
+    if (!url.endsWith("/viewer")) return Response.json({ sdp: "answer", id: "viewer" });
+    return url.includes("no-activation") && init.method === "POST"
       ? held(init)
-      : Response.json({ sdp: "answer", id: "viewer" }),
+      : new Response(null, { status: 204 });
+  });
+  const unanswered = async (node: string) => {
+    const target = viewer(node);
+    const failed = await play(target, new AbortController().signal).then(
+      () => false,
+      () => true,
+    );
+    return failed && target.closed;
+  };
+  const watched = async (node: string, bytesPerSecond: number) => {
+    const target = viewer(node);
+    const peer = FakePeer.made.at(-1)!;
+    const stop = new AbortController();
+    const playing = play(target, stop.signal).then(
+      () => false,
+      () => true,
+    );
+    await Bun.sleep(30);
+    video.enqueue({ close() {} });
+    const feed = setInterval(() => (peer.bytes += bytesPerSecond / 10), 100);
+    await Bun.sleep(8500);
+    clearInterval(feed);
+    stop.abort();
+    const failed = await playing;
+    target.close();
+    return failed;
+  };
+  const offer = unanswered("no-answer");
+  const activation = unanswered("no-activation");
+  const frozen = watched("frozen", 50_000);
+  await Bun.sleep(60);
+  const still = watched("still", 100);
+  expect(await Promise.all([offer, activation, frozen, still])).toEqual([true, true, true, false]);
+  expect(abortedOffers).toHaveLength(1);
+}, 12_000);
+
+test("a finger held through a reconnect starts again when it moves", async () => {
+  const sockets: FakeSocket[] = [];
+  class FakeSocket {
+    static OPEN = 1;
+    readyState = 1;
+    bufferedAmount = 0;
+    sent = 0;
+    onmessage?: () => void;
+    onclose?: () => void;
+    constructor() {
+      sockets.push(this);
+    }
+    send() {
+      this.sent++;
+    }
+    close() {}
+  }
+  browser(async () => Response.json({}));
+  define(globalThis, "WebSocket", FakeSocket);
+  define(globalThis, "location", new URL("http://localhost/"));
+  Object.assign(window, { location, setTimeout: (work: () => void) => setTimeout(work, 5) });
+  const preview = new AppPreview({} as HTMLCanvasElement, 1, "local", "1", 0, "session");
+  sockets[0]!.onmessage!();
+  const requests: number[] = [];
+  const gesture = new TouchGesture(
+    10, 10, 0,
+    (...touch) => preview.touch(...touch),
+    (action) => void requests.push(action),
   );
-  const target = viewer("b");
-  await expect(play(target, new AbortController().signal)).rejects.toThrow();
-  expect(target.closed).toBe(true);
-}, 8000);
+  expect(sockets[0]!.sent).toBe(1);
+  sockets[0]!.readyState = 3;
+  sockets[0]!.onclose!();
+  await Bun.sleep(20);
+  sockets[1]!.onmessage!();
+  gesture.move(10, 100, 1);
+  gesture.move(10, 200, 2);
+  gesture.end(false, 10, 200, 3);
+  expect(requests).toEqual([0, 2, 1]);
+  expect(sockets[1]!.sent).toBe(0);
+  // The next gesture uses the new connection.
+  new TouchGesture(1, 1, 4, (...touch) => preview.touch(...touch), () => {});
+  expect(sockets[1]!.sent).toBe(1);
+  preview.stop();
+});
 
 test("losing the connection ends a held activation", async () => {
   browser(async (url, init) =>
@@ -189,7 +276,10 @@ test("a webcam that stops arriving on a live connection switches to HTTP once", 
   browser(async (url, init) => {
     const producer = new Headers(init.headers).get("X-Source-Id") ?? "";
     if (url.includes("/rtc")) return Response.json({ sdp: "answer" });
-    if (!url.includes("/frame")) return Response.json({});
+    if (!url.includes("/frame"))
+      return Response.json(init.method === "POST" ? {} : { frames: 0 });
+    if (producer === "failing" && new Headers(init.headers).get("Content-Type") !== "image/jpeg")
+      throw new TypeError("preview failed");
     const jpeg = new Headers(init.headers).get("Content-Type") === "image/jpeg";
     const counts = jpeg ? jpegs : previews;
     counts[producer] = (counts[producer] ?? 0) + 1;
@@ -205,7 +295,7 @@ test("a webcam that stops arriving on a live connection switches to HTTP once", 
     },
   });
   const controllers = Object.fromEntries(
-    ["stalled", "healthy", "stopped"].map((name) => [name, new AbortController()]),
+    ["stalled", "healthy", "stopped", "failing"].map((name) => [name, new AbortController()]),
   );
   const errors: unknown[] = [];
   await Promise.all(
@@ -220,12 +310,13 @@ test("a webcam that stops arriving on a live connection switches to HTTP once", 
   await Bun.sleep(4500);
   expect(jpegs.stalled).toBeGreaterThan(5);
   expect(previews.stalled).toBeLessThan(8);
+  expect(jpegs.failing).toBeGreaterThan(5);
   expect(jpegs.healthy).toBeUndefined();
   expect(previews.healthy).toBeGreaterThan(5);
   expect(jpegs.stopped).toBeUndefined();
   expect(previews.stopped).toBe(stoppedAt!);
-  expect(peers.filter((peer) => peer.connectionState === "closed")).toHaveLength(2);
-  expect(FakePeer.made).toHaveLength(3);
+  expect(peers.filter((peer) => peer.connectionState === "closed")).toHaveLength(3);
+  expect(FakePeer.made).toHaveLength(4);
   expect(errors).toEqual([]);
   for (const controller of Object.values(controllers)) controller.abort();
 }, 12_000);

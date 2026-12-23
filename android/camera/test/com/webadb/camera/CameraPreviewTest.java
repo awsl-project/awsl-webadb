@@ -39,6 +39,11 @@ public final class CameraPreviewTest {
             throw new AssertionError("parameter sets " + Arrays.deepToString(sets));
         if (VideoRenderer.parameterSets(new byte[] {0, 0, 1, 0x41, 5})[0] != null)
             throw new AssertionError("delta frame has no SPS");
+        if (DisplayEncoder.lacksParameters(unit)
+                || !DisplayEncoder.lacksParameters(new byte[] {0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x65, 9})
+                || !DisplayEncoder.lacksParameters(new byte[] {0, 0, 0, 1, 0x68, 1, 0, 0, 0, 1, 0x65, 9})
+                || !DisplayEncoder.lacksParameters(new byte[] {0, 0, 0, 1, 0x65, 9}))
+            throw new AssertionError("A key frame needs both SPS and PPS");
         if (!Arrays.equals(DisplayEncoder.encodedSize(1080, 1920, 1920), new int[] {1080, 1920})
                 || !Arrays.equals(DisplayEncoder.encodedSize(1081, 2403, 1080), new int[] {486, 1080}))
             throw new AssertionError("encoded size");

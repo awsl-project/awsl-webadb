@@ -5,7 +5,10 @@ import { nodeFetch } from "./node-transport";
 const CONNECT_TIMEOUT_MS = 6_000;
 /** Mobile networks can take most of a second to answer a STUN request. */
 const GATHER_TIMEOUT_MS = 1_500;
+const OFFER_TIMEOUT_MS = 8_000;
 const REQUEST_TIMEOUT_MS = 5_000;
+/** Long enough for a slow link to repair the picture with a new key frame. */
+const FROZEN_MS = 6_000;
 const RETRY_AFTER_MS = 5 * 60_000;
 const failedNodes = new Map<string, number>();
 
@@ -66,7 +69,7 @@ async function connect(
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify({ sdp: pc.localDescription!.sdp, latency }),
-    signal,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(OFFER_TIMEOUT_MS)]),
   });
   const result = (await response.json().catch(() => ({}))) as {
     sdp?: string;
@@ -330,8 +333,12 @@ export class RtcViewer {
     try {
       await Promise.race([this.connected, stopped]);
       if (signal.aborted) return;
+      let shownAt: number | undefined;
+      let undrawn = 0;
       this.show = (frame) => {
         clearInterval(silence);
+        shownAt = performance.now();
+        undrawn = 0;
         draw(frame);
       };
       const lost = this.lost.then(() => {
@@ -339,15 +346,30 @@ export class RtcViewer {
       });
       await Promise.race([this.setActive(true, signal), lost, stopped]);
       if (signal.aborted) return;
-      stats = setInterval(() => {
-        void this.pc.getStats().then((report) => {
-          report.forEach((item) => {
-            if (item.type !== "inbound-rtp") return;
-            received(Math.max(0, item.bytesReceived - this.bytes));
-            this.bytes = item.bytesReceived;
-          });
-        });
-      }, 1000);
+      // Previews stop while video plays, so only video that arrives without being shown tells a
+      // broken picture from a still one.
+      const frozen = new Promise<never>((_, reject) => {
+        stats = setInterval(() => {
+          void this.pc
+            .getStats()
+            .then((report) => {
+              report.forEach((item) => {
+                if (item.type !== "inbound-rtp") return;
+                const bytes = Math.max(0, item.bytesReceived - this.bytes);
+                this.bytes = item.bytesReceived;
+                undrawn += bytes;
+                received(bytes);
+              });
+              if (
+                shownAt !== undefined &&
+                performance.now() - shownAt > FROZEN_MS &&
+                undrawn > 20_000
+              )
+                reject(new Error("WebRTC 视频画面已停住"));
+            })
+            .catch(() => undefined);
+        }, 1000);
+      });
       // A still window sends nothing. Moving previews without any video mean this path is broken.
       const seen = changes();
       const silent = new Promise<never>((_, reject) => {
@@ -357,7 +379,7 @@ export class RtcViewer {
             reject(new Error("WebRTC 已连接但没有画面"));
         }, 500);
       });
-      await Promise.race([lost, silent, stopped]);
+      await Promise.race([lost, silent, frozen, stopped]);
     } catch (error) {
       if (signal.aborted) return;
       this.close();

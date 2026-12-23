@@ -19,6 +19,8 @@ export class AppPreview {
   private retryAt = 0;
   private input?: WebSocket;
   private inputReady = false;
+  /** The connection that has the finger down; another one knows nothing about this gesture. */
+  private gestureInput?: WebSocket;
   private inputTimer = 0;
   private warmUntil = 0;
   private samples: { time: number; size: number }[] = [];
@@ -65,7 +67,9 @@ export class AppPreview {
     // A finger that moves is about to move the picture. Far away, waiting for proof costs seconds.
     if (action === 2 || (action === 0 && (this.stats.latency ?? 0) > 60)) this.expectMotion();
     const { input } = this;
-    if (!input || !this.inputReady || input.readyState !== WebSocket.OPEN) return false;
+    if (action === 0) this.gestureInput = input;
+    if (!input || input !== this.gestureInput || !this.inputReady || input.readyState !== WebSocket.OPEN)
+      return false;
     this.wake();
     // On a stalled link newer positions replace the ones that could not leave.
     if (action !== 2 || input.bufferedAmount < 1000) input.send(touchPacket(action, time, x, y));

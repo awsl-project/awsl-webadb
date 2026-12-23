@@ -82,6 +82,11 @@ final class DisplayEncoder implements AutoCloseable {
         return new int[] {Math.max(2, Math.round(width * scale) & ~1), Math.max(2, Math.round(height * scale) & ~1)};
     }
 
+    static boolean lacksParameters(byte[] unit) {
+        byte[][] sets = VideoRenderer.parameterSets(unit);
+        return sets[0] == null || sets[1] == null;
+    }
+
     static boolean validMaxSide(int value) { return value >= 320 && value <= 2560; }
 
     private MediaFormat format(boolean baseline) {
@@ -196,7 +201,7 @@ final class DisplayEncoder implements AutoCloseable {
             if (unit.length == 0) continue;
             boolean key = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
             // Every key frame carries SPS and PPS so a viewer can join or recover at any of them.
-            boolean prefix = key && VideoRenderer.parameterSets(unit)[0] == null;
+            boolean prefix = key && lacksParameters(unit);
             output.writeByte(key ? 1 : 0);
             output.writeLong(info.presentationTimeUs);
             output.writeInt(unit.length + (prefix ? config.length : 0));
