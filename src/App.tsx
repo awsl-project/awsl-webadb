@@ -1,4 +1,4 @@
-import { appKey, appLabel } from "../shared/apps";
+import { appKey, appLabel, MAX_DESKTOP_APPS } from "../shared/apps";
 import { DevicePrompt } from "./components/DevicePrompt";
 import { LakeWallpaper } from "./components/LakeWallpaper";
 import { Icon } from "@/components/Icon";
@@ -94,7 +94,6 @@ function shortcutPositions(keys: string[]) {
 
 const DESKTOP_APPS_STORAGE = "webadb.desktop-apps.v2";
 const LEGACY_DESKTOP_APPS_STORAGE = "webadb.desktop-apps";
-const MAX_DESKTOP_APPS = 12;
 const DESKTOP_SETTINGS_STORAGE = "webadb.desktop-settings.v1";
 const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences = {
   theme: "system",
@@ -124,12 +123,7 @@ function getDesktopAppPriority(packageName: string) {
 
 function getDefaultDesktopApps(apps: InstalledApp[]) {
   const userApps = apps.filter((app) => !app.system);
-  const preferred = userApps.filter(
-    (app) =>
-      getDesktopAppPriority(app.packageName) < DESKTOP_APP_PRIORITY.length,
-  );
-  const source = preferred.length ? preferred : userApps;
-  return [...source]
+  return userApps
     .sort(
       (left, right) =>
         getDesktopAppPriority(left.packageName) -
@@ -137,7 +131,7 @@ function getDefaultDesktopApps(apps: InstalledApp[]) {
         left.name.localeCompare(right.name, "zh-CN") ||
         left.packageName.localeCompare(right.packageName),
     )
-    .slice(0, MAX_DESKTOP_APPS);
+    .slice(0, 12);
 }
 
 function readDesktopPackages(deviceId: string) {

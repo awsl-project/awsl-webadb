@@ -29,14 +29,14 @@ export async function checkWorkspace(url) {
       await page.goto(url);
       const home = page.locator(".phone-home-page:not([inert])");
       const tiles = home.locator(".phone-app-tile");
-      await tiles.nth(11).waitFor();
+      await tiles.nth(15).waitFor();
       const dock = await page.locator(".phone-dock").boundingBox();
       assert(await tiles.evaluateAll((buttons, dock) => buttons.every(button => {
         const rect = button.getBoundingClientRect();
         return rect.bottom <= dock.y || rect.left >= dock.x + dock.width;
       }), dock), "Home icons must clear the dock");
       const click = name => page.getByRole("button", { name, exact: true }).click();
-      assert.equal(await tiles.count(), 12);
+      assert.equal(await tiles.count(), 16);
       assert.deepEqual(await tiles.locator(".phone-app-label").allTextContents().then(names => names.slice(0, 6)),
         ["设备连接", "手机镜像", "文件管理", "设备控制", "推流", "WebADB 设置"]);
       const trigger = page.locator(".phone-dock button");
@@ -68,13 +68,13 @@ export async function checkWorkspace(url) {
         }, number);
       };
       await goToPage(2);
-      assert.equal(await tiles.count(), 6);
-      assert.equal(await home.locator(".phone-clock-hero").count(), 0);
+      assert.equal(await tiles.count(), 2);
+      assert.equal(await home.locator(".phone-clock-hero, .home-search").count(), 0);
       await goToPage(1);
       await click("整理");
       await click("从桌面移除推流");
       await page.reload();
-      await tiles.nth(11).waitFor();
+      await tiles.nth(15).waitFor();
       assert.equal(await page.getByRole("button", { name: "打开推流", exact: true }).count(), 0);
       await click("整理");
       await click("添加应用到桌面");
@@ -102,9 +102,10 @@ export async function checkWorkspace(url) {
       await click("固定到桌面推流");
       await click("关闭全部应用");
       await page.locator(".desk-panel").waitFor({ state: "hidden" });
-      await goToPage(2);
+      const paged = await page.locator(".home-pages").count();
+      if (paged) await goToPage(2);
       await click("排序推流");
-      await goToPage(1);
+      if (paged) await goToPage(1);
       await click("排序设备连接");
       await click("完成");
       assert.equal(await tiles.first().getAttribute("aria-label"), "打开推流");

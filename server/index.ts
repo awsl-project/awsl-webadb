@@ -29,6 +29,7 @@ import { TOUCH_PACKET_BYTES } from "../shared/touch";
 
 import {
   PACKAGE_PATTERN,
+  MAX_DESKTOP_APPS,
   appKey,
   parseAppKey,
   parseUserId,
@@ -604,7 +605,7 @@ app.get("/api/users", async (request, response) => {
 
 app.all(
   "/api/favorites",
-  express.json({ limit: "8kb" }),
+  express.json({ limit: "16kb" }),
   async (request, response) => {
     const device = String(request.query.device ?? "");
     if (!/^[a-zA-Z0-9_.:-]{1,160}$/.test(device)) {
@@ -623,10 +624,10 @@ app.all(
     const packages = request.body?.packages;
     if (
       !Array.isArray(packages) ||
-      packages.length > 12 ||
+      packages.length > MAX_DESKTOP_APPS ||
       packages.some((value) => typeof value !== "string" || !parseAppKey(value))
     ) {
-      response.status(400).json({ message: "收藏应为最多 12 个应用标识" });
+      response.status(400).json({ message: `收藏应为最多 ${MAX_DESKTOP_APPS} 个应用标识` });
       return;
     }
     const saved = [
