@@ -1,3 +1,4 @@
+import type { AppVideoMode } from "../../shared/app-video";
 import { LOCAL_NODE_ID } from "../../shared/nodes";
 import { touchPacket } from "../../shared/touch";
 import { toWebSocketUrl } from "./adb-server-websocket";
@@ -32,6 +33,7 @@ export class AppPreview {
     private transportId: string,
     readonly displayId: number,
     private id: string,
+    readonly videoMode: AppVideoMode = "auto",
   ) {
     this.path = `/api/app-sessions/${id}`;
     this.stats = videoStats(canvas);
@@ -127,7 +129,7 @@ export class AppPreview {
     if (this.viewer && !this.viewer.closed) return;
     this.viewer = undefined;
     if (!this.displayId || !window.VideoDecoder || this.controller.signal.aborted || !rtcAvailable(this.nodeId)) return;
-    this.viewer = new RtcViewer(this.nodeId, this.path + "/rtc", this.canvas, this.stats.latency);
+    this.viewer = new RtcViewer(this.nodeId, this.path + "/rtc", this.canvas, this.stats.latency, this.videoMode);
   }
 
   private async startVideo() {
@@ -176,7 +178,7 @@ export class AppPreview {
         }
       }, size => {
         this.stats.bytes += size;
-      }, () => this.stats.frames, this.viewer);
+      }, () => this.stats.frames, this.viewer, this.videoMode);
     } catch {
       if (!controller.signal.aborted) this.retryAt = performance.now() + 60_000;
     } finally {

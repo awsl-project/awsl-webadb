@@ -17,6 +17,7 @@ import {
   useTransportWideCC,
   useTWCC,
 } from "werift";
+import { videoProfile } from "../shared/app-video";
 import { DEFAULT_ICE_SERVERS } from "../shared/mesh/protocol";
 
 /** Tells the browser how long to hold frames back; zero shows them at once. */
@@ -30,8 +31,7 @@ const CONNECT_TIMEOUT_MS = 12_000;
 const GATHER_TIMEOUT_MS = 1_500;
 const DISCONNECT_GRACE_MS = 5_000;
 export const RTC_MIN_BITRATE = 300_000;
-export const RTC_START_BITRATE = 4_000_000;
-export const RTC_MAX_BITRATE = 12_000_000;
+export const { start: RTC_START_BITRATE, max: RTC_MAX_BITRATE } = videoProfile("auto");
 
 const RESEND_MS = 250;
 const WINDOW_MS = 400;
@@ -395,6 +395,7 @@ export function resendWindow(latency: unknown) {
 function createPeer(
   created?: (estimator: UnpacedEstimator) => void,
   resendMs = RESEND_MS,
+  startBitrate = RTC_START_BITRATE,
 ) {
   const feedback = [useNACK(), usePLI(), useTWCC()];
   return new RTCPeerConnection({
@@ -419,10 +420,10 @@ function createPeer(
       ],
     },
     bandwidthEstimator: () => {
-      const estimator = new UnpacedEstimator(RTC_START_BITRATE);
+      const estimator = new UnpacedEstimator(startBitrate);
       estimator.setBitrates(
         RTC_MIN_BITRATE,
-        RTC_START_BITRATE,
+        startBitrate,
         RTC_MAX_BITRATE,
       );
       created?.(estimator);
@@ -501,12 +502,14 @@ export async function sendDisplay(
   offer: string,
   openEncoder: (bitrate: number, maxSide: number) => Promise<Adb.Socket>,
   latency?: unknown,
+  mode?: unknown,
 ): Promise<DisplaySession> {
+  const profile = videoProfile(mode);
   const resendMs = resendWindow(latency);
   let estimator: UnpacedEstimator | undefined;
   const pc = createPeer((created) => {
     estimator = created;
-  }, resendMs);
+  }, resendMs, profile.start);
   let encoder: AbortController | undefined;
   let writer: ReturnType<Adb.Socket["writable"]["getWriter"]> | undefined;
   const session = watch(pc, () => encoder?.abort());
@@ -538,8 +541,9 @@ export async function sendDisplay(
     const guard = new LossGuard();
     const missing = new MissingPackets(resendMs);
     const ladder = new SizeLadder();
-    let estimate = RTC_START_BITRATE;
-    let target = RTC_START_BITRATE;
+    let estimate = profile.start;
+    let target = profile.start;
+    ladder.update(target);
     let changedAt = -Infinity;
     let calmSince = performance.now();
     const adapt = () => {
@@ -547,7 +551,7 @@ export async function sendDisplay(
       // Leave room for RTP headers and retransmissions.
       const next = Math.round(
         Math.min(
-          RTC_MAX_BITRATE,
+          profile.max,
           Math.max(RTC_MIN_BITRATE, guard.apply(estimate, now) * 0.9),
         ),
       );
@@ -555,7 +559,7 @@ export async function sendDisplay(
         calmSince = now;
         estimator?.probeUp();
       }
-      if (ladder.update(next, now)) command(3, ladder.side);
+      if (ladder.update(mode === "quality" ? next * 1.4 : next, now)) command(3, ladder.side);
       const drop = next < target * 0.9;
       if (drop) calmSince = now;
       if (!drop && (next < target * 1.08 || now - changedAt < 500)) return;
@@ -606,6 +610,7 @@ export async function sendDisplay(
       },
       requestKey,
     );
+    frames.bitrate = target;
     const pump = async (signal: AbortSignal) => {
       const socket = await openEncoder(target, ladder.side);
       const output = socket.writable.getWriter();

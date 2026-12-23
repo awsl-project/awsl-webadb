@@ -31,6 +31,7 @@
     "@yume-chan/adb-scrcpy": "3.0.0-beta.1",
     "@yume-chan/adb-server-node-tcp": "3.0.0-beta.1",
     "@yume-chan/fetch-scrcpy-server": "3.0.0-beta.1",
+    "@yume-chan/media-codec": "3.0.0-beta.1",
     "@yume-chan/scrcpy": "3.0.0-beta.1",
     "@yume-chan/scrcpy-decoder-webcodecs": "3.0.0-beta.1",
     "class-variance-authority": "^0.7.1",

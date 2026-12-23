@@ -19,6 +19,7 @@ import {
   type FileCameraSession,
 } from "../src/lib/file-camera";
 import type { AdbConnection } from "../src/types";
+import { videoProfile } from "../shared/app-video";
 import { validTouchPacket } from "../shared/touch";
 import { createTaskQueue } from "./task-queue";
 import {
@@ -231,6 +232,15 @@ export function installAppSessions(
       if (devices.get(transportId) === pending) devices.delete(transportId);
     });
     return pending;
+  };
+  const startEncoder = async (session: Session, bitrate: number, maxSide: number) => {
+    const current = await devices.get(session.transportId);
+    if (!current || sessions.get(session.id) !== session) throw new Error("应用会话已关闭");
+    const socketName = `webadb-video-${crypto.randomUUID()}`;
+    await current.helper.request({
+      type: "startEncoder", displayId: session.displayId, maxSide, bitrate, socketName,
+    });
+    return { adb: current.adb, socketName };
   };
   const prepareVideo = async (current: Device) => {
     const token = crypto.randomUUID();
@@ -1203,6 +1213,12 @@ export function installAppSessions(
       }
       session.lastUsed = Date.now();
       if (operation === "video-server" && req.method === "POST") {
+        if (req.body?.adaptive === true) {
+          const profile = videoProfile(req.body.mode, req.body.relayed === true);
+          const { socketName } = await startEncoder(session, profile.start, profile.side);
+          res.json({ socketName });
+          return;
+        }
         const current = await devices.get(session.transportId);
         if (!current || sessions.get(session.id) !== session) throw new Error("应用会话已关闭");
         current.video ??= prepareVideo(current);
@@ -1224,19 +1240,9 @@ export function installAppSessions(
       if (operation === "rtc" && req.method === "POST") {
         const offer = offerSdp(req.body?.sdp);
         const viewer = await sendDisplay(offer, async (bitrate, maxSide) => {
-          const current = await devices.get(session.transportId);
-          if (!current || sessions.get(session.id) !== session)
-            throw new Error("应用会话已关闭");
-          const socketName = `webadb-video-${crypto.randomUUID()}`;
-          await current.helper.request({
-            type: "startEncoder",
-            displayId: session.displayId,
-            maxSide,
-            bitrate,
-            socketName,
-          });
-          return current.adb.createSocket(`localabstract:${socketName}`);
-        }, req.body?.latency);
+          const { adb, socketName } = await startEncoder(session, bitrate, maxSide);
+          return adb.createSocket(`localabstract:${socketName}`);
+        }, req.body?.latency, req.body?.mode);
         if (shuttingDown || sessions.get(session.id) !== session) {
           viewer.close();
           throw new Error("应用会话已关闭");

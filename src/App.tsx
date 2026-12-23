@@ -92,6 +92,7 @@ function shortcutPositions(keys: string[]) {
   );
 }
 
+const videoModes = { auto: "自动", speed: "速度优先", quality: "质量优先" };
 const DESKTOP_APPS_STORAGE = "webadb.desktop-apps.v2";
 const LEGACY_DESKTOP_APPS_STORAGE = "webadb.desktop-apps";
 const DESKTOP_SETTINGS_STORAGE = "webadb.desktop-settings.v1";
@@ -1095,6 +1096,31 @@ export default function App() {
           >
             <Icon aria-hidden="true" className="ui-icon" name="code" />
           </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="unstyled"
+                size="unstyled"
+                aria-label={`视频画质，当前为${videoModes[appWindow.videoMode]}`}
+                title={`视频画质，当前为${videoModes[appWindow.videoMode]}`}
+              >
+                <Icon name="tune" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" side="top" aria-label="视频画质">
+              <DropdownMenuRadioGroup
+                value={appWindow.videoMode}
+                onValueChange={(mode) => {
+                  if (mode === "auto" || mode === "speed" || mode === "quality")
+                    appWindows.patchWindow(appWindow.id, { videoMode: mode });
+                }}
+              >
+                {Object.entries(videoModes).map(([value, label]) => (
+                  <DropdownMenuRadioItem key={value} value={value}>{label}</DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button
             variant="unstyled"
             size="unstyled"

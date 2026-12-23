@@ -1,3 +1,4 @@
+import type { AppVideoMode } from "../../shared/app-video";
 import { DEFAULT_ICE_SERVERS } from "../../shared/mesh/protocol";
 import { nodeFetch } from "./node-transport";
 import { videoStats } from "./video-stats";
@@ -49,6 +50,7 @@ async function connect(
   signal: AbortSignal,
   answered?: (id?: string) => void,
   latency?: number,
+  mode?: AppVideoMode,
 ) {
   await pc.setLocalDescription(await pc.createOffer());
   if (pc.iceGatheringState !== "complete")
@@ -71,7 +73,7 @@ async function connect(
   const response = await nodeFetch(nodeId, path, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
-    body: JSON.stringify({ sdp: pc.localDescription!.sdp, latency }),
+    body: JSON.stringify({ sdp: pc.localDescription!.sdp, latency, mode }),
     signal: AbortSignal.any([signal, AbortSignal.timeout(OFFER_TIMEOUT_MS)]),
   });
   const result = (await response.json().catch(() => ({}))) as {
@@ -191,6 +193,7 @@ export class RtcViewer {
     private readonly path: string,
     private readonly canvas: HTMLCanvasElement,
     private readonly latency = 0,
+    private readonly mode: AppVideoMode = "auto",
   ) {
     window.addEventListener("pagehide", this.close);
     this.lost = untilClosed(this.pc, this.controller.signal);
@@ -229,6 +232,7 @@ export class RtcViewer {
         if (this.closed) this.leave();
       },
       this.latency,
+      this.mode,
     );
     this.watchFrames(receiver.track);
   }

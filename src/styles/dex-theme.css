@@ -96,8 +96,8 @@
 }
 
 .app-stream-navigation button {
-  /* Six buttons, five gaps; the keyboard menu takes 66px. */
-  width: min(44px, (100cqw - 86px) / 5);
+  /* Seven buttons, six gaps; the keyboard menu takes 66px. */
+  width: min(44px, (100cqw - 90px) / 6);
   padding: 0;
   min-height: 36px;
   display: grid;

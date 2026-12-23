@@ -26,6 +26,7 @@ import { formatError } from "../utils";
 import { appKey, appLabel } from "../../shared/apps";
 import type { CameraAspect } from "../../shared/camera-formats";
 import { useDeviceAudio } from "./useDeviceAudio";
+import type { AppVideoMode } from "../../shared/app-video";
 import { AppPreview } from "../lib/app-preview";
 import { TouchGesture } from "../lib/touch-gesture";
 
@@ -53,6 +54,7 @@ export interface AppWindow extends DesktopWindowState {
   revision: number;
   focusedAt: number;
   inspectorOpen?: boolean;
+  videoMode: AppVideoMode;
   /** Set from the window's own button; otherwise follows the device menu. */
   debugVideo?: boolean;
 }
@@ -237,6 +239,7 @@ export function useAppWindows(
             textInput: "",
             inputPending: false,
             ...previous,
+            videoMode: previous?.videoMode ?? "auto",
             keyboardMode: previous?.keyboardMode ?? "auto",
             textDialogOpen: !session.minimized && Boolean(previous?.textDialogOpen),
             ...(rotated ? { x, width, height } : {}),
@@ -345,7 +348,7 @@ export function useAppWindows(
       for (const [id, stream] of streams) {
         const item = visible.find(item => item.id === id);
         if (item?.revision === stream.revision && item.displayId === stream.displayId &&
-            stream.canvas === canvases.current.get(id)?.current) continue;
+            item.videoMode === stream.videoMode && stream.canvas === canvases.current.get(id)?.current) continue;
         stream.stop();
         streams.delete(id);
       }
@@ -354,7 +357,7 @@ export function useAppWindows(
         if (!canvas || pendingChanges.current.has(item.id)) continue;
         let stream = streams.get(item.id);
         if (!stream) {
-          stream = new AppPreview(canvas, item.revision, nodeId, transportId, item.displayId, item.id);
+          stream = new AppPreview(canvas, item.revision, nodeId, transportId, item.displayId, item.id, item.videoMode);
           streams.set(item.id, stream);
         }
         void stream.read().then(updated => {
