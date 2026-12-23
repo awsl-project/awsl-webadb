@@ -310,6 +310,10 @@
   flex-direction: column;
 }
 
+.connection-banner + .phone-home {
+  inset-block-start: calc(var(--phone-statusbar-height) + 56px);
+}
+
 .phone-home-scroll {
   display: flex;
   flex: 1;
