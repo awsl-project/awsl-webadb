@@ -19,7 +19,7 @@ import {
   type FileCameraSession,
 } from "../src/lib/file-camera";
 import type { AdbConnection } from "../src/types";
-import { videoProfile } from "../shared/app-video";
+import { directVideo, relayVideo } from "../shared/app-video";
 import { validTouchPacket } from "../shared/touch";
 import { createTaskQueue } from "./task-queue";
 import {
@@ -1214,8 +1214,8 @@ export function installAppSessions(
       session.lastUsed = Date.now();
       if (operation === "video-server" && req.method === "POST") {
         if (req.body?.adaptive === true) {
-          const profile = videoProfile(req.body.mode, req.body.relayed === true);
-          const { socketName } = await startEncoder(session, profile.start, profile.side);
+          const profile = req.body.relayed === true ? relayVideo : directVideo;
+          const { socketName } = await startEncoder(session, profile.start, profile.sizes[0]!.side);
           res.json({ socketName });
           return;
         }
@@ -1242,7 +1242,7 @@ export function installAppSessions(
         const viewer = await sendDisplay(offer, async (bitrate, maxSide) => {
           const { adb, socketName } = await startEncoder(session, bitrate, maxSide);
           return adb.createSocket(`localabstract:${socketName}`);
-        }, req.body?.latency, req.body?.mode);
+        }, req.body?.latency);
         if (shuttingDown || sessions.get(session.id) !== session) {
           viewer.close();
           throw new Error("应用会话已关闭");

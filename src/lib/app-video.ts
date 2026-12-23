@@ -2,7 +2,6 @@ import { AdbScrcpyClient, AdbScrcpyOptionsLatest } from "@yume-chan/adb-scrcpy";
 import { ScrcpyInstanceId, type ScrcpyVideoStreamPacket } from "@yume-chan/scrcpy";
 import { CanvasVideoFrameRenderer, WebCodecsVideoDecoder } from "@yume-chan/scrcpy-decoder-webcodecs";
 import { InspectStream } from "@yume-chan/stream-extra";
-import { videoProfile, type AppVideoMode } from "../../shared/app-video";
 import { playAdbVideo } from "./adb-video";
 import { videoServerPath } from "../../shared/sessions";
 import { getAdbClient } from "./adb-client";
@@ -13,7 +12,7 @@ import { scrcpyServerVersion, startScrcpyServer } from "./scrcpy-server";
 export async function streamAppVideo(
   nodeId: string, transportId: string, displayId: number, path: string, signal: AbortSignal,
   draw: (frame?: VideoFrame) => void, received: (bytes: number) => void,
-  changes: () => number, viewer?: RtcViewer, mode: AppVideoMode = "auto",
+  changes: () => number, viewer?: RtcViewer,
 ) {
   signal.throwIfAborted();
   if (viewer && !viewer.closed) {
@@ -29,10 +28,9 @@ export async function streamAppVideo(
     if (signal.aborted) return;
   }
   const relayed = isMeshNodeRelayed(nodeId);
-  const profile = videoProfile(mode, relayed);
   const response = await nodeFetch(nodeId, path + "/video-server", {
     method: "POST", signal, headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ adaptive: true, mode, relayed }),
+    body: JSON.stringify({ adaptive: true, relayed }),
   });
   const { socketName, token } = response.ok ? await response.json() : {};
   const cached = typeof token === "string" ? videoServerPath(token) : undefined;
@@ -44,7 +42,7 @@ export async function streamAppVideo(
     check();
     if (socketName) {
       try {
-        await playAdbVideo(adb, socketName, profile, signal, draw, received);
+        await playAdbVideo(adb, socketName, relayed, signal, draw, received);
         return;
       } catch (error) {
         if (signal.aborted) return;
@@ -54,8 +52,8 @@ export async function streamAppVideo(
     const options = new AdbScrcpyOptionsLatest({
       displayId, scid: ScrcpyInstanceId.random(),
       video: true, videoCodec: "h264", maxFps: relayed ? 24 : 0,
-      maxSize: relayed ? profile.side : { speed: 854, auto: 1080, quality: 1920 }[mode],
-      videoBitRate: !relayed && mode === "auto" ? 8_000_000 : profile.start,
+      maxSize: relayed ? 720 : 1080,
+      videoBitRate: relayed ? 550_000 : 8_000_000,
       audio: false, control: false, powerOn: false, sendDeviceMeta: false,
       tunnelForward: true, cleanup: !cached,
     }, { version: scrcpyServerVersion });

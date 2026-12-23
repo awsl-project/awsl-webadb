@@ -1,9 +1,10 @@
 import { H264 } from "@yume-chan/media-codec";
 import { BufferedReadableStream } from "@yume-chan/stream-extra";
+import { directVideo, relayVideo, SizeLadder } from "../../shared/app-video";
 import type { AdbConnection } from "../types";
 
 export async function playAdbVideo(
-  adb: AdbConnection, socketName: string, profile: { start: number; max: number },
+  adb: AdbConnection, socketName: string, relayed: boolean,
   signal: AbortSignal, draw: (frame: VideoFrame) => void, received: (bytes: number) => void,
 ) {
   if (!/^webadb-video-[a-f0-9-]{36}$/.test(socketName)) throw new Error("视频服务标识无效");
@@ -25,6 +26,14 @@ export async function playAdbVideo(
       },
       error: stop,
     });
+    const command = (kind: 1 | 3, value: number) => {
+      const packet = new Uint8Array(5);
+      packet[0] = kind;
+      new DataView(packet.buffer).setInt32(1, value);
+      return writer.write(packet);
+    };
+    const profile = relayed ? relayVideo : directVideo;
+    const ladder = new SizeLadder(profile.sizes);
     let bitrate = profile.start;
     let sample: { time: number; pts: number } | undefined;
     let stableSince = performance.now();
@@ -39,10 +48,9 @@ export async function playAdbVideo(
       const data = await stream.readExactly(length);
       signal.throwIfAborted();
       received(length);
-      if (decoder.state === "unconfigured") {
-        if (!key) continue;
+      if (key) {
         decoder.configure({ codec: H264.toCodecString(H264.parseConfiguration(data)), optimizeForLatency: true });
-      }
+      } else if (decoder.state === "unconfigured") continue;
       decoder.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp, data }));
 
       const time = performance.now();
@@ -58,18 +66,22 @@ export async function playAdbVideo(
         backlog = 0;
         next = Math.max(300_000, Math.round(bitrate * 0.65));
         stableSince = time;
-      } else if (backlog > 50 || Math.abs(delay) > 50) {
+      } else if (Math.abs(delay) > 50) {
         stableSince = time;
       } else if (time - stableSince >= 3000) {
         next = Math.min(profile.max, Math.round(bitrate * 1.2));
         stableSince = time;
       }
-      if (next === bitrate) continue;
-      const command = new Uint8Array(5);
-      command[0] = 1;
-      new DataView(command.buffer).setInt32(1, next);
-      await writer.write(command);
-      bitrate = next;
+      if (next !== bitrate) {
+        await command(1, next);
+        bitrate = next;
+      }
+      if (ladder.update(bitrate, time)) {
+        await command(3, ladder.side);
+        sample = undefined;
+        backlog = 0;
+        stableSince = time;
+      }
     }
   } finally {
     signal.removeEventListener("abort", stop);
