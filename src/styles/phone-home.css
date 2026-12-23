@@ -793,10 +793,6 @@
   overflow: hidden;
 }
 
-.app-shell .connection-banner {
-  top: calc(var(--phone-statusbar-height) + 8px);
-}
-
 @media (max-width: 640px) {
   .phone-statusbar {
     grid-template-columns: auto minmax(0, 1fr);

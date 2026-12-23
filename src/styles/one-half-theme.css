@@ -373,40 +373,6 @@ textarea:focus-visible {
   background: var(--primary-soft);
 }
 
-.toast-card {
-  color: var(--oh-text);
-  border-color: var(--oh-line-strong);
-  background: var(--oh-overlay);
-  box-shadow: 0 18px 48px var(--oh-shadow);
-  backdrop-filter: blur(24px);
-}
-
-.toast-card.success {
-  border-color: color-mix(in srgb, var(--oh-green) 48%, var(--oh-line));
-  background: color-mix(in srgb, var(--oh-overlay) 92%, var(--oh-green));
-}
-
-.toast-card.error {
-  border-color: color-mix(in srgb, var(--oh-red) 48%, var(--oh-line));
-  background: color-mix(in srgb, var(--oh-overlay) 92%, var(--oh-red));
-}
-
-.toast-close {
-  color: var(--oh-text);
-}
-
-.toast-close:hover:not(:disabled) {
-  background: var(--oh-hover);
-}
-
-.toast-card.success .toast-tone-icon {
-  color: var(--oh-green);
-}
-
-.toast-card.error .toast-tone-icon {
-  color: var(--oh-red);
-}
-
 @media (max-width: 900px) {
   .mobile-shell .desktop-window,
   .mobile-shell .desktop-window.active {

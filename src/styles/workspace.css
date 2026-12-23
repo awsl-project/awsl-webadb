@@ -1,30 +1,50 @@
-.connection-banner {
-  position: absolute;
-  z-index: 8;
-  top: 64px;
+.connection-banner,
+.update-notice {
   left: 50%;
   transform: translateX(-50%);
+  width: max-content;
   max-width: calc(100% - 32px);
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 14px;
-  border: 1px solid var(--oh-line);
-  border-radius: 10px;
-  color: var(--oh-amber);
+  gap: 6px;
+  padding: 6px 8px 6px 18px;
+  border-radius: 20px;
+  color: var(--oh-text);
   background: var(--oh-panel);
-  box-shadow: 0 4px 12px var(--oh-shadow);
-  font-size: 12px;
+  box-shadow: 0 2px 6px #0002, 0 6px 18px #0001;
+  font-size: 14px;
+  line-height: 20px;
 }
-.connection-banner button {
-  white-space: nowrap;
-  padding: 4px 8px;
-  min-height: 28px;
-  font-size: 12px;
+.connection-banner {
+  position: absolute;
+  top: calc(var(--phone-statusbar-height) + 8px);
+  z-index: 8;
 }
 .connection-banner[data-relogin] {
   z-index: 13000;
 }
+.update-notice {
+  position: fixed;
+  bottom: calc(var(--phone-dock-clearance) + 8px);
+  z-index: 25000;
+}
+.connection-banner :is(button, a),
+.update-notice button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding-inline: 10px;
+  min-height: 40px;
+  font-weight: 500;
+  color: var(--oh-accent-text);
+  border-radius: 24px;
+}
+.connection-banner .notice-close,
+.update-notice button:last-child { color: var(--oh-muted); }
+.connection-banner :is(button, a):hover,
+.update-notice button:hover { background: var(--oh-hover); }
 .feature-empty {
   flex: 1;
   min-height: 180px;
@@ -366,32 +386,6 @@ button:disabled {
   .utility-page.files-page {
     padding: 8px 10px 0;
   }
-  .connection-banner {
-    top: 64px;
-    width: max-content;
-    font-size: 11px;
-  }
-}
-.update-notice {
-  position: fixed;
-  right: 20px;
-  bottom: max(16px, env(safe-area-inset-bottom));
-  z-index: 25000;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  border: 1px solid var(--oh-line);
-  border-radius: 10px;
-  color: var(--oh-text);
-  background: var(--oh-panel);
-  box-shadow: var(--oh-window-shadow);
-  font-size: 12px;
-}
-.update-notice button {
-  font-size: 11px;
-  min-height: 28px;
-  padding: 5px 8px;
 }
 .app-stream-layout {
   position: relative;
