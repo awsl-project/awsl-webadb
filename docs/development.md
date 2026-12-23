@@ -31,6 +31,31 @@ WebADB 创建的虚拟屏在支持 `setDisplayCutout()` 的 ROM 上统一声明 
 
 可配置 `PORT`、`HOST`、`ADB_SERVER_HOST`、`ADB_SERVER_PORT`、`STATIC_DIR` 与 `ALLOWED_ORIGINS`。默认仅监听本机；需要可信局域网访问时显式设置 `HOST=0.0.0.0`。局域网使用本机 IP 或主机名访问；自定义域名和生产反向代理请配置允许的完整来源，例如 `ALLOWED_ORIGINS=https://webadb.example.com`；多个来源用逗号分隔。本服务提供完整 ADB 控制能力，远程访问应使用具备身份验证的 HTTPS 代理。
 
+## MCP
+
+`serve` 和源码后端在同一端口提供 [Streamable HTTP](https://modelcontextprotocol.io/specification/latest/basic/transports) 入口 `/mcp`。默认 URL 为 `http://127.0.0.1:3000/mcp`。协议请求无状态，Android 应用会话由 WebADB 维护，可跨客户端复用。服务端兼容带 `initialize` 的客户端和使用 `server/discover` 的客户端。
+
+[Codex 客户端](https://developers.openai.com/codex/mcp/)可在 `~/.codex/config.toml` 中添加以下内容。
+
+```toml
+[mcp_servers.webadb]
+url = "http://127.0.0.1:3000/mcp"
+```
+
+远程访问时换为 HTTPS 地址，并在同一节设置 `bearer_token_env_var = "WEBADB_MCP_TOKEN"`。在服务端和客户端环境中分别设置相同的随机令牌，避免把密钥写进 URL。Docker 可用 `-e WEBADB_MCP_TOKEN` 传入。代理应转发 Authorization、MCP 请求头及流式响应，公开域名需加入 `ALLOWED_ORIGINS`。即使令牌正确，Host 和 Origin 也必须通过校验。令牌只对 MCP 生效，建议代理只公开 `/mcp` 或为其他接口另设认证。
+
+| 操作 | 调用方式 |
+| --- | --- |
+| 选择设备 | `devices` 取得字符串 `transportId`，单设备可省略。默认本机，可向 `nodes` 传 `includeMesh: true` 查询 Mesh，后续调用传相同的 `hostNode` |
+| 打开应用 | `users` 和 `apps` 可查分身与包名。`open` 接收 `{"packageName":"com.android.settings","userId":0}`，返回 `id` |
+| 读取页面 | 将 `id` 作为 `session` 调用 `screenshot`、`xml`、`elements` 或 `wait`。也支持唯一前缀、包名和 `@last`。手机主屏截图使用 `screen_capture` |
+| 操作窗口 | `click` 使用 `nodeId`、`text`、`resourceId` 或 `description` 之一。`text`、`insert` 用 `value` 传入内容。`tap`、`long_press` 和 `swipe` 按截图像素定位 |
+| 批量操作 | `batch` 接收 `{"session":"@last","steps":[{"type":"wait","text":"搜索"},{"type":"screenshot"}]}`。时长单位为毫秒，失败即停止，已完成的操作保留 |
+| 文件与相机 | `push`、`pull` 的 `path` 是 Android 路径。`push` 与 `camera_file` 传 `base64`，单文件解码后上限 11 MiB。较大媒体用 `camera_start` 传直链和 `kind`。推流持续到 `camera_stop` |
+| 只读诊断 | `health`、`doctor`、`node_version`、`adb_status`、`mesh_status` 和 `p2p_debug`。MCP 仅使用已有主机和网络配置，不提供主机软件管理、节点增删或 Mesh 配对审批 |
+
+完整参数由 `tools/list` 提供。客户端也可读取 `webadb://devices`、`webadb://sessions`、`webadb://nodes`，或使用 `inspect_app` 提示词检查窗口。
+
 ## 构建独立程序
 
 默认使用 Bun 1.5.0 的 AOT 编译器为当前系统和 CPU 架构生成机器码。`build:cli` 保留为 `build:binary` 的别名。
@@ -70,6 +95,7 @@ CI 运行 `bun test` 和 `bun test --aot`。发布时先构建一次前端，再
 | `STATIC_DIR` | 覆盖内置网页资源目录 |
 | `WEBADB_DATA_DIR` | 默认 `~/.local/share/awsl-webadb` |
 | `ALLOWED_ORIGINS` | 允许的完整网页来源，多个以逗号分隔 |
+| `WEBADB_MCP_TOKEN` | MCP 专用 Bearer 令牌。留空仅允许本机直连 |
 | `WEBADB_URL` | CLI 服务地址，默认 `http://127.0.0.1:3000` |
 
 名称和图标按设备、Android 用户、包名、语言缓存 7 天，命中时直接使用；首页按需读取图标，全部应用按需加载其他名称和图标。收藏按设备永久保存，首次使用会迁移浏览器旧收藏；其他浏览器在打开或重新聚焦时读取服务端收藏。`metadata/` 可删除，`favorites/` 不设有效期。可通过 `serve --data-dir PATH` 覆盖目录。

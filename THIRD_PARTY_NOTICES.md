@@ -2,6 +2,11 @@
 
 本项目参考并使用以下开源项目的公开能力：
 
+## MCP
+
+- [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) 的 `@modelcontextprotocol/server`、`@modelcontextprotocol/core` 和 `@modelcontextprotocol/node`，Apache-2.0 与 MIT，见 `public/licenses/mcp.txt`。
+- [Zod](https://github.com/colinhacks/zod)，MIT，见 `public/licenses/zod.txt`。
+
 ## Tango ADB / ya-webadb
 
 - 项目地址: https://github.com/yume-chan/ya-webadb

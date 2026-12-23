@@ -14,6 +14,7 @@ import { fetchSessionExport } from "../shared/session-export";
 import { cameraFormat } from "../shared/camera-formats";
 import { LOCAL_NODE_ID, NODE_UPDATE_TIMEOUT_MS, nodeApiPath } from "../shared/nodes";
 import {
+  KEY_MAP,
   filterElements,
   formatTable,
   parseCliArgs,
@@ -32,6 +33,7 @@ const usage = `awsl-webadb ${version} — 同一个程序作为服务端或客�
   awsl-webadb serve [--host 127.0.0.1] [--port 3000]
     [--adb-host 127.0.0.1] [--adb-port 5037]
     [--static-dir PATH] [--ffmpeg PATH] [--data-dir PATH]
+    MCP Streamable HTTP: /mcp（远程访问需设置 WEBADB_MCP_TOKEN）
   awsl-webadb relay [--host HOST] [--port PORT] [--static-dir PATH]
   awsl-webadb nodes [-f table]               列出物理机和通道状态
   awsl-webadb join INVITE | join RELAY_URL --code CODE
@@ -354,20 +356,6 @@ async function resolveSessionId(input: string | undefined): Promise<string> {
   const sessions = (await (await request("")).json()) as SessionSummary[];
   return resolveSessionTarget(input, sessions);
 }
-
-const KEY_MAP: Record<string, number> = {
-  BACK: 4,
-  HOME: 3,
-  ENTER: 66,
-  TAB: 61,
-  ESC: 111,
-  DELETE: 67,
-  RECENTS: 187,
-  VOLUME_UP: 24,
-  VOLUME_DOWN: 25,
-  POWER: 26,
-  SPACE: 62,
-};
 
 function parseKeyCode(value: string | undefined) {
   return (

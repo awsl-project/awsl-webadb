@@ -207,3 +207,17 @@ export function formatTable(
   );
   return [headLine, sepLine, ...bodyLines].join("\n");
 }
+
+export const KEY_MAP: Record<string, number> = {
+  BACK: 4,
+  HOME: 3,
+  ENTER: 66,
+  TAB: 61,
+  ESC: 111,
+  DELETE: 67,
+  RECENTS: 187,
+  VOLUME_UP: 24,
+  VOLUME_DOWN: 25,
+  POWER: 26,
+  SPACE: 62,
+};

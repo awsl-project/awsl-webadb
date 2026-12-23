@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import express from "express";
+import { installMcp } from "../server/mcp";
+import { createOriginGuard } from "../server/request-origin";
 import { installAppSessions } from "../server/app-sessions";
 import type { AdbServerClient } from "@yume-chan/adb";
 import type { CameraUrlSource } from "../server/camera-source";
@@ -193,6 +195,7 @@ async function fixture(
     await new Promise<void>((resolve) => server.close(() => resolve()));
   };
   return {
+    app,
     request,
     state,
     camera,
@@ -821,6 +824,63 @@ test("browser webcam H.264 batches reach the helper in order and ask for key fra
     });
     expect(broken.status).toBe(400);
   } finally {
+    await f.cleanup();
+  }
+});
+
+test("MCP authenticates requests and controls the same windows as HTTP", async () => {
+  const f = await fixture();
+  const guard = createOriginGuard("127.0.0.1", Number(new URL(f.url).port), new Set());
+  const close = installMcp(f.app, f.url, guard, "test-token");
+  const endpoint = f.url + "/mcp";
+  const authorization = "Bearer test-token";
+  async function rpc(method: string, params: object) {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { authorization, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    return JSON.parse(body.match(/^data: (.+)$/m)?.[1] ?? body).result;
+  }
+  const call = (name: string, args: object) => rpc("tools/call", { name, arguments: args });
+  try {
+    expect((await fetch(endpoint)).status).toBe(401);
+    expect((await fetch(endpoint, { headers: { authorization, origin: "https://untrusted.example" } })).status).toBe(403);
+    const names = (await rpc("tools/list", {})).tools.map((tool: { name: string }) => tool.name);
+    for (const name of [
+      "add_node", "remove_node", "update_node", "join", "approve", "reject",
+      "adb_install", "adb_start", "adb_upgrade", "adb_uninstall",
+    ]) expect(names).not.toContain(name);
+    const app = { packageName: "com.example.app", transportId: "1" };
+    const { id, displayId } = (await call("open", app)).structuredContent;
+    const device = { transportId: app.transportId };
+    const stream = await call("camera_start", {
+      ...device,
+      url: "https://example.com/live.m3u8",
+      kind: "stream",
+      aspect: "3:4",
+    });
+    expect(stream.structuredContent.enabled).toBe(true);
+    expect((await f.open("1")).id).toBe(id);
+    expect((await call("xml", { session: "@last" })).content[0].text).toContain(`display="${displayId}"`);
+    const batch = await call("batch", {
+      session: id.slice(0, 8),
+      steps: [{ type: "tap", x: 10, y: 12 }, { type: "key", key: "BACK" }, { type: "screenshot" }],
+    });
+    expect(batch.content[1]).toMatchObject({ type: "image", mimeType: "image/jpeg", data: "/9j/2Q==" });
+    expect(f.touches).toHaveLength(2);
+    expect(f.requests).toContainEqual(expect.objectContaining({ type: "key", keyCode: 4, displayId }));
+    expect((await call("click", { session: id })).isError).toBe(true);
+    expect((await call("camera_pause", device)).structuredContent.paused).toBe(true);
+    expect((await call("camera_resume", device)).structuredContent.paused).toBe(false);
+    await call("close", { session: app.packageName });
+    expect((await call("camera_status", device)).structuredContent.enabled).toBe(true);
+    expect((await call("camera_stop", device)).structuredContent.ok).toBe(true);
+    expect((await f.state()).sessions).toEqual([]);
+  } finally {
+    await close();
     await f.cleanup();
   }
 });

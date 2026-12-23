@@ -2,9 +2,9 @@
 
 **[English](README.en.md) · [简体中文](README.md)**
 
-[CLI app control](#control-apps-from-the-cli) · [CLI streaming](#stream-to-the-camera-from-the-cli) · [Install](#install-and-run) · [Features](#features)
+[MCP](#mcp) · [CLI app control](#control-apps-from-the-cli) · [CLI streaming](#stream-to-the-camera-from-the-cli) · [Install](#install-and-run) · [Features](#features)
 
-Control Android apps from your browser or CLI, and feed images, videos or live streams into their virtual cameras. **One binary serves as both server and client. No root required.**
+Control Android apps from your browser, MCP client or CLI, and feed images, videos or live streams into their virtual cameras. **One binary serves as both server and client. No root required.**
 
 ![WebADB desktop home](docs/images/desktop.webp)
 
@@ -21,6 +21,22 @@ Control Android apps from your browser or CLI, and feed images, videos or live s
 </table>
 
 </details>
+
+## MCP
+
+Start the WebADB server and add `http://127.0.0.1:3000/mcp` to a **Streamable HTTP** MCP client. The client needs no WebADB CLI, ADB installation or local subprocess. Clients using `mcpServers` can use this configuration.
+
+```json
+{
+  "mcpServers": {
+    "webadb": { "type": "http", "url": "http://127.0.0.1:3000/mcp" }
+  }
+}
+```
+
+Try asking “List devices, open Settings, take a screenshot and describe the available options.” Use `devices` to get a `transportId`, then pass the `id` returned by `open` as `session` to `elements`, `screenshot` or `click`. Sessions and cameras are shared with the web interface. Screenshots return images. File uploads and downloads use Base64 with an 11 MiB decoded limit.
+
+**Access** is local by default. For remote clients, proxies or host access to a container, set `WEBADB_MCP_TOKEN` on the server and send `Authorization: Bearer <token>` from every client, including local ones. This protects only `/mcp`. Host and network tools are limited to queries and diagnostics. Only authorize trusted clients since device tools can run Android shell commands and overwrite files. Use HTTPS and protect the other WebADB endpoints for remote access.
 
 ## Control apps from the CLI
 
