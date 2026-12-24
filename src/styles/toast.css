@@ -4,6 +4,7 @@
   bottom: calc(var(--phone-dock-clearance) + 8px);
   z-index: 2147483647;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
   padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
   pointer-events: none;

@@ -12,7 +12,7 @@ export function useToast() {
     const next = { id: ++idRef.current, message, tone: getToastTone(message) };
     setQueue(current => {
       if (current.some(item => item.message === message)) return current;
-      return [...current.slice(-3), next];
+      return current.length < 4 ? [...current, next] : [current[0], ...current.slice(-2), next];
     });
   }, []);
 

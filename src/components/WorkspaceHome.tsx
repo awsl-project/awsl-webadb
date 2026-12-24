@@ -139,15 +139,15 @@ export const WorkspaceHome = memo(function WorkspaceHome({
     const q = searchQuery.trim().toLocaleLowerCase();
     if (!q) return [];
     const source = allApps.length ? allApps : apps;
+    const rank = (app: LauncherApp) => {
+      if ("tool" in app && app.tool === "settings" && "设置".startsWith(q)) return -1;
+      return launcherName(app).toLocaleLowerCase().startsWith(q) ? 0 : 1;
+    };
     return source
       .filter((app) =>
         `${launcherLabel(app)} ${launcherDetail(app)}`.toLocaleLowerCase().includes(q),
       )
-      .sort((a, b) => {
-        const aStarts = launcherName(a).toLocaleLowerCase().startsWith(q) ? 0 : 1;
-        const bStarts = launcherName(b).toLocaleLowerCase().startsWith(q) ? 0 : 1;
-        return aStarts - bStarts || a.name.localeCompare(b.name, "zh-CN");
-      })
+      .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "zh-CN"))
       .slice(0, 8);
   }, [searchQuery, allApps, apps]);
 
