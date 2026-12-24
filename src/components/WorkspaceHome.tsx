@@ -1,7 +1,9 @@
 import {
+  type CSSProperties,
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -11,8 +13,6 @@ import { LauncherIcon, launcherKey, launcherLabel, launcherName, launcherDetail,
 import type { PanelView } from "../types";
 import { Loading } from "./ui/loading";
 import { Button } from "./ui/button";
-
-const PAGE_SIZE = 12;
 
 interface Props {
   apps: LauncherApp[];
@@ -94,12 +94,40 @@ export const WorkspaceHome = memo(function WorkspaceHome({
     onLaunch(app);
   };
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const pagerRef = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState(0);
-  const pageCount = Math.max(1, Math.ceil(apps.length / PAGE_SIZE));
+  const [{ columns, rows, side }, setGrid] = useState({ columns: 4, rows: 6, side: false });
+  const pageSize = columns * rows;
+  const firstPageSize = side ? (columns - 2) * rows : columns * (rows - 2);
+  const pageCount = 1 + Math.ceil(Math.max(0, apps.length - firstPageSize) / pageSize);
   const currentPage = Math.min(page, pageCount - 1);
-  const pageApps = apps.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
   const swipe = useRef<{ x: number; y: number; atBottom: boolean } | null>(null);
   const longPressTimer = useRef<number | null>(null);
+
+  const scrollToPage = useCallback((index: number, behavior: ScrollBehavior = "auto") => {
+    const pager = pagerRef.current;
+    if (pager) pager.scrollTo({ left: index * pager.clientWidth, behavior });
+  }, []);
+
+  useLayoutEffect(() => {
+    const first = pagerRef.current?.firstElementChild;
+    if (!first) return;
+    const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => {
+      if (!width || !height) return;
+      const side = width >= 460 && window.matchMedia("(orientation: landscape)").matches;
+      const columns = Math.max(3, Math.min(side ? 6 : 4, Math.floor(width / 70)));
+      const rows = Math.max(side ? 2 : 3, Math.min(side ? 4 : 6, Math.floor(height / 66)));
+      setGrid({ columns, rows, side });
+    });
+    observer.observe(first);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const alignPage = () => scrollToPage(currentPage, "instant");
+    window.addEventListener("resize", alignPage);
+    return () => window.removeEventListener("resize", alignPage);
+  }, [currentPage, scrollToPage]);
 
   const size = {
     compact: "size-12",
@@ -111,15 +139,15 @@ export const WorkspaceHome = memo(function WorkspaceHome({
     const q = searchQuery.trim().toLocaleLowerCase();
     if (!q) return [];
     const source = allApps.length ? allApps : apps;
+    const rank = (app: LauncherApp) => {
+      if ("tool" in app && app.tool === "settings" && "设置".startsWith(q)) return -1;
+      return launcherName(app).toLocaleLowerCase().startsWith(q) ? 0 : 1;
+    };
     return source
       .filter((app) =>
         `${launcherLabel(app)} ${launcherDetail(app)}`.toLocaleLowerCase().includes(q),
       )
-      .sort((a, b) => {
-        const aStarts = launcherName(a).toLocaleLowerCase().startsWith(q) ? 0 : 1;
-        const bStarts = launcherName(b).toLocaleLowerCase().startsWith(q) ? 0 : 1;
-        return aStarts - bStarts || a.name.localeCompare(b.name, "zh-CN");
-      })
+      .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "zh-CN"))
       .slice(0, 8);
   }, [searchQuery, allApps, apps]);
 
@@ -134,6 +162,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
 
   useEffect(() => {
     if (searchFocused) {
+      searchInputRef.current?.focus();
       document.getElementById(`home-result-${activeIndex}`)?.scrollIntoView({ block: "nearest" });
     }
   }, [activeIndex, searchFocused]);
@@ -157,12 +186,15 @@ export const WorkspaceHome = memo(function WorkspaceHome({
         (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey))
       ) {
         event.preventDefault();
-        searchInputRef.current?.focus();
+        scrollToPage(0, "instant");
+        setPage(0);
+        setSearchFocused(true);
+        searchInputRef.current.focus();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editMode, setEditMode]);
+  }, [editMode, setEditMode, scrollToPage]);
 
   useEffect(() => {
     if (!searchFocused) return;
@@ -211,45 +243,28 @@ export const WorkspaceHome = memo(function WorkspaceHome({
 
   useEffect(() => clearLongPress, [clearLongPress]);
 
-  return (
-    <section
-      className="phone-home-scroll"
-      aria-label="手机桌面"
-      onTouchStart={event => {
-        const el = event.currentTarget;
-        const touch = event.touches[0];
-        swipe.current = !searchFocused && event.touches.length === 1 ? {
-          x: touch.clientX,
-          y: touch.clientY,
-          atBottom: el.scrollTop + el.clientHeight >= el.scrollHeight - 1,
-        } : null;
-      }}
-      onTouchMove={event => {
-        const start = swipe.current;
-        if (!start) return;
-        const touch = event.touches[0];
-        if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) clearLongPress();
-      }}
-      onTouchEnd={event => {
-        const start = swipe.current;
-        swipe.current = null;
-        if (!start) return;
-        const dx = start.x - event.changedTouches[0].clientX;
-        const dy = start.y - event.changedTouches[0].clientY;
-        if (Math.abs(dx) > Math.max(52, Math.abs(dy))) {
-          setPage(Math.max(0, Math.min(pageCount - 1, currentPage + Math.sign(dx))));
-        } else if (!editMode && start.atBottom && dy > Math.max(72, Math.abs(dx))) {
-          onOpen("apps");
-        }
-      }}
-      onClick={(event) => {
-        if (editMode && event.target === event.currentTarget) {
-          setEditMode(false);
-        }
-      }}
-    >
-      <div className="phone-home-stage">
-        <HomeClockWidget />
+  const editControls = editMode ? (
+    <div className="home-app-heading">
+      <span role="status">
+        {moveFrom ? "点选目标位置，再点原图标取消" : "点选或拖动排序，点减号移除"}
+      </span>
+      <button type="button" onClick={onAddApp} aria-label="添加应用到桌面" title="添加应用">
+        <Plus size={18} />
+      </button>
+      <button
+        type="button"
+        className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground"
+        onClick={() => setEditMode(false)}
+      >
+        <Check className="size-3.5" aria-hidden="true" />
+        完成
+      </button>
+    </div>
+  ) : null;
+
+  const widgets = (
+      <div className="phone-home-widgets">
+        {editControls ?? <HomeClockWidget />}
 
         <div
           ref={searchBoxRef}
@@ -394,29 +409,56 @@ export const WorkspaceHome = memo(function WorkspaceHome({
             </div>
           ) : null}
         </div>
+      </div>
+  );
 
+  const renderPage = (index: number, pageApps: LauncherApp[]) => (
+    <div
+      key={index}
+      className="phone-home-page"
+      inert={index !== currentPage}
+      aria-hidden={index !== currentPage}
+      onTouchStart={event => {
+        const el = event.currentTarget;
+        const touch = event.touches[0];
+        swipe.current = !searchFocused && event.touches.length === 1 ? {
+          x: touch.clientX,
+          y: touch.clientY,
+          atBottom: el.scrollTop + el.clientHeight >= el.scrollHeight - 1,
+        } : null;
+      }}
+      onTouchMove={event => {
+        const start = swipe.current;
+        if (!start) return;
+        const touch = event.touches[0];
+        if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) clearLongPress();
+      }}
+      onTouchEnd={event => {
+        const start = swipe.current;
+        swipe.current = null;
+        if (!start) return;
+        const dx = start.x - event.changedTouches[0].clientX;
+        const dy = start.y - event.changedTouches[0].clientY;
+        if (!editMode && start.atBottom && dy > Math.max(72, Math.abs(dx))) {
+          onOpen("apps");
+        }
+      }}
+      onTouchCancel={() => { swipe.current = null; }}
+      onClick={(event) => {
+        if (!editMode || !(event.target instanceof Element)) return;
+        if (event.target.matches(".phone-home-page, .phone-home-stage, .phone-app-grid")) setEditMode(false);
+      }}
+    >
+      <div
+        className="phone-home-stage"
+        data-side={side}
+        style={{ "--columns": columns, "--rows": rows } as CSSProperties}
+      >
+        {index === 0 && widgets}
         <section aria-label="桌面应用" className="phone-app-section">
-          {editMode ? (
-            <div className="home-app-heading">
-              <span role="status">
-                {moveFrom ? "点选目标位置，再点原图标取消" : "点选或拖动排序，点减号移除"}
-              </span>
-              <button type="button" onClick={onAddApp} aria-label="添加应用到桌面" title="添加应用">
-                <Plus size={18} />
-              </button>
-              <button
-                type="button"
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground"
-                onClick={() => setEditMode(false)}
-              >
-                <Check className="size-3.5" aria-hidden="true" />
-                完成
-              </button>
-            </div>
-          ) : null}
-
+          {index !== 0 && editControls}
           {apps.length ? (
-            <div className="phone-app-grid" key={currentPage} data-paged={pageCount > 1}>
+            <div className="phone-app-grid">
               {pageApps.map((app) => {
                 const key = launcherKey(app);
                 const isRunning = runningPackages.has(key);
@@ -525,21 +567,43 @@ export const WorkspaceHome = memo(function WorkspaceHome({
               </Button>
             </div>
           )}
-          {pageCount > 1 && (
-            <nav className="home-pages" aria-label="桌面分页">
-              {Array.from({ length: pageCount }, (_, index) => (
-                <button
-                  key={index}
-                  type="button"
-                  aria-label={`第 ${index + 1} 页`}
-                  aria-current={index === currentPage ? "page" : undefined}
-                  onClick={() => setPage(index)}
-                />
-              ))}
-            </nav>
-          )}
         </section>
       </div>
+    </div>
+  );
+
+  return (
+    <section className="phone-home" aria-label="手机桌面">
+      <div
+        className="phone-home-scroll"
+        ref={pagerRef}
+        onScroll={({ currentTarget }) => {
+          if (!currentTarget.clientWidth) return;
+          const next = Math.round(currentTarget.scrollLeft / currentTarget.clientWidth);
+          if (next === page || next < 0 || next >= pageCount) return;
+          setSearchFocused(false);
+          setPage(next);
+        }}
+      >
+        {renderPage(0, apps.slice(0, firstPageSize))}
+        {Array.from({ length: pageCount - 1 }, (_, index) => {
+          const start = firstPageSize + index * pageSize;
+          return renderPage(index + 1, apps.slice(start, start + pageSize));
+        })}
+      </div>
+      {pageCount > 1 && (
+        <nav className="home-pages" aria-label="桌面分页">
+          {Array.from({ length: pageCount }, (_, index) => (
+            <button
+              key={index}
+              type="button"
+              aria-label={`第 ${index + 1} 页`}
+              aria-current={index === currentPage ? "page" : undefined}
+              onClick={() => scrollToPage(index)}
+            />
+          ))}
+        </nav>
+      )}
     </section>
   );
 });

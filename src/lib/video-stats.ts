@@ -8,6 +8,7 @@ export interface VideoStats {
   transport?: "WebRTC" | "ADB";
   tiles?: number;
   rendered?: () => number;
+  video?: HTMLVideoElement;
 }
 
 export function formatRate(bytesPerSecond: number) {

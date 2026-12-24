@@ -298,7 +298,7 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
             <div className="flex items-center justify-between gap-3 px-1">
               <div>
                 <div className="text-sm font-medium">视频调试信息</div>
-                <div className="text-xs opacity-75">各窗口的延迟、接收速率和帧率</div>
+                <div className="text-xs opacity-75">各窗口的分辨率、延迟、接收速率和帧率</div>
               </div>
               <SettingSwitch label="视频调试信息" checked={debugVideo} onChange={onDebugVideo} />
             </div>

@@ -1,66 +1,53 @@
 .toast-layer {
   position: fixed;
-  bottom: max(18px, env(safe-area-inset-bottom));
-  right: 18px;
+  inset-inline: 0;
+  bottom: calc(var(--phone-dock-clearance) + 8px);
   z-index: 2147483647;
   display: grid;
-  justify-items: end;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right));
   pointer-events: none;
+}
+
+body:has(.choice-menu) :is(.toast-layer, .update-notice) {
+  z-index: 12950;
+}
+
+@media (min-height: 501px) {
+  body:has(.home-pages) .toast-layer {
+    bottom: calc(var(--phone-dock-clearance) + 44px);
+  }
+}
+
+body:has(.update-notice) .toast-layer {
+  bottom: calc(var(--phone-dock-clearance) + 72px);
 }
 
 .toast-card {
-  font-size: 13px;
-  max-width: min(560px, calc(100vw - 24px));
-  min-height: 48px;
-  padding: 0 12px 0 14px;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  border-radius: 12px;
-  background: rgba(12, 20, 31, 0.74);
-  color: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(10px);
-  box-shadow: var(--shadow-2);
-  pointer-events: none;
-}
-
-.toast-card.success {
-  background: rgba(18, 74, 54, 0.9);
-}
-
-.toast-card.error {
-  background: rgba(133, 38, 28, 0.92);
-}
-
-.toast-card > span:last-of-type {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.toast-card > .toast-tone-icon {
-  flex: 0 0 auto;
-}
-
-.toast-close {
   pointer-events: auto;
-  width: 32px;
-  min-width: 32px;
-  height: 32px;
-  min-height: 32px;
-  padding: 0;
-  margin-left: auto;
-  border-radius: 10px;
-  color: rgba(255, 255, 255, 0.92);
-  flex: 0 0 32px;
+  max-width: min(100%, 420px);
+  min-width: 0;
+  min-height: 44px;
+  padding: 12px 20px;
+  border-radius: 32px;
+  background: var(--oh-text);
+  color: var(--oh-bg);
+  box-shadow: 0 2px 6px #0002, 0 6px 18px #0001;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: start;
+  animation: toast-enter 180ms ease-out;
 }
 
-.toast-close:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.14);
+.toast-card span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
-.toast-close .ui-icon {
-  font-size: 18px;
+@keyframes toast-enter {
+  from { opacity: 0; transform: translateY(6px) scale(.96); }
 }

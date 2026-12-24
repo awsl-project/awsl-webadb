@@ -1,4 +1,4 @@
-import { appKey, appLabel } from "../shared/apps";
+import { appKey, appLabel, MAX_DESKTOP_APPS } from "../shared/apps";
 import { DevicePrompt } from "./components/DevicePrompt";
 import { LakeWallpaper } from "./components/LakeWallpaper";
 import { Icon } from "@/components/Icon";
@@ -94,7 +94,6 @@ function shortcutPositions(keys: string[]) {
 
 const DESKTOP_APPS_STORAGE = "webadb.desktop-apps.v2";
 const LEGACY_DESKTOP_APPS_STORAGE = "webadb.desktop-apps";
-const MAX_DESKTOP_APPS = 12;
 const DESKTOP_SETTINGS_STORAGE = "webadb.desktop-settings.v1";
 const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences = {
   theme: "system",
@@ -124,12 +123,7 @@ function getDesktopAppPriority(packageName: string) {
 
 function getDefaultDesktopApps(apps: InstalledApp[]) {
   const userApps = apps.filter((app) => !app.system);
-  const preferred = userApps.filter(
-    (app) =>
-      getDesktopAppPriority(app.packageName) < DESKTOP_APP_PRIORITY.length,
-  );
-  const source = preferred.length ? preferred : userApps;
-  return [...source]
+  return userApps
     .sort(
       (left, right) =>
         getDesktopAppPriority(left.packageName) -
@@ -137,7 +131,7 @@ function getDefaultDesktopApps(apps: InstalledApp[]) {
         left.name.localeCompare(right.name, "zh-CN") ||
         left.packageName.localeCompare(right.packageName),
     )
-    .slice(0, MAX_DESKTOP_APPS);
+    .slice(0, 12);
 }
 
 function readDesktopPackages(deviceId: string) {
@@ -312,7 +306,7 @@ export default function App() {
       );
   }, [resolvedTheme, desktopPreferences.wallpaper, desktopPreferences.reduceMotion]);
 
-  const { toasts, showToast, dismissToast } = useToast();
+  const { toast, showToast, dismissToast } = useToast();
 
   const showMessage = useCallback(
     (msg: string) => {
@@ -327,6 +321,8 @@ export default function App() {
   const selectedNodeId = devicesHook.selectedNodeId;
   const selectedNodeRelayed = isMeshNodeRelayed(selectedNodeId);
   const connectionError = devicesHook.connectionError;
+  const [connectionNoticeDismissed, setConnectionNoticeDismissed] = useState(false);
+  useEffect(() => setConnectionNoticeDismissed(false), [connectionError?.kind]);
   const filesVisible = fileWindow.open && !fileWindow.minimized;
   const mirrorVisible = mirrorWindow.open && !mirrorWindow.minimized;
   const filesLayer = filesVisible ? fileWindow.zIndex : 0;
@@ -1109,7 +1105,7 @@ export default function App() {
             })}
             aria-label="视频调试信息"
             aria-pressed={appWindow.debugVideo ?? debugVideo}
-            title="显示编码、延迟、速率和帧率"
+            title="显示编码、分辨率、延迟、速率和帧率"
           >
             <Icon aria-hidden="true" className="ui-icon" name="speed" />
           </Button>
@@ -1203,32 +1199,30 @@ export default function App() {
           onQuickControl={handleQuickControl}
           onQuickScreenshot={handleQuickScreenshot}
         />
-        {connectionError ? (
+        {connectionError && !connectionNoticeDismissed ? (
           <div
             className="connection-banner"
             data-relogin={connectionError.kind === "login" ? "" : undefined}
             role="status"
           >
-            <Icon aria-hidden="true" className="ui-icon" name="cloud_off" />
             <span>
               {connectionError.kind === "network"
                 ? "连接服务不可用，正在自动重试"
                 : connectionError.message}
             </span>
             {connectionError.kind === "login" ? (
-              <Button variant="link" size="xs" asChild>
-                <a href={reloginHref} target="_top">重新登录</a>
-              </Button>
+              <a href={reloginHref} target="_top">重新登录</a>
             ) : connectionError.kind === "network" ? (
-              <Button
-                variant="unstyled"
-                size="unstyled"
-                onClick={() => focusWindow("connect")}
-                type="button"
-              >
-                查看连接
-              </Button>
+              <button type="button" onClick={() => focusWindow("connect")}>查看连接</button>
             ) : null}
+            <button
+              type="button"
+              aria-label="关闭连接提示"
+              className="notice-close"
+              onClick={() => setConnectionNoticeDismissed(true)}
+            >
+              <Icon name="close" />
+            </button>
           </div>
         ) : null}
 
@@ -1369,7 +1363,7 @@ export default function App() {
       ) : null}
 
       {overwrite.dialog}
-      <Toast toasts={toasts} onDismiss={dismissToast} />
+      <Toast toast={toast} onDismiss={dismissToast} />
     </main>
   );
 }

@@ -1,4 +1,3 @@
-import { Button } from "@/components/ui/button";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { registerSW } from "virtual:pwa-register";
@@ -48,25 +47,8 @@ export function UpdateNotice() {
   const notice = (
     <aside className="update-notice" role="status">
       <span>新版本已就绪</span>
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={() => {
-          void update();
-        }}
-        type="button"
-      >
-        刷新更新
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        className="ghost-button"
-        onClick={() => setUpdate(null)}
-        type="button"
-      >
-        稍后
-      </Button>
+      <button type="button" onClick={() => void update()}>刷新更新</button>
+      <button type="button" onClick={() => setUpdate(null)}>稍后</button>
     </aside>
   );
   return typeof document !== "undefined"

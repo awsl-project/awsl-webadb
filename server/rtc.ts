@@ -17,6 +17,7 @@ import {
   useTransportWideCC,
   useTWCC,
 } from "werift";
+import { directVideo, SizeLadder } from "../shared/app-video";
 import { DEFAULT_ICE_SERVERS } from "../shared/mesh/protocol";
 
 /** Tells the browser how long to hold frames back; zero shows them at once. */
@@ -29,18 +30,13 @@ const CONNECT_TIMEOUT_MS = 12_000;
 /** Mobile networks can take most of a second to answer a STUN request. */
 const GATHER_TIMEOUT_MS = 1_500;
 const DISCONNECT_GRACE_MS = 5_000;
+export { SizeLadder };
 export const RTC_MIN_BITRATE = 300_000;
-export const RTC_START_BITRATE = 4_000_000;
-export const RTC_MAX_BITRATE = 12_000_000;
+export const { start: RTC_START_BITRATE, max: RTC_MAX_BITRATE } = directVideo;
 
 const RESEND_MS = 250;
 const WINDOW_MS = 400;
 const PROBE_INTERVAL_MS = 3000;
-const DISPLAY_SIDES = [
-  { side: 1920, min: 2_200_000 },
-  { side: 1280, min: 900_000 },
-  { side: 854, min: 0 },
-];
 
 export interface DisplaySession extends RtcSession {
   /** Starts or stops the phone encoder; the connection stays ready in between. */
@@ -357,31 +353,6 @@ export class MissingPackets {
       if (now - first > 5000) this.since.delete(sequence);
     if (!beyondRepair || now - this.askedAt < 700) return false;
     this.askedAt = now;
-    return true;
-  }
-}
-
-/** Picks the longest side for a bitrate; steps down at once and back up only when it is stable. */
-export class SizeLadder {
-  side = DISPLAY_SIDES[0]!.side;
-  private roomSince?: number;
-
-  update(bitrate: number, now = performance.now()) {
-    const current = DISPLAY_SIDES.findIndex((step) => step.side === this.side);
-    const fit = DISPLAY_SIDES.findIndex((step) => bitrate >= step.min);
-    if (fit > current) {
-      this.side = DISPLAY_SIDES[fit]!.side;
-      this.roomSince = undefined;
-      return true;
-    }
-    if (!current || bitrate < DISPLAY_SIDES[current - 1]!.min * 1.4) {
-      this.roomSince = undefined;
-      return false;
-    }
-    this.roomSince ??= now;
-    if (now - this.roomSince < 2000) return false;
-    this.side = DISPLAY_SIDES[current - 1]!.side;
-    this.roomSince = undefined;
     return true;
   }
 }

@@ -1,5 +1,6 @@
 import { DEFAULT_ICE_SERVERS } from "../../shared/mesh/protocol";
 import { nodeFetch } from "./node-transport";
+import { videoStats } from "./video-stats";
 
 // ICE and DTLS take several round trips; mobile links can need half a second for each.
 const CONNECT_TIMEOUT_MS = 6_000;
@@ -130,6 +131,8 @@ function coverCanvas(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
   });
   video.ariaHidden = "true";
   canvas.after(video);
+  const stats = videoStats(canvas);
+  stats.video = video;
   const place = () => {
     const parent = canvas.offsetParent;
     let left = canvas.offsetLeft;
@@ -154,6 +157,7 @@ function coverCanvas(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
   if (canvas.parentElement) observer.observe(canvas.parentElement);
   return () => {
     observer.disconnect();
+    stats.video = undefined;
     video.remove();
   };
 }

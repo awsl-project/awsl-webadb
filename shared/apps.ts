@@ -1,3 +1,4 @@
+export const MAX_DESKTOP_APPS = 40;
 export const PACKAGE_PATTERN = /^[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+$/;
 export const COMPONENT_PATTERN = /^[a-zA-Z][\w]*(?:\.[\w]+)+\/[\w.$]+$/;
 
