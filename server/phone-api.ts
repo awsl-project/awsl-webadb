@@ -635,7 +635,10 @@ export function installPhoneApi(
       try {
         const live = await bridgeManager?.getIfLive(String(req.body?.transportId ?? ""));
         if (live) {
-          await live.request("hangup");
+          const raw = await live.request("hangup");
+          if (raw.accepted === false) {
+            throw new Error("设备未能挂断当前通话，请确认通话状态");
+          }
           res.json({ ok: true });
           return;
         }

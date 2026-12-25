@@ -271,10 +271,26 @@ export function PhoneLinkPanel({
   const [bridgeReconnectNonce, setBridgeReconnectNonce] = useState(0);
   const [audioPhase, setAudioPhase] = useState<AudioPhase>("idle");
   const [audioMuted, setAudioMuted] = useState(false);
+  const audioMutedRef = useRef(false);
   const [audioNotice, setAudioNotice] = useState("");
   const [audioDiag, setAudioDiag] = useState<PhoneAudioDiagnostics | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const audioEngineRef = useRef<PhoneAudioEngine | null>(null);
+  const mountedRef = useRef(true);
+  const opTokenRef = useRef(0);
+
+  useEffect(() => {
+    audioMutedRef.current = audioMuted;
+  }, [audioMuted]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    opTokenRef.current += 1;
+    return () => {
+      mountedRef.current = false;
+      opTokenRef.current += 1;
+    };
+  }, [transportId, nodeId]);
 
   // Status & SIM state
   const [status, setStatus] = useState<PhoneStatus | null>(null);
@@ -322,14 +338,24 @@ export function PhoneLinkPanel({
   const [composeNumber, setComposeNumber] = useState("");
   const [composeBody, setComposeBody] = useState("");
   const [composeSubId, setComposeSubId] = useState<number | null>(null);
-  const [composeConfirm, setComposeConfirm] = useState(false);
+  const [composeConfirmKey, setComposeConfirmKey] = useState("");
   const [composeSending, setComposeSending] = useState(false);
   const [composeFeedback, setComposeFeedback] = useState("");
-  const [replyBody, setReplyBody] = useState("");
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [replySubId, setReplySubId] = useState<number | null>(null);
-  const [replyConfirm, setReplyConfirm] = useState(false);
+  const [replyConfirmKey, setReplyConfirmKey] = useState("");
   const [replySending, setReplySending] = useState(false);
   const [replyFeedback, setReplyFeedback] = useState("");
+
+  const replyBody = activeThread ? (replyDrafts[activeThread] ?? "") : "";
+  const setReplyBodyForActive = (value: string) => {
+    if (!activeThread) return;
+    setReplyDrafts((prev) => ({ ...prev, [activeThread]: value }));
+  };
+  const currentReplySig = `${activeThread ?? ""}|${replySubId ?? ""}|${replyBody}`;
+  const replyConfirm = Boolean(replyConfirmKey && replyConfirmKey === currentReplySig);
+  const currentComposeSig = `${normalizePhoneNumber(composeNumber)}|${composeSubId ?? ""}|${composeBody}`;
+  const composeConfirm = Boolean(composeConfirmKey && composeConfirmKey === currentComposeSig);
   const [latestReceipt, setLatestReceipt] = useState<SmsReceiptItem | null>(null);
   const [copiedKey, setCopiedKey] = useState("");
   const threadEndRef = useRef<HTMLDivElement | null>(null);
@@ -405,9 +431,16 @@ export function PhoneLinkPanel({
         ws.send(pcm);
       }
     });
+    // Apply current UI mute state before start() so the first captured frame matches UI
+    engine.setMuted(audioMutedRef.current);
     audioEngineRef.current = engine;
     try {
       await engine.start();
+      if (!mountedRef.current || wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) {
+        engine.stop();
+        if (audioEngineRef.current === engine) audioEngineRef.current = null;
+        return;
+      }
       ws.send(JSON.stringify({ t: "media_start" }));
     } catch (error) {
       engine.stop();
@@ -518,7 +551,7 @@ export function PhoneLinkPanel({
   );
 
   const loadSms = useCallback(
-    async ({ beforeId = 0, silent = false } = {}) => {
+    async ({ beforeId = 0, silent = false, mergeOnly = false } = {}) => {
       if (!transportId) return;
       if (!silent) setSmsLoading(true);
       setSmsError("");
@@ -529,12 +562,15 @@ export function PhoneLinkPanel({
           `/api/device/phone/sms?${params.toString()}`,
         );
         setSmsList((prev) => {
-          const merged = beforeId > 0 ? [...prev, ...res.messages] : res.messages;
+          const merged =
+            beforeId > 0 || mergeOnly ? [...prev, ...res.messages] : res.messages;
           return [...new Map(merged.map((m) => [m.id, m])).values()].sort(
             (a, b) => b.date - a.date || b.id - a.id,
           );
         });
-        setSmsNextId(res.nextId || 0);
+        if (!mergeOnly || beforeId > 0) {
+          setSmsNextId(res.nextId || 0);
+        }
         const newest = res.messages[0];
         if (newest && beforeId === 0) {
           if (lastSmsIdRef.current > 0 && newest.id > lastSmsIdRef.current && newest.type === 1) {
@@ -559,7 +595,7 @@ export function PhoneLinkPanel({
   );
 
   const loadCalls = useCallback(
-    async ({ beforeId = 0, silent = false } = {}) => {
+    async ({ beforeId = 0, silent = false, mergeOnly = false } = {}) => {
       if (!transportId) return;
       if (!silent) setCallsLoading(true);
       setCallsError("");
@@ -570,12 +606,15 @@ export function PhoneLinkPanel({
           `/api/device/phone/calls?${params.toString()}`,
         );
         setCalls((prev) => {
-          const merged = beforeId > 0 ? [...prev, ...res.calls] : res.calls;
+          const merged =
+            beforeId > 0 || mergeOnly ? [...prev, ...res.calls] : res.calls;
           return [...new Map(merged.map((c) => [c.id, c])).values()].sort(
             (a, b) => b.date - a.date || b.id - a.id,
           );
         });
-        setCallsNextId(res.nextId || 0);
+        if (!mergeOnly || beforeId > 0) {
+          setCallsNextId(res.nextId || 0);
+        }
       } catch (error) {
         setCallsError(formatError(error));
       } finally {
@@ -663,7 +702,7 @@ export function PhoneLinkPanel({
           }
           if (nextCall.state === "idle" && lastCallStateRef.current !== "idle") {
             stopCallAudio();
-            void loadCalls({ silent: true });
+            void loadCalls({ silent: true, mergeOnly: true });
           }
           lastCallStateRef.current = nextCall.state;
           return;
@@ -696,7 +735,7 @@ export function PhoneLinkPanel({
           const receipt = data as unknown as SmsReceiptItem;
           setLatestReceipt(receipt);
           if (receipt.phase === "sent") {
-            void loadSms({ silent: true });
+            void loadSms({ silent: true, mergeOnly: true });
           }
           return;
         }
@@ -736,6 +775,7 @@ export function PhoneLinkPanel({
         audioEngineRef.current?.stop();
         audioEngineRef.current = null;
         setAudioPhase("idle");
+        setAudioMuted(false);
       }
     };
 
@@ -760,12 +800,12 @@ export function PhoneLinkPanel({
     void loadCalls();
   }, [transportId, loadStatus, loadSms, loadCalls]);
 
-  // Periodic polling only when NOT on live WebSocket bridge (or manual refresh)
+  // Periodic polling only when NOT on live WebSocket bridge (merges incrementally to preserve older pages)
   useEffect(() => {
     if (!transportId || pollMs <= 0 || bridgeState === "live") return;
     const id = window.setInterval(() => {
       void loadStatus(true);
-      if (tab === "sms") void loadSms({ silent: true });
+      if (tab === "sms") void loadSms({ silent: true, mergeOnly: true });
     }, pollMs);
     return () => window.clearInterval(id);
   }, [transportId, pollMs, bridgeState, tab, loadStatus, loadSms]);
@@ -780,11 +820,11 @@ export function PhoneLinkPanel({
         if (composeOpen) {
           setComposeOpen(false);
           setComposeFeedback("");
-          setComposeConfirm(false);
+          setComposeConfirmKey("");
         } else if (activeThread) {
           setActiveThread(null);
           setReplyFeedback("");
-          setReplyConfirm(false);
+          setReplyConfirmKey("");
         }
       }
     };
@@ -845,6 +885,7 @@ export function PhoneLinkPanel({
       scheduleConfirmReset(() => setDialConfirm(false));
       return;
     }
+    const opToken = opTokenRef.current;
     setDialConfirm(false);
     setDialBusy(true);
     setDialFeedback("");
@@ -854,9 +895,14 @@ export function PhoneLinkPanel({
         try {
           await startCallAudio();
         } catch (audioErr) {
+          if (!mountedRef.current || opTokenRef.current !== opToken) return;
           // Allow dialing even if browser mic is unavailable, but inform user
           setAudioNotice(formatError(audioErr));
         }
+      }
+      if (!mountedRef.current || opTokenRef.current !== opToken) {
+        stopCallAudio();
+        return;
       }
       const selectedSim = activeSims.find((s) => s.id === selectedSubId);
       await apiRequest("/api/device/phone/call/dial", {
@@ -869,20 +915,25 @@ export function PhoneLinkPanel({
           slot: selectedSim?.slot,
         }),
       });
+      if (!mountedRef.current || opTokenRef.current !== opToken) return;
       setDialFeedback("已发起呼叫");
       onNotify?.(`正在呼叫 ${dialNumber.trim()}`, "success");
-      window.setTimeout(() => void loadStatus(true), 700);
+      window.setTimeout(() => {
+        if (mountedRef.current && opTokenRef.current === opToken) void loadStatus(true);
+      }, 700);
     } catch (error) {
       stopCallAudio();
+      if (!mountedRef.current || opTokenRef.current !== opToken) return;
       const msg = formatError(error);
       setDialFeedback(msg);
       onNotify?.(msg, "error");
     } finally {
-      setDialBusy(false);
+      if (mountedRef.current && opTokenRef.current === opToken) setDialBusy(false);
     }
   };
 
   const handleCallAction = async (action: "answer" | "hangup") => {
+    const opToken = opTokenRef.current;
     setDialBusy(true);
     setDialFeedback("");
     try {
@@ -893,26 +944,35 @@ export function PhoneLinkPanel({
         try {
           await startCallAudio();
         } catch (audioErr) {
+          if (!mountedRef.current || opTokenRef.current !== opToken) return;
           setAudioNotice(formatError(audioErr));
         }
+      }
+      if (!mountedRef.current || opTokenRef.current !== opToken) {
+        if (action === "answer") stopCallAudio();
+        return;
       }
       await apiRequest(`/api/device/phone/call/${action}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ transportId }),
       });
+      if (!mountedRef.current || opTokenRef.current !== opToken) return;
       onNotify?.(action === "answer" ? "已接听来电" : "已挂断通话", "info");
       window.setTimeout(() => {
+        if (!mountedRef.current || opTokenRef.current !== opToken) return;
         void loadStatus(true);
-        if (action === "hangup") void loadCalls({ silent: true });
+        if (action === "hangup") void loadCalls({ silent: true, mergeOnly: true });
       }, 600);
     } catch (error) {
       if (action === "answer") stopCallAudio();
+      if (!mountedRef.current || opTokenRef.current !== opToken) return;
       const msg = formatError(error);
       setDialFeedback(msg);
       onNotify?.(msg, "error");
+      if (action === "hangup") void loadStatus(true);
     } finally {
-      setDialBusy(false);
+      if (mountedRef.current && opTokenRef.current === opToken) setDialBusy(false);
     }
   };
 
@@ -1051,7 +1111,7 @@ export function PhoneLinkPanel({
       callbacks.setFeedback(res.message || "短信已发送");
       onNotify?.(res.message || "短信已发送", res.mode === "direct" ? "success" : "info");
       callbacks.onSuccess();
-      window.setTimeout(() => void loadSms({ silent: true }), 1200);
+      window.setTimeout(() => void loadSms({ silent: true, mergeOnly: true }), 1200);
     } catch (error) {
       const msg = formatError(error);
       callbacks.setFeedback(msg);
@@ -1062,28 +1122,36 @@ export function PhoneLinkPanel({
   };
 
   const handleSendReply = async (mode: "auto" | "composer" = "auto") => {
-    if (!activeThread || !replyBody.trim() || replySending) return;
+    if (!activeThread || !activeThreadHasAddress || !replyBody.trim() || replySending) return;
     if (mode === "auto" && !replyConfirm) {
-      setReplyConfirm(true);
-      scheduleConfirmReset(() => setReplyConfirm(false));
+      const sig = currentReplySig;
+      setReplyConfirmKey(sig);
+      scheduleConfirmReset(() => setReplyConfirmKey((curr) => (curr === sig ? "" : curr)));
       return;
     }
-    setReplyConfirm(false);
-    await sendSms(activeThread, replyBody, replySubId, mode, {
+    const targetThread = activeThread;
+    setReplyConfirmKey("");
+    await sendSms(targetThread, replyBody, replySubId, mode, {
       setSending: setReplySending,
       setFeedback: setReplyFeedback,
-      onSuccess: () => setReplyBody(""),
+      onSuccess: () =>
+        setReplyDrafts((prev) => {
+          const next = { ...prev };
+          delete next[targetThread];
+          return next;
+        }),
     });
   };
 
   const handleSendCompose = async (mode: "auto" | "composer" = "auto") => {
     if (!isValidSmsNumber(composeNumber) || !composeBody.trim() || composeSending) return;
     if (mode === "auto" && !composeConfirm) {
-      setComposeConfirm(true);
-      scheduleConfirmReset(() => setComposeConfirm(false));
+      const sig = currentComposeSig;
+      setComposeConfirmKey(sig);
+      scheduleConfirmReset(() => setComposeConfirmKey((curr) => (curr === sig ? "" : curr)));
       return;
     }
-    setComposeConfirm(false);
+    setComposeConfirmKey("");
     await sendSms(composeNumber, composeBody, composeSubId, mode, {
       setSending: setComposeSending,
       setFeedback: setComposeFeedback,
@@ -1505,7 +1573,7 @@ export function PhoneLinkPanel({
                   onClick={() => {
                     setActiveThread(null);
                     setReplyFeedback("");
-                    setReplyConfirm(false);
+                    setReplyConfirmKey("");
                   }}
                 >
                   <ArrowLeft size={18} />
@@ -1623,8 +1691,8 @@ export function PhoneLinkPanel({
                   placeholder="输入回复内容…"
                   value={replyBody}
                   onChange={(e) => {
-                    setReplyBody(e.target.value);
-                    setReplyConfirm(false);
+                    setReplyBodyForActive(e.target.value);
+                    setReplyConfirmKey("");
                   }}
                 />
                 <button
@@ -1669,7 +1737,7 @@ export function PhoneLinkPanel({
                   onClick={() => {
                     setComposeOpen(false);
                     setComposeFeedback("");
-                    setComposeConfirm(false);
+                    setComposeConfirmKey("");
                   }}
                 >
                   <ArrowLeft size={18} />
@@ -1708,7 +1776,7 @@ export function PhoneLinkPanel({
                   value={composeNumber}
                   onChange={(e) => {
                     setComposeNumber(e.target.value);
-                    setComposeConfirm(false);
+                    setComposeConfirmKey("");
                   }}
                 />
               </div>
@@ -1723,7 +1791,7 @@ export function PhoneLinkPanel({
                   value={composeBody}
                   onChange={(e) => {
                     setComposeBody(e.target.value);
-                    setComposeConfirm(false);
+                    setComposeConfirmKey("");
                   }}
                 />
               </div>
@@ -1798,7 +1866,7 @@ export function PhoneLinkPanel({
                   title="写新短信"
                   onClick={() => {
                     setComposeFeedback("");
-                    setComposeConfirm(false);
+                    setComposeConfirmKey("");
                     setComposeOpen(true);
                   }}
                 >

@@ -387,6 +387,9 @@ export function createPhoneBridgeManager(
       };
 
       heartbeat = setInterval(() => {
+        // Pause ping heartbeats while any RPC (e.g. long-running switch_profile) is in flight,
+        // since PhoneBridge.serve() handles requests sequentially on the same LocalSocket.
+        if (pending.size > 0) return;
         void request("ping", {}, 5000).catch(() => {
           void cleanup();
         });

@@ -276,13 +276,11 @@ final class StkProfileSwitcher {
                             continue;
                         }
 
-                        AccessibilityNodeInfo dismissBtn = findAnyExactSafeNode(root, new String[]{"确定", "确认", "OK", "取消"});
-                        if (dismissBtn != null && clickSafe(dismissBtn)) {
-                            Thread.sleep(1000);
-                            continue;
+                        if (containsDangerousKeyword(allText)) {
+                            throw new IllegalStateException("检测到危险 STK 界面/弹窗（" + lastScreen + "），已安全中止");
                         }
 
-                        throw new IllegalStateException("在 USIM 卡应用中未找到目标项「" + expectedIccid + "」，已安全中止");
+                        throw new IllegalStateException("在 USIM 卡应用中遇到未识别界面或未找到目标项「" + expectedIccid + "」（" + lastScreen + "），已安全中止");
                     }
 
                     AccessibilityNodeInfo stkEntry = findAnyExactSafeNode(root, STK_ENTRY_LABELS);
