@@ -342,6 +342,7 @@ export function PhoneLinkPanel({
   const opTokenRef = useRef(0);
   const busyOpIdRef = useRef(0);
   const statusEpochRef = useRef(0);
+  const statusLoadIdRef = useRef(0);
 
   useEffect(() => {
     audioMutedRef.current = audioMuted;
@@ -352,13 +353,16 @@ export function PhoneLinkPanel({
     opTokenRef.current += 1;
     busyOpIdRef.current += 1;
     statusEpochRef.current += 1;
+    statusLoadIdRef.current += 1;
     setDialBusy(false);
+    setStatusLoading(false);
     setCallSnapshotSource("stale");
     return () => {
       mountedRef.current = false;
       opTokenRef.current += 1;
       busyOpIdRef.current += 1;
       statusEpochRef.current += 1;
+      statusLoadIdRef.current += 1;
     };
   }, [transportId, nodeId]);
 
@@ -618,6 +622,7 @@ export function PhoneLinkPanel({
     async (silent = false) => {
       if (!transportId) return;
       const reqEpoch = ++statusEpochRef.current;
+      const loadId = !silent ? ++statusLoadIdRef.current : 0;
       if (!silent) setStatusLoading(true);
       setStatusError("");
       try {
@@ -644,7 +649,7 @@ export function PhoneLinkPanel({
           setStatusError(formatError(error));
         }
       } finally {
-        if (!silent && mountedRef.current && statusEpochRef.current === reqEpoch) {
+        if (!silent && mountedRef.current && statusLoadIdRef.current === loadId) {
           setStatusLoading(false);
         }
       }
