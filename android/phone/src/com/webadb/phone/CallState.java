@@ -1,0 +1,70 @@
+package com.webadb.phone;
+
+/** Signal-only state model. OFFHOOK never implies an answered call when precise signaling is active. */
+final class CallState {
+    int coarse;
+    int ringing = -1;
+    int foreground = -1;
+    int background = -1;
+    int disconnectCause = -1;
+    int preciseDisconnectCause = -1;
+    int subscriptionId = -1;
+    boolean precise;
+    boolean observed;
+    String number = "";
+    long at = System.currentTimeMillis();
+
+    static String phase(int value) {
+        switch (value) {
+            case 0: return "idle";
+            case 1: return "active";
+            case 2: return "holding";
+            case 3: return "dialing";
+            case 4: return "alerting";
+            case 5: return "incoming";
+            case 6: return "waiting";
+            case 7: return "disconnected";
+            case 8: return "disconnecting";
+            default: return "unknown";
+        }
+    }
+
+    String phase() {
+        if (!observed) {
+            if (coarse == 0) return "idle";
+            if (coarse == 1) return "incoming";
+            if (coarse == 2) return "active";
+            return "unknown";
+        }
+        if (ringing == 5 || ringing == 6) return phase(ringing);
+        if (foreground > 0) return phase(foreground);
+        if (background > 0) return phase(background);
+        return foreground == 0 ? "idle" : "unknown";
+    }
+
+    boolean active() {
+        return precise && observed ? foreground == 1 : coarse == 2;
+    }
+
+    void coarse(int value, String incoming) {
+        coarse = value;
+        if (incoming != null && !incoming.isEmpty()) number = incoming;
+        if (value == 0 && !observed) number = "";
+        at = System.currentTimeMillis();
+    }
+
+    void precise(int[] values) {
+        boolean wasIdle = foreground <= 0 && ringing <= 0 && background <= 0;
+        ringing = values[0];
+        foreground = values[1];
+        background = values[2];
+        observed = true;
+        if (wasIdle && (ringing > 0 || foreground > 0 || background > 0)) {
+            disconnectCause = -1;
+            preciseDisconnectCause = -1;
+        }
+        if (values[3] >= 0) disconnectCause = values[3];
+        if (values[4] >= 0) preciseDisconnectCause = values[4];
+        at = System.currentTimeMillis();
+    }
+}

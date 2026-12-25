@@ -660,8 +660,9 @@ export function createNodeRegistry(options: {
     });
   }
 
-  async function proxyMicrophoneWebSocket(
+  async function proxyUpstreamWebSocket(
     nodeId: string,
+    pathname: string,
     search: string,
     clientWs: WebSocket,
   ) {
@@ -671,7 +672,7 @@ export function createNodeRegistry(options: {
       return;
     }
 
-    const upstreamUrl = toUpstreamWsUrl(node.url, "/ws/microphone", search);
+    const upstreamUrl = toUpstreamWsUrl(node.url, pathname, search);
     const upstreamWs = new WebSocket(upstreamUrl, {
       headers: buildUpstreamHeaders(node),
       perMessageDeflate: false,
@@ -733,6 +734,9 @@ export function createNodeRegistry(options: {
     getRemoteNode,
     proxyHttpRequest,
     proxyAdbWebSocket,
-    proxyMicrophoneWebSocket,
+    proxyMicrophoneWebSocket: (nodeId: string, search: string, clientWs: WebSocket) =>
+      proxyUpstreamWebSocket(nodeId, "/ws/microphone", search, clientWs),
+    proxyPhoneWebSocket: (nodeId: string, search: string, clientWs: WebSocket) =>
+      proxyUpstreamWebSocket(nodeId, "/ws/phone", search, clientWs),
   };
 }

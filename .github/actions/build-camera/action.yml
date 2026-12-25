@@ -19,3 +19,7 @@ runs:
         CAMERA_ANDROID_JAR="$PWD/.release/camera-tools/android-all.jar" \
         CAMERA_R8_JAR="$PWD/.release/camera-tools/r8.jar" \
         bash scripts/build-camera.sh
+        CAMERA_JAVA_HOME="$JAVA_HOME" \
+        CAMERA_ANDROID_JAR="$PWD/.release/camera-tools/android-all.jar" \
+        CAMERA_R8_JAR="$PWD/.release/camera-tools/r8.jar" \
+        bash scripts/build-phone.sh

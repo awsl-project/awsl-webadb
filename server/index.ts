@@ -22,6 +22,8 @@ import express from "express";
 import { AndroidXml, readManifest } from "./android-xml";
 import { installAppSessions } from "./app-sessions";
 import { installDeviceApi } from "./device-api";
+import { installPhoneApi } from "./phone-api";
+import { createPhoneBridgeManager } from "./phone-bridge";
 import { AndroidResources } from "./android-resources";
 import { WebSocketServer } from "ws";
 import { MICROPHONE_PACKET_BYTES } from "../shared/microphone";
@@ -125,6 +127,11 @@ const remoteBridge = new WebSocketServer({
   noServer: true,
   perMessageDeflate: false,
   maxPayload: 16 * 1024 * 1024,
+});
+const phoneBridgeWs = new WebSocketServer({
+  noServer: true,
+  perMessageDeflate: false,
+  maxPayload: 1024 * 1024,
 });
 const nodeToken = process.env.WEBADB_NODE_TOKEN?.trim() ?? "";
 
@@ -470,7 +477,13 @@ const { streamMicrophone, streamTouch } = installAppSessions(
   resolve(production ? distDir : "public", "camera/webadb-camera.jar"),
   webPort,
 );
+const phoneBridge = createPhoneBridgeManager(
+  adbClient,
+  resolve(production ? distDir : "public", "phone/webadb-phone.jar"),
+);
+server.once("close", () => void phoneBridge.closeAll());
 installDeviceApi(app, adbClient);
+installPhoneApi(app, adbClient, phoneBridge);
 
 app.get("/api/health", async (request, response) => {
   const health = await getLocalHealth(request.query.devices === "1");
@@ -1067,6 +1080,16 @@ server.on("upgrade", (request, socket, head) => {
     return;
   }
 
+  if (url.pathname === "/ws/phone") {
+    phoneBridgeWs.handleUpgrade(request, socket, head, (webSocket) => {
+      void phoneBridge.handleWebSocket(
+        webSocket,
+        url.searchParams.get("transportId") ?? "",
+      );
+    });
+    return;
+  }
+
   if (url.pathname === "/ws/touch") {
     touchBridge.handleUpgrade(request, socket, head, (webSocket) => {
       void streamTouch(webSocket, url.searchParams.get("sessionId") ?? "");
@@ -1081,7 +1104,7 @@ server.on("upgrade", (request, socket, head) => {
     return;
   }
 
-  const remoteMatch = /^\/ws\/nodes\/([^/]+)\/(adb|microphone)$/.exec(url.pathname);
+  const remoteMatch = /^\/ws\/nodes\/([^/]+)\/(adb|microphone|phone)$/.exec(url.pathname);
   if (remoteMatch) {
     let nodeId: string;
     try {
@@ -1097,6 +1120,16 @@ server.on("upgrade", (request, socket, head) => {
     if (remoteMatch[2] === "microphone") {
       microphoneBridge.handleUpgrade(request, socket, head, (webSocket) => {
         void nodeRegistry.proxyMicrophoneWebSocket(
+          nodeId,
+          url.search,
+          webSocket,
+        );
+      });
+      return;
+    }
+    if (remoteMatch[2] === "phone") {
+      phoneBridgeWs.handleUpgrade(request, socket, head, (webSocket) => {
+        void nodeRegistry.proxyPhoneWebSocket(
           nodeId,
           url.search,
           webSocket,

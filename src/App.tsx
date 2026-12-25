@@ -73,6 +73,7 @@ import { ControlsView } from "./components/ControlsView";
 import { AppsView } from "./components/AppsView";
 import { ConnectView } from "./components/ConnectView";
 import { FileCameraPanel, type CameraPreferences } from "./components/FileCameraPanel";
+import { PhoneLinkPanel } from "./components/PhoneLinkPanel";
 
 const AppInspector = lazy(() =>
   import("./components/AppInspector").then((module) => ({
@@ -189,7 +190,7 @@ function readDesktopPreferences() {
         all.findIndex(other => other?.key === item.key) === index,
       )
       : [];
-    if (stored.launcherVersion !== 2) {
+    if (stored.launcherVersion !== 3) {
       const missing = internalApps.filter(app => !shortcuts.some(pin => pin.key === app.key));
       for (const pin of shortcuts) pin.position += missing.length;
       shortcuts.unshift(...missing.map(({ key }, position) => ({ key, position })));
@@ -452,7 +453,7 @@ export default function App() {
     try {
       localStorage.setItem(
         DESKTOP_SETTINGS_STORAGE,
-        JSON.stringify({ ...desktopPreferences, launcherVersion: 2 }),
+        JSON.stringify({ ...desktopPreferences, launcherVersion: 3 }),
       );
     } catch {}
   }, [desktopPreferences]);
@@ -912,6 +913,15 @@ export default function App() {
           onStartUrl={appWindows.startCameraUrl}
           onStop={appWindows.stopSystemCamera}
           onPause={appWindows.pauseCamera}
+        />
+      ) : activePanel === "phone" ? (
+        <PhoneLinkPanel
+          key={deviceKey}
+          nodeId={selectedNodeId}
+          transportId={devicesHook.selectedTransportId}
+          serial={devicesHook.selectedDevice?.serial ?? ""}
+          onConnect={() => focusWindow("connect")}
+          onNotify={showMessage}
         />
       ) : activePanel === "apps" ? (
         contentByView.apps

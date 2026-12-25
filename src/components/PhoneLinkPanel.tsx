@@ -1,0 +1,2580 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Activity,
+  ArrowLeft,
+  ArrowLeftRight,
+  Battery,
+  BatteryCharging,
+  Bell,
+  BellOff,
+  Check,
+  Copy,
+  Delete,
+  ExternalLink,
+  Filter,
+  Headphones,
+  History,
+  MessageSquare,
+  MessageSquarePlus,
+  Mic,
+  MicOff,
+  Pencil,
+  Phone,
+  PhoneCall,
+  PhoneIncoming,
+  PhoneMissed,
+  PhoneOff,
+  PhoneOutgoing,
+  Plus,
+  Radio,
+  RefreshCw,
+  Search,
+  Send,
+  Settings,
+  Smartphone,
+  Trash2,
+  Volume1,
+  Volume2,
+  X,
+} from "lucide-react";
+import { LOCAL_NODE_ID, normalizeNodeId } from "../../shared/nodes";
+import {
+  callPhaseLabel,
+  extractVerificationCode,
+  formatCallDuration,
+  formatRelativeTime,
+  isValidDialNumber,
+  isValidSmsNumber,
+  normalizePhoneNumber,
+  type CallLogItem,
+  type PhoneAudioDiagnostics,
+  type PhoneCallState,
+  type PhoneStatus,
+  type SimCardInfo,
+  type SmsMessageItem,
+  type SmsReceiptItem,
+  type SmsSendResult,
+  type SwitchSimResult,
+} from "../../shared/phone";
+import { isMeshNodeId, nodeFetch } from "../lib/node-transport";
+import { createPhoneAudioEngine, type PhoneAudioEngine } from "../lib/phone-audio";
+import { playPhoneAlertSound } from "../lib/phone-sound";
+import { formatError } from "../utils";
+import { DevicePrompt } from "./DevicePrompt";
+
+type PhoneTab = "dialer" | "sms" | "calls" | "status";
+type BridgeState = "connecting" | "live" | "adb";
+type AudioPhase = "idle" | "connecting" | "active";
+
+interface SimAliasEntry {
+  label?: string;
+  number?: string;
+}
+
+interface CustomEsimPreset {
+  id: string;
+  label: string;
+  iccid: string;
+  slot: number;
+}
+
+interface SmsThreadItem {
+  key: string;
+  number: string;
+  latest: SmsMessageItem;
+  count: number;
+}
+
+interface PhoneAlert {
+  id: string;
+  kind: "call" | "sms";
+  title: string;
+  body: string;
+  number?: string;
+}
+
+interface Props {
+  nodeId?: string;
+  transportId: string;
+  serial: string;
+  onConnect: () => void;
+  onNotify?: (message: string, tone?: "info" | "success" | "error") => void;
+}
+
+const SIM_ALIAS_STORAGE = "webadb.phone-sim-aliases.v1";
+const ESIM_PRESETS_STORAGE = "webadb.phone-esim-presets.v1";
+const SOUND_STORAGE = "webadb.phone-sound.v1";
+
+const DIAL_KEYS: ReadonlyArray<{ k: string; sub: string }> = [
+  { k: "1", sub: "" },
+  { k: "2", sub: "ABC" },
+  { k: "3", sub: "DEF" },
+  { k: "4", sub: "GHI" },
+  { k: "5", sub: "JKL" },
+  { k: "6", sub: "MNO" },
+  { k: "7", sub: "PQRS" },
+  { k: "8", sub: "TUV" },
+  { k: "9", sub: "WXYZ" },
+  { k: "+", sub: "*" },
+  { k: "0", sub: "#" },
+  { k: "del", sub: "" },
+];
+
+const POLL_OPTIONS = [
+  { label: "3 秒", ms: 3000 },
+  { label: "5 秒", ms: 5000 },
+  { label: "10 秒", ms: 10000 },
+  { label: "手动", ms: 0 },
+] as const;
+
+function readSimAliases(deviceKey: string): Record<string, SimAliasEntry> {
+  if (!deviceKey) return {};
+  try {
+    const all = JSON.parse(localStorage.getItem(SIM_ALIAS_STORAGE) ?? "{}") as Record<
+      string,
+      Record<string, SimAliasEntry>
+    >;
+    return all[deviceKey] ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSimAliases(deviceKey: string, map: Record<string, SimAliasEntry>) {
+  if (!deviceKey) return;
+  try {
+    const all = JSON.parse(localStorage.getItem(SIM_ALIAS_STORAGE) ?? "{}") as Record<
+      string,
+      Record<string, SimAliasEntry>
+    >;
+    all[deviceKey] = map;
+    localStorage.setItem(SIM_ALIAS_STORAGE, JSON.stringify(all));
+  } catch {}
+}
+
+function readEsimPresets(deviceKey: string): CustomEsimPreset[] {
+  if (!deviceKey) return [];
+  try {
+    const all = JSON.parse(localStorage.getItem(ESIM_PRESETS_STORAGE) ?? "{}") as Record<
+      string,
+      CustomEsimPreset[]
+    >;
+    return Array.isArray(all[deviceKey]) ? all[deviceKey]! : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeEsimPresets(deviceKey: string, list: CustomEsimPreset[]) {
+  if (!deviceKey) return;
+  try {
+    const all = JSON.parse(localStorage.getItem(ESIM_PRESETS_STORAGE) ?? "{}") as Record<
+      string,
+      CustomEsimPreset[]
+    >;
+    all[deviceKey] = list;
+    localStorage.setItem(ESIM_PRESETS_STORAGE, JSON.stringify(all));
+  } catch {}
+}
+
+function readSoundEnabled(): boolean {
+  try {
+    return localStorage.getItem(SOUND_STORAGE) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+async function copyText(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function formatTimer(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function SignalBars({ level }: { level: number | null }) {
+  const filled = level ?? 0;
+  return (
+    <span className="pl-signal-bars" aria-hidden="true">
+      {[1, 2, 3, 4].map((bar) => (
+        <span
+          key={bar}
+          className={`pl-signal-bars__bar ${bar <= filled ? "pl-signal-bars__bar--on" : ""}`}
+          style={{ height: `${bar * 2.5 + 1}px` }}
+        />
+      ))}
+    </span>
+  );
+}
+
+function serviceStateLabel(state: string): string {
+  switch (state) {
+    case "in_service":
+      return "正常服务";
+    case "out_of_service":
+      return "无服务";
+    case "emergency_only":
+      return "仅紧急呼叫";
+    case "power_off":
+      return "已关闭";
+    case "inactive":
+      return "未激活";
+    default:
+      return "未知";
+  }
+}
+
+export function PhoneLinkPanel({
+  nodeId = LOCAL_NODE_ID,
+  transportId,
+  serial,
+  onConnect,
+  onNotify,
+}: Props) {
+  const deviceKey = serial || transportId;
+  const [tab, setTab] = useState<PhoneTab>("dialer");
+  const [pollMs, setPollMs] = useState<number>(5000);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(readSoundEnabled);
+  const soundEnabledRef = useRef(soundEnabled);
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+    try {
+      localStorage.setItem(SOUND_STORAGE, soundEnabled ? "1" : "0");
+    } catch {}
+  }, [soundEnabled]);
+
+  // Real-time PhoneBridge WebSocket & Audio state
+  const [bridgeState, setBridgeState] = useState<BridgeState>("connecting");
+  const [bridgeError, setBridgeError] = useState("");
+  const [bridgeReconnectNonce, setBridgeReconnectNonce] = useState(0);
+  const [audioPhase, setAudioPhase] = useState<AudioPhase>("idle");
+  const [audioMuted, setAudioMuted] = useState(false);
+  const [audioNotice, setAudioNotice] = useState("");
+  const [audioDiag, setAudioDiag] = useState<PhoneAudioDiagnostics | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const audioEngineRef = useRef<PhoneAudioEngine | null>(null);
+
+  // Status & SIM state
+  const [status, setStatus] = useState<PhoneStatus | null>(null);
+  const [statusLoading, setStatusLoading] = useState(false);
+  const [statusError, setStatusError] = useState("");
+  const [simAliases, setSimAliases] = useState<Record<string, SimAliasEntry>>(() =>
+    readSimAliases(deviceKey),
+  );
+  const [editingSimId, setEditingSimId] = useState<number | null>(null);
+  const [editLabel, setEditLabel] = useState("");
+  const [editNumber, setEditNumber] = useState("");
+
+  // eSIM remote switching state
+  const [esimPresets, setEsimPresets] = useState<CustomEsimPreset[]>(() =>
+    readEsimPresets(deviceKey),
+  );
+  const [addingEsim, setAddingEsim] = useState(false);
+  const [newEsimLabel, setNewEsimLabel] = useState("");
+  const [newEsimIccid, setNewEsimIccid] = useState("");
+  const [newEsimSlot, setNewEsimSlot] = useState<number>(1);
+  const [switchConfirmIccid, setSwitchConfirmIccid] = useState("");
+  const [switchingIccid, setSwitchingIccid] = useState("");
+  const [switchElapsed, setSwitchElapsed] = useState(0);
+  const [switchMessage, setSwitchMessage] = useState("");
+
+  // Dialer state
+  const [dialNumber, setDialNumber] = useState("");
+  const [selectedSubId, setSelectedSubId] = useState<number | null>(null);
+  const [dialConfirm, setDialConfirm] = useState(false);
+  const [dialBusy, setDialBusy] = useState(false);
+  const [dialFeedback, setDialFeedback] = useState("");
+  const [callElapsedSec, setCallElapsedSec] = useState(0);
+  const callActiveSinceRef = useRef<number | null>(null);
+
+  // SMS state
+  const [smsList, setSmsList] = useState<SmsMessageItem[]>([]);
+  const [smsNextId, setSmsNextId] = useState(0);
+  const [smsLoading, setSmsLoading] = useState(false);
+  const [smsError, setSmsError] = useState("");
+  const [smsSearchOpen, setSmsSearchOpen] = useState(false);
+  const [smsQuery, setSmsQuery] = useState("");
+  const [smsSimFilter, setSmsSimFilter] = useState<number | null>(null);
+  const [activeThread, setActiveThread] = useState<string | null>(null);
+  const [composeOpen, setComposeOpen] = useState(false);
+  const [composeNumber, setComposeNumber] = useState("");
+  const [composeBody, setComposeBody] = useState("");
+  const [composeSubId, setComposeSubId] = useState<number | null>(null);
+  const [composeConfirm, setComposeConfirm] = useState(false);
+  const [composeSending, setComposeSending] = useState(false);
+  const [composeFeedback, setComposeFeedback] = useState("");
+  const [replyBody, setReplyBody] = useState("");
+  const [replySubId, setReplySubId] = useState<number | null>(null);
+  const [replyConfirm, setReplyConfirm] = useState(false);
+  const [replySending, setReplySending] = useState(false);
+  const [replyFeedback, setReplyFeedback] = useState("");
+  const [latestReceipt, setLatestReceipt] = useState<SmsReceiptItem | null>(null);
+  const [copiedKey, setCopiedKey] = useState("");
+  const threadEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Calls state
+  const [calls, setCalls] = useState<CallLogItem[]>([]);
+  const [callsNextId, setCallsNextId] = useState(0);
+  const [callsLoading, setCallsLoading] = useState(false);
+  const [callsError, setCallsError] = useState("");
+  const [callsFilterOpen, setCallsFilterOpen] = useState(false);
+  const [callsSimFilter, setCallsSimFilter] = useState<number | null>(null);
+
+  // Live alerts
+  const [alert, setAlert] = useState<PhoneAlert | null>(null);
+  const lastSmsIdRef = useRef<number>(0);
+  const lastCallStateRef = useRef<string>("idle");
+  const confirmTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setSimAliases(readSimAliases(deviceKey));
+    setEsimPresets(readEsimPresets(deviceKey));
+  }, [deviceKey]);
+
+  useEffect(() => {
+    if (!switchingIccid) {
+      setSwitchElapsed(0);
+      return;
+    }
+    const started = Date.now();
+    const id = window.setInterval(() => {
+      setSwitchElapsed(Math.floor((Date.now() - started) / 1000));
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [switchingIccid]);
+
+  const apiRequest = useCallback(
+    async <T,>(path: string, init?: RequestInit): Promise<T> => {
+      const response = await nodeFetch(nodeId, path, init);
+      const data = (await response.json().catch(() => ({}))) as T & {
+        message?: string;
+      };
+      if (!response.ok) {
+        throw new Error(data.message || `请求失败 (${response.status})`);
+      }
+      return data;
+    },
+    [nodeId],
+  );
+
+  // Stop browser audio cleanly
+  const stopCallAudio = useCallback(() => {
+    audioEngineRef.current?.stop();
+    audioEngineRef.current = null;
+    setAudioPhase("idle");
+    setAudioMuted(false);
+    setAudioNotice("");
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ t: "media_stop" }));
+    }
+  }, []);
+
+  // Start bidirectional browser call audio over /ws/phone
+  const startCallAudio = useCallback(async () => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      throw new Error("实时桥接未连接，无法建立浏览器双向语音");
+    }
+    setAudioPhase("connecting");
+    setAudioNotice("");
+    const engine = createPhoneAudioEngine((pcm) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(pcm);
+      }
+    });
+    audioEngineRef.current = engine;
+    try {
+      await engine.start();
+      ws.send(JSON.stringify({ t: "media_start" }));
+    } catch (error) {
+      engine.stop();
+      audioEngineRef.current = null;
+      setAudioPhase("idle");
+      const msg = formatError(error);
+      setAudioNotice(msg);
+      throw new Error(msg);
+    }
+  }, []);
+
+  const toggleAudioMute = useCallback(() => {
+    setAudioMuted((prev) => {
+      const next = !prev;
+      audioEngineRef.current?.setMuted(next);
+      return next;
+    });
+  }, []);
+
+  const recaptureMic = useCallback(async () => {
+    try {
+      await audioEngineRef.current?.recapture();
+      setAudioNotice("已重新采集麦克风");
+      window.setTimeout(() => setAudioNotice(""), 2000);
+    } catch (error) {
+      setAudioNotice(formatError(error));
+    }
+  }, []);
+
+  const sims = useMemo(() => status?.sims ?? [], [status?.sims]);
+  const activeSims = useMemo(() => sims.filter((s) => s.active), [sims]);
+
+  const simDisplayLabel = useCallback(
+    (sim: SimCardInfo) => {
+      const alias = simAliases[String(sim.id)];
+      if (alias?.label?.trim()) return alias.label.trim();
+      return sim.displayName || sim.carrierName || `SIM ${sim.slot >= 0 ? sim.slot + 1 : sim.id}`;
+    },
+    [simAliases],
+  );
+
+  const simDisplayNumber = useCallback(
+    (sim: SimCardInfo) => {
+      const alias = simAliases[String(sim.id)];
+      return alias?.number?.trim() || sim.number || "";
+    },
+    [simAliases],
+  );
+
+  const formatSubTag = useCallback(
+    (subId: number | null | undefined) => {
+      if (!subId || subId <= 0) return "";
+      const matched = sims.find((s) => s.id === subId);
+      if (matched) return simDisplayLabel(matched);
+      return `SIM #${subId}`;
+    },
+    [sims, simDisplayLabel],
+  );
+
+  // Keep selected SIM synced to active SIMs
+  useEffect(() => {
+    if (!activeSims.length) {
+      setSelectedSubId(null);
+      setComposeSubId(null);
+      return;
+    }
+    if (selectedSubId === null || !activeSims.some((s) => s.id === selectedSubId)) {
+      const preferred =
+        activeSims.find((s) => s.id === status?.defaultVoiceSubId) ?? activeSims[0]!;
+      setSelectedSubId(preferred.id);
+    }
+    if (composeSubId === null || !activeSims.some((s) => s.id === composeSubId)) {
+      const preferred =
+        activeSims.find((s) => s.id === status?.defaultSmsSubId) ?? activeSims[0]!;
+      setComposeSubId(preferred.id);
+    }
+  }, [activeSims, selectedSubId, composeSubId, status?.defaultVoiceSubId, status?.defaultSmsSubId]);
+
+  const loadStatus = useCallback(
+    async (silent = false) => {
+      if (!transportId) return;
+      if (!silent) setStatusLoading(true);
+      setStatusError("");
+      try {
+        const params = new URLSearchParams({ transportId });
+        const next = await apiRequest<PhoneStatus>(
+          `/api/device/phone/status?${params.toString()}`,
+        );
+        setStatus(next);
+        if (next.call.state === "ringing" && lastCallStateRef.current !== "ringing") {
+          if (soundEnabledRef.current) playPhoneAlertSound("incoming_call");
+          setAlert({
+            id: `call-${Date.now()}`,
+            kind: "call",
+            title: "收到来电",
+            body: next.call.number || "未知号码",
+            number: next.call.number,
+          });
+        }
+        lastCallStateRef.current = next.call.state;
+      } catch (error) {
+        setStatusError(formatError(error));
+      } finally {
+        if (!silent) setStatusLoading(false);
+      }
+    },
+    [transportId, apiRequest],
+  );
+
+  const loadSms = useCallback(
+    async ({ beforeId = 0, silent = false } = {}) => {
+      if (!transportId) return;
+      if (!silent) setSmsLoading(true);
+      setSmsError("");
+      try {
+        const params = new URLSearchParams({ transportId, limit: "80" });
+        if (beforeId > 0) params.set("beforeId", String(beforeId));
+        const res = await apiRequest<{ messages: SmsMessageItem[]; nextId: number }>(
+          `/api/device/phone/sms?${params.toString()}`,
+        );
+        setSmsList((prev) => {
+          const merged = beforeId > 0 ? [...prev, ...res.messages] : res.messages;
+          return [...new Map(merged.map((m) => [m.id, m])).values()].sort(
+            (a, b) => b.date - a.date || b.id - a.id,
+          );
+        });
+        setSmsNextId(res.nextId || 0);
+        const newest = res.messages[0];
+        if (newest && beforeId === 0) {
+          if (lastSmsIdRef.current > 0 && newest.id > lastSmsIdRef.current && newest.type === 1) {
+            if (soundEnabledRef.current) playPhoneAlertSound("sms");
+            setAlert({
+              id: `sms-${newest.id}`,
+              kind: "sms",
+              title: `新短信 · ${newest.number || "未知号码"}`,
+              body: newest.body,
+              number: newest.number,
+            });
+          }
+          lastSmsIdRef.current = Math.max(lastSmsIdRef.current, newest.id);
+        }
+      } catch (error) {
+        setSmsError(formatError(error));
+      } finally {
+        if (!silent) setSmsLoading(false);
+      }
+    },
+    [transportId, apiRequest],
+  );
+
+  const loadCalls = useCallback(
+    async ({ beforeId = 0, silent = false } = {}) => {
+      if (!transportId) return;
+      if (!silent) setCallsLoading(true);
+      setCallsError("");
+      try {
+        const params = new URLSearchParams({ transportId, limit: "50" });
+        if (beforeId > 0) params.set("beforeId", String(beforeId));
+        const res = await apiRequest<{ calls: CallLogItem[]; nextId: number }>(
+          `/api/device/phone/calls?${params.toString()}`,
+        );
+        setCalls((prev) => {
+          const merged = beforeId > 0 ? [...prev, ...res.calls] : res.calls;
+          return [...new Map(merged.map((c) => [c.id, c])).values()].sort(
+            (a, b) => b.date - a.date || b.id - a.id,
+          );
+        });
+        setCallsNextId(res.nextId || 0);
+      } catch (error) {
+        setCallsError(formatError(error));
+      } finally {
+        if (!silent) setCallsLoading(false);
+      }
+    },
+    [transportId, apiRequest],
+  );
+
+  // Connect real-time /ws/phone WebSocket (supports both local and remote HTTP nodes)
+  useEffect(() => {
+    if (!transportId) return;
+    const targetNodeId = normalizeNodeId(nodeId);
+    if (isMeshNodeId(targetNodeId)) {
+      setBridgeState("adb");
+      setBridgeError("");
+      return;
+    }
+
+    let closedByEffect = false;
+    setBridgeState("connecting");
+    setBridgeError("");
+
+    const wsPath =
+      targetNodeId === LOCAL_NODE_ID
+        ? "/ws/phone"
+        : `/ws/nodes/${encodeURIComponent(targetNodeId)}/phone`;
+    const url = new URL(wsPath, location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    url.searchParams.set("transportId", transportId);
+
+    const ws = new WebSocket(url);
+    ws.binaryType = "arraybuffer";
+    wsRef.current = ws;
+
+    ws.onmessage = (event) => {
+      if (closedByEffect) return;
+      if (event.data instanceof ArrayBuffer) {
+        audioEngineRef.current?.playDownlink(event.data);
+        return;
+      }
+      if (typeof event.data !== "string") return;
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(event.data) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      if (msg.t === "bridge") {
+        if (msg.connected) {
+          setBridgeState("live");
+          setBridgeError("");
+        } else {
+          setBridgeState("adb");
+          if (typeof msg.error === "string") setBridgeError(msg.error);
+          stopCallAudio();
+        }
+        return;
+      }
+
+      if (msg.t === "status" && msg.data) {
+        const next = msg.data as PhoneStatus;
+        setStatus(next);
+        lastCallStateRef.current = next.call.state;
+        return;
+      }
+
+      if (msg.t === "event") {
+        const ev = String(msg.event ?? "");
+        const data = (msg.data as Record<string, unknown>) ?? {};
+
+        if (ev === "call") {
+          const nextCall = data as unknown as PhoneCallState;
+          setStatus((prev) => (prev ? { ...prev, call: nextCall, updatedAt: Date.now() } : prev));
+          if (nextCall.state === "ringing" && lastCallStateRef.current !== "ringing") {
+            if (soundEnabledRef.current) playPhoneAlertSound("incoming_call");
+            setAlert({
+              id: `call-${Date.now()}`,
+              kind: "call",
+              title: "收到来电",
+              body: nextCall.number || "未知号码",
+              number: nextCall.number,
+            });
+          }
+          if (nextCall.state === "idle" && lastCallStateRef.current !== "idle") {
+            stopCallAudio();
+            void loadCalls({ silent: true });
+          }
+          lastCallStateRef.current = nextCall.state;
+          return;
+        }
+
+        if (ev === "sms") {
+          const item = data as unknown as SmsMessageItem;
+          if (item && typeof item.id === "number") {
+            setSmsList((prev) =>
+              [item, ...prev.filter((m) => m.id !== item.id)].sort(
+                (a, b) => b.date - a.date || b.id - a.id,
+              ),
+            );
+            if (item.id > lastSmsIdRef.current && item.type === 1) {
+              if (soundEnabledRef.current) playPhoneAlertSound("sms");
+              setAlert({
+                id: `sms-${item.id}`,
+                kind: "sms",
+                title: `新短信 · ${item.number || "未知号码"}`,
+                body: item.body,
+                number: item.number,
+              });
+            }
+            lastSmsIdRef.current = Math.max(lastSmsIdRef.current, item.id);
+          }
+          return;
+        }
+
+        if (ev === "sms_status") {
+          const receipt = data as unknown as SmsReceiptItem;
+          setLatestReceipt(receipt);
+          if (receipt.phase === "sent") {
+            void loadSms({ silent: true });
+          }
+          return;
+        }
+
+        if (ev === "media") {
+          if (data.active) {
+            setAudioPhase("active");
+            setAudioNotice("");
+          } else {
+            audioEngineRef.current?.stop();
+            audioEngineRef.current = null;
+            setAudioPhase("idle");
+            setAudioMuted(false);
+            if (typeof data.error === "string" && data.error) {
+              setAudioNotice(data.error);
+            }
+          }
+          return;
+        }
+
+        if (ev === "media_diagnostics") {
+          setAudioDiag(data as unknown as PhoneAudioDiagnostics);
+        }
+      }
+    };
+
+    ws.onerror = () => {
+      if (!closedByEffect) {
+        setBridgeState("adb");
+      }
+    };
+
+    ws.onclose = () => {
+      if (wsRef.current === ws) wsRef.current = null;
+      if (!closedByEffect) {
+        setBridgeState("adb");
+        audioEngineRef.current?.stop();
+        audioEngineRef.current = null;
+        setAudioPhase("idle");
+      }
+    };
+
+    return () => {
+      closedByEffect = true;
+      audioEngineRef.current?.stop();
+      audioEngineRef.current = null;
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+        ws.close();
+      }
+      if (wsRef.current === ws) wsRef.current = null;
+    };
+  }, [transportId, nodeId, bridgeReconnectNonce, stopCallAudio, loadCalls, loadSms]);
+
+  // Initial HTTP data load
+  useEffect(() => {
+    if (!transportId) return;
+    lastSmsIdRef.current = 0;
+    lastCallStateRef.current = "idle";
+    void loadStatus();
+    void loadSms();
+    void loadCalls();
+  }, [transportId, loadStatus, loadSms, loadCalls]);
+
+  // Periodic polling only when NOT on live WebSocket bridge (or manual refresh)
+  useEffect(() => {
+    if (!transportId || pollMs <= 0 || bridgeState === "live") return;
+    const id = window.setInterval(() => {
+      void loadStatus(true);
+      if (tab === "sms") void loadSms({ silent: true });
+    }, pollMs);
+    return () => window.clearInterval(id);
+  }, [transportId, pollMs, bridgeState, tab, loadStatus, loadSms]);
+
+  // ESC key steps back from SMS subpages before closing panel
+  useEffect(() => {
+    if (tab !== "sms" || (!activeThread && !composeOpen)) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (composeOpen) {
+          setComposeOpen(false);
+          setComposeFeedback("");
+          setComposeConfirm(false);
+        } else if (activeThread) {
+          setActiveThread(null);
+          setReplyFeedback("");
+          setReplyConfirm(false);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [tab, activeThread, composeOpen]);
+
+  // Clear two-tap confirmation timers
+  useEffect(() => {
+    setDialConfirm(false);
+  }, [dialNumber, selectedSubId]);
+
+  useEffect(
+    () => () => {
+      if (confirmTimerRef.current) window.clearTimeout(confirmTimerRef.current);
+    },
+    [],
+  );
+
+  const scheduleConfirmReset = (reset: () => void) => {
+    if (confirmTimerRef.current) window.clearTimeout(confirmTimerRef.current);
+    confirmTimerRef.current = window.setTimeout(reset, 4000);
+  };
+
+  // Call state & live call duration timer
+  const call = status?.call ?? {
+    state: "unknown" as const,
+    number: "",
+    simSlot: null,
+    subscriptionId: null,
+    at: 0,
+  };
+  const inCall = call.state === "ringing" || call.state === "offhook" || audioPhase !== "idle";
+  const isCallAnswered =
+    call.foreground === "active" || (!call.precise && call.state === "offhook");
+
+  useEffect(() => {
+    if (!isCallAnswered) {
+      callActiveSinceRef.current = null;
+      setCallElapsedSec(0);
+      return;
+    }
+    if (!callActiveSinceRef.current) {
+      callActiveSinceRef.current = Date.now();
+    }
+    const id = window.setInterval(() => {
+      if (callActiveSinceRef.current) {
+        setCallElapsedSec(Math.floor((Date.now() - callActiveSinceRef.current) / 1000));
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isCallAnswered]);
+
+  const handleDial = async () => {
+    if (!isValidDialNumber(dialNumber) || dialBusy) return;
+    if (!dialConfirm) {
+      setDialConfirm(true);
+      scheduleConfirmReset(() => setDialConfirm(false));
+      return;
+    }
+    setDialConfirm(false);
+    setDialBusy(true);
+    setDialFeedback("");
+    try {
+      if (bridgeState === "live" && audioPhase === "idle") {
+        setDialFeedback("正在建立双向语音通道…");
+        try {
+          await startCallAudio();
+        } catch (audioErr) {
+          // Allow dialing even if browser mic is unavailable, but inform user
+          setAudioNotice(formatError(audioErr));
+        }
+      }
+      const selectedSim = activeSims.find((s) => s.id === selectedSubId);
+      await apiRequest("/api/device/phone/call/dial", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          transportId,
+          number: normalizePhoneNumber(dialNumber),
+          subscriptionId: selectedSim?.id,
+          slot: selectedSim?.slot,
+        }),
+      });
+      setDialFeedback("已发起呼叫");
+      onNotify?.(`正在呼叫 ${dialNumber.trim()}`, "success");
+      window.setTimeout(() => void loadStatus(true), 700);
+    } catch (error) {
+      stopCallAudio();
+      const msg = formatError(error);
+      setDialFeedback(msg);
+      onNotify?.(msg, "error");
+    } finally {
+      setDialBusy(false);
+    }
+  };
+
+  const handleCallAction = async (action: "answer" | "hangup") => {
+    setDialBusy(true);
+    setDialFeedback("");
+    try {
+      if (action === "hangup") {
+        stopCallAudio();
+      } else if (action === "answer" && bridgeState === "live" && audioPhase === "idle") {
+        setDialFeedback("正在建立双向语音通道…");
+        try {
+          await startCallAudio();
+        } catch (audioErr) {
+          setAudioNotice(formatError(audioErr));
+        }
+      }
+      await apiRequest(`/api/device/phone/call/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ transportId }),
+      });
+      onNotify?.(action === "answer" ? "已接听来电" : "已挂断通话", "info");
+      window.setTimeout(() => {
+        void loadStatus(true);
+        if (action === "hangup") void loadCalls({ silent: true });
+      }, 600);
+    } catch (error) {
+      if (action === "answer") stopCallAudio();
+      const msg = formatError(error);
+      setDialFeedback(msg);
+      onNotify?.(msg, "error");
+    } finally {
+      setDialBusy(false);
+    }
+  };
+
+  const handleCallControl = async (action: "mute" | "vol-up" | "vol-down") => {
+    if (action === "mute" && audioPhase === "active") {
+      toggleAudioMute();
+      return;
+    }
+    try {
+      await apiRequest("/api/device/phone/call/control", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ transportId, action }),
+      });
+    } catch (error) {
+      onNotify?.(formatError(error), "error");
+    }
+  };
+
+  const handleDialKey = (key: string) => {
+    if (key === "del") {
+      setDialNumber((prev) => prev.slice(0, -1));
+      return;
+    }
+    if (dialNumber.length < 24) {
+      setDialNumber((prev) => prev + key);
+    }
+    if (call.state === "offhook" && /^[0-9*#]$/.test(key)) {
+      void apiRequest("/api/device/phone/call/dtmf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ transportId, digit: key }),
+      }).catch(() => undefined);
+    }
+  };
+
+  // SMS grouping & filtering
+  const filteredSms = useMemo(() => {
+    const q = smsQuery.trim().toLowerCase();
+    return smsList.filter((m) => {
+      if (smsSimFilter !== null && m.subscriptionId !== smsSimFilter) return false;
+      if (q && !m.body.toLowerCase().includes(q) && !m.number.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [smsList, smsQuery, smsSimFilter]);
+
+  const smsThreads = useMemo<SmsThreadItem[]>(() => {
+    const map = new Map<string, SmsThreadItem>();
+    for (const m of filteredSms) {
+      const key = m.number?.trim() || `#${m.id}`;
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, { key, number: m.number || "", latest: m, count: 1 });
+      } else {
+        existing.count += 1;
+        if (m.date > existing.latest.date || (m.date === existing.latest.date && m.id > existing.latest.id)) {
+          existing.latest = m;
+        }
+      }
+    }
+    return [...map.values()].sort(
+      (a, b) => b.latest.date - a.latest.date || b.latest.id - a.latest.id,
+    );
+  }, [filteredSms]);
+
+  const threadMessages = useMemo(() => {
+    if (!activeThread) return [];
+    const normalized = normalizePhoneNumber(activeThread);
+    return smsList
+      .filter(
+        (m) =>
+          m.number === activeThread ||
+          (normalized && normalizePhoneNumber(m.number) === normalized),
+      )
+      .sort((a, b) => a.date - b.date || a.id - b.id);
+  }, [activeThread, smsList]);
+
+  useEffect(() => {
+    if (!activeThread) return;
+    const latest = threadMessages[threadMessages.length - 1];
+    if (latest && latest.subscriptionId > 0 && activeSims.some((s) => s.id === latest.subscriptionId)) {
+      setReplySubId(latest.subscriptionId);
+    } else if (activeSims.length > 0) {
+      setReplySubId(
+        activeSims.find((s) => s.id === status?.defaultSmsSubId)?.id ?? activeSims[0]!.id,
+      );
+    }
+    window.setTimeout(() => {
+      threadEndRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
+    }, 30);
+  }, [activeThread, threadMessages.length, activeSims, status?.defaultSmsSubId]);
+
+  const handleCopyCode = async (key: string, code: string) => {
+    const ok = await copyText(code);
+    if (ok) {
+      setCopiedKey(key);
+      onNotify?.(`已复制验证码 ${code}`, "success");
+      window.setTimeout(() => {
+        setCopiedKey((curr) => (curr === key ? "" : curr));
+      }, 1800);
+    }
+  };
+
+  const sendSms = async (
+    targetNumber: string,
+    text: string,
+    subId: number | null,
+    mode: "auto" | "composer",
+    callbacks: {
+      setSending: (v: boolean) => void;
+      setFeedback: (v: string) => void;
+      onSuccess: () => void;
+    },
+  ) => {
+    callbacks.setSending(true);
+    callbacks.setFeedback("");
+    setLatestReceipt(null);
+    try {
+      const res = await apiRequest<SmsSendResult>("/api/device/phone/sms/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          transportId,
+          number: normalizePhoneNumber(targetNumber),
+          body: text.trim(),
+          subscriptionId: subId ?? undefined,
+          mode,
+        }),
+      });
+      callbacks.setFeedback(res.message || "短信已发送");
+      onNotify?.(res.message || "短信已发送", res.mode === "direct" ? "success" : "info");
+      callbacks.onSuccess();
+      window.setTimeout(() => void loadSms({ silent: true }), 1200);
+    } catch (error) {
+      const msg = formatError(error);
+      callbacks.setFeedback(msg);
+      onNotify?.(msg, "error");
+    } finally {
+      callbacks.setSending(false);
+    }
+  };
+
+  const handleSendReply = async (mode: "auto" | "composer" = "auto") => {
+    if (!activeThread || !replyBody.trim() || replySending) return;
+    if (mode === "auto" && !replyConfirm) {
+      setReplyConfirm(true);
+      scheduleConfirmReset(() => setReplyConfirm(false));
+      return;
+    }
+    setReplyConfirm(false);
+    await sendSms(activeThread, replyBody, replySubId, mode, {
+      setSending: setReplySending,
+      setFeedback: setReplyFeedback,
+      onSuccess: () => setReplyBody(""),
+    });
+  };
+
+  const handleSendCompose = async (mode: "auto" | "composer" = "auto") => {
+    if (!isValidSmsNumber(composeNumber) || !composeBody.trim() || composeSending) return;
+    if (mode === "auto" && !composeConfirm) {
+      setComposeConfirm(true);
+      scheduleConfirmReset(() => setComposeConfirm(false));
+      return;
+    }
+    setComposeConfirm(false);
+    await sendSms(composeNumber, composeBody, composeSubId, mode, {
+      setSending: setComposeSending,
+      setFeedback: setComposeFeedback,
+      onSuccess: () => {
+        const target = normalizePhoneNumber(composeNumber);
+        setComposeBody("");
+        setComposeOpen(false);
+        setActiveThread(target);
+      },
+    });
+  };
+
+  const filteredCalls = useMemo(() => {
+    if (callsSimFilter === null) return calls;
+    return calls.filter((c) => c.subscriptionId === callsSimFilter);
+  }, [calls, callsSimFilter]);
+
+  const saveSimAlias = (simId: number) => {
+    const next = {
+      ...simAliases,
+      [String(simId)]: {
+        label: editLabel.trim() || undefined,
+        number: editNumber.trim() || undefined,
+      },
+    };
+    setSimAliases(next);
+    writeSimAliases(deviceKey, next);
+    setEditingSimId(null);
+    onNotify?.("已保存卡槽备注", "success");
+  };
+
+  const handleAddEsimPreset = () => {
+    const iccid = newEsimIccid.trim();
+    if (!/^[0-9]{18,22}$/.test(iccid)) {
+      onNotify?.("请输入合法的 18–22 位 ICCID", "error");
+      return;
+    }
+    const label = newEsimLabel.trim() || `eSIM …${iccid.slice(-6)}`;
+    const next = [
+      ...esimPresets.filter((p) => p.iccid !== iccid),
+      { id: crypto.randomUUID(), label, iccid, slot: newEsimSlot },
+    ];
+    setEsimPresets(next);
+    writeEsimPresets(deviceKey, next);
+    setNewEsimLabel("");
+    setNewEsimIccid("");
+    setAddingEsim(false);
+    onNotify?.(`已保存 eSIM 预设「${label}」`, "success");
+  };
+
+  const handleRemoveEsimPreset = (id: string) => {
+    const next = esimPresets.filter((p) => p.id !== id);
+    setEsimPresets(next);
+    writeEsimPresets(deviceKey, next);
+  };
+
+  const handleSwitchEsim = async (iccid: string, targetLabel: string, slot: number) => {
+    if (switchingIccid) return;
+    if (switchConfirmIccid !== iccid) {
+      setSwitchConfirmIccid(iccid);
+      scheduleConfirmReset(() => setSwitchConfirmIccid(""));
+      return;
+    }
+    setSwitchConfirmIccid("");
+    setSwitchingIccid(iccid);
+    setSwitchMessage("");
+    try {
+      const res = await apiRequest<SwitchSimResult>("/api/device/phone/sim/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          transportId,
+          expectedIccid: iccid,
+          targetLabel,
+          slot,
+          timeoutMs: 45000,
+        }),
+      });
+      const msg = res.matched
+        ? `已成功切换到「${targetLabel}」并确认 ICCID 激活`
+        : res.detail || "已触发切卡，请等待 30–45 秒运营商注网后刷新查看";
+      setSwitchMessage(msg);
+      onNotify?.(msg, res.matched ? "success" : "info");
+      if (res.sims?.length) {
+        setStatus((prev) => (prev ? { ...prev, sims: res.sims, updatedAt: Date.now() } : prev));
+      } else {
+        void loadStatus(true);
+      }
+    } catch (error) {
+      const msg = formatError(error);
+      setSwitchMessage(msg);
+      onNotify?.(msg, "error");
+    } finally {
+      setSwitchingIccid("");
+    }
+  };
+
+  if (!transportId) {
+    return (
+      <DevicePrompt
+        description="连接 Android 设备后即可直接拨打电话、双向语音通话、收发短信与查看通话记录。"
+        onConnect={onConnect}
+      />
+    );
+  }
+
+  return (
+    <div className="pl-root">
+      {/* Persistent active-call bar when on other tabs */}
+      {inCall && tab !== "dialer" && (
+        <div
+          className="pl-active-call-bar"
+          role="button"
+          tabIndex={0}
+          onClick={() => setTab("dialer")}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") setTab("dialer");
+          }}
+        >
+          <span>
+            {callPhaseLabel(call)}
+            {call.number ? ` · ${call.number}` : ""}
+            {isCallAnswered ? ` · ${formatTimer(callElapsedSec)}` : ""}
+          </span>
+          <button
+            type="button"
+            className="pl-btn pl-btn--danger pl-btn--sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleCallAction("hangup");
+            }}
+          >
+            挂断
+          </button>
+        </div>
+      )}
+
+      {alert && (
+        <button
+          type="button"
+          className={`pl-alert-bar ${alert.kind === "sms" ? "pl-alert-bar--sms" : ""}`}
+          onClick={() => {
+            if (alert.kind === "call") {
+              setTab("dialer");
+            } else {
+              setTab("sms");
+              if (alert.number) setActiveThread(alert.number);
+            }
+            setAlert(null);
+          }}
+        >
+          {alert.kind === "call" ? <PhoneCall size={16} /> : <MessageSquare size={16} />}
+          <div className="pl-alert-bar__body">
+            <div className="pl-alert-bar__title">{alert.title}</div>
+            <div className="pl-alert-bar__sub">{alert.body}</div>
+          </div>
+          <span
+            className="pl-icon-btn"
+            role="button"
+            aria-label="关闭提醒"
+            onClick={(e) => {
+              e.stopPropagation();
+              setAlert(null);
+            }}
+          >
+            <X size={14} />
+          </span>
+        </button>
+      )}
+
+      <div className="pl-main">
+        {/* TAB 1: DIALER */}
+        {tab === "dialer" && (
+          <>
+            <div className="pl-toolbar">
+              <div className="pl-toolbar__title">
+                <span
+                  className={`pl-pill ${
+                    bridgeState === "live"
+                      ? "pl-pill--ok"
+                      : bridgeState === "connecting"
+                        ? "pl-pill--accent"
+                        : "pl-pill--warn"
+                  }`}
+                >
+                  <span className="pl-dot" />
+                  {bridgeState === "live"
+                    ? "实时桥接"
+                    : bridgeState === "connecting"
+                      ? "连接中…"
+                      : "ADB 模式"}
+                </span>
+                {status?.model && <span className="pl-muted truncate">{status.model}</span>}
+              </div>
+              <div className="pl-toolbar__actions">
+                <button
+                  type="button"
+                  className="pl-icon-btn"
+                  aria-label="刷新状态"
+                  title="刷新状态"
+                  disabled={statusLoading}
+                  onClick={() => void loadStatus()}
+                >
+                  <RefreshCw size={16} className={statusLoading ? "animate-spin" : ""} />
+                </button>
+              </div>
+            </div>
+
+            <div className="pl-dialer">
+              {activeSims.length > 0 && (
+                <div className="pl-chip-strip" role="radiogroup" aria-label="选择拨号 SIM 卡">
+                  {activeSims.map((sim) => {
+                    const selected = sim.id === selectedSubId;
+                    const num = simDisplayNumber(sim);
+                    return (
+                      <button
+                        key={sim.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        className={`pl-sim-chip ${selected ? "pl-sim-chip--selected" : ""}`}
+                        onClick={() => setSelectedSubId(sim.id)}
+                      >
+                        <SignalBars level={sim.signalLevel} />
+                        <span>{simDisplayLabel(sim)}</span>
+                        {num && <span className="pl-mono pl-muted">{num}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {statusError && (
+                <p className="pl-muted" style={{ color: "var(--pl-danger)" }} role="alert">
+                  {statusError}
+                </p>
+              )}
+
+              {inCall && (
+                <section className="pl-call-stage" aria-live="polite">
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <span className="pl-pill pl-pill--ok">{callPhaseLabel(call)}</span>
+                    {isCallAnswered && (
+                      <span className="pl-pill pl-mono">{formatTimer(callElapsedSec)}</span>
+                    )}
+                  </div>
+                  <div className="pl-call-stage__number pl-mono">
+                    {call.number || dialNumber || "通话中"}
+                  </div>
+                  {call.subscriptionId && (
+                    <span className="pl-muted">{formatSubTag(call.subscriptionId)}</span>
+                  )}
+                  <span className="pl-muted" style={{ fontSize: 12 }}>
+                    {audioPhase === "connecting"
+                      ? "正在建立双向语音通道…"
+                      : audioPhase === "active"
+                        ? isCallAnswered
+                          ? audioDiag?.gate === "open"
+                            ? "双向语音已接通"
+                            : `语音就绪（${audioDiag?.gate || "等待路由"}）`
+                          : "对方响铃中（接通后自动开麦）"
+                        : bridgeState === "live"
+                          ? "当前使用手机本机音频"
+                          : "ADB 控制模式（音频在手机端）"}
+                  </span>
+                  {audioNotice && (
+                    <span className="pl-muted" style={{ color: "var(--pl-warn)", fontSize: 12 }} role="alert">
+                      {audioNotice}
+                    </span>
+                  )}
+
+                  <div className="pl-call-stage__actions">
+                    {call.state === "ringing" && (
+                      <button
+                        type="button"
+                        className="pl-btn pl-btn--ok"
+                        disabled={dialBusy}
+                        onClick={() => void handleCallAction("answer")}
+                      >
+                        <PhoneCall size={16} /> 接听
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="pl-btn pl-btn--danger"
+                      disabled={dialBusy}
+                      onClick={() => void handleCallAction("hangup")}
+                    >
+                      <PhoneOff size={16} /> 挂断
+                    </button>
+                    {bridgeState === "live" && audioPhase === "idle" && call.state === "offhook" && (
+                      <button
+                        type="button"
+                        className="pl-btn pl-btn--ghost pl-btn--sm"
+                        onClick={() => void startCallAudio().catch(() => undefined)}
+                      >
+                        <Headphones size={14} /> 浏览器语音
+                      </button>
+                    )}
+                    {audioPhase === "active" && (
+                      <>
+                        <button
+                          type="button"
+                          className="pl-btn pl-btn--ghost pl-btn--sm"
+                          aria-pressed={audioMuted}
+                          onClick={toggleAudioMute}
+                        >
+                          {audioMuted ? <MicOff size={14} /> : <Mic size={14} />}
+                          {audioMuted ? "取消静音" : "静音"}
+                        </button>
+                        <button
+                          type="button"
+                          className="pl-btn pl-btn--ghost pl-btn--sm"
+                          title="重新采集麦克风"
+                          onClick={() => void recaptureMic()}
+                        >
+                          <RefreshCw size={14} />
+                        </button>
+                      </>
+                    )}
+                    {audioPhase === "idle" && (
+                      <>
+                        <button
+                          type="button"
+                          className="pl-btn pl-btn--ghost pl-btn--sm"
+                          onClick={() => void handleCallControl("mute")}
+                        >
+                          <MicOff size={14} /> 静音
+                        </button>
+                        <button
+                          type="button"
+                          className="pl-btn pl-btn--ghost pl-btn--sm"
+                          onClick={() => void handleCallControl("vol-down")}
+                          aria-label="音量减"
+                        >
+                          <Volume1 size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="pl-btn pl-btn--ghost pl-btn--sm"
+                          onClick={() => void handleCallControl("vol-up")}
+                          aria-label="音量加"
+                        >
+                          <Volume2 size={14} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </section>
+              )}
+
+              <div className="pl-dial-display">
+                <input
+                  type="tel"
+                  className="pl-dial-input pl-mono"
+                  aria-label="输入对方号码"
+                  placeholder="输入号码"
+                  maxLength={24}
+                  value={dialNumber}
+                  onChange={(e) => setDialNumber(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && isValidDialNumber(dialNumber) && !inCall) {
+                      void handleDial();
+                    }
+                  }}
+                />
+                {dialFeedback && (
+                  <span className="pl-muted" role="status">
+                    {dialFeedback}
+                  </span>
+                )}
+              </div>
+
+              <div className="pl-dialpad" aria-label="拨号键盘">
+                {DIAL_KEYS.map((item) => (
+                  <button
+                    key={item.k}
+                    type="button"
+                    className="pl-dialpad__key"
+                    aria-label={item.k === "del" ? "退格" : item.k}
+                    onClick={() => handleDialKey(item.k)}
+                  >
+                    {item.k === "del" ? (
+                      <Delete size={20} />
+                    ) : (
+                      <>
+                        <span className="pl-dialpad__num">{item.k}</span>
+                        {item.sub && <span className="pl-dialpad__sub">{item.sub}</span>}
+                      </>
+                    )}
+                  </button>
+                ))}
+              </div>
+
+              <div className="pl-dial-cta">
+                <button
+                  type="button"
+                  className={`pl-btn pl-dial-cta__btn ${dialConfirm ? "pl-btn--pending" : "pl-btn--ok"}`}
+                  disabled={dialBusy || !isValidDialNumber(dialNumber) || inCall}
+                  onClick={() => void handleDial()}
+                >
+                  <Phone size={18} />
+                  {dialConfirm ? "再次点击确认呼叫" : "呼叫"}
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* TAB 2: SMS - THREAD SUBPAGE */}
+        {tab === "sms" && activeThread && !composeOpen && (
+          <div className="pl-subpage">
+            <div className="pl-toolbar">
+              <div className="pl-toolbar__title">
+                <button
+                  type="button"
+                  className="pl-icon-btn"
+                  aria-label="返回短信列表"
+                  onClick={() => {
+                    setActiveThread(null);
+                    setReplyFeedback("");
+                    setReplyConfirm(false);
+                  }}
+                >
+                  <ArrowLeft size={18} />
+                </button>
+                <span className="pl-mono truncate">{activeThread}</span>
+              </div>
+              <div className="pl-toolbar__actions">
+                <button
+                  type="button"
+                  className="pl-icon-btn"
+                  title="拨打此号码"
+                  aria-label="拨打此号码"
+                  onClick={() => {
+                    setDialNumber(activeThread);
+                    setTab("dialer");
+                  }}
+                >
+                  <Phone size={16} />
+                </button>
+                <button
+                  type="button"
+                  className="pl-icon-btn"
+                  title="刷新会话"
+                  aria-label="刷新会话"
+                  disabled={smsLoading}
+                  onClick={() => void loadSms()}
+                >
+                  <RefreshCw size={16} className={smsLoading ? "animate-spin" : ""} />
+                </button>
+              </div>
+            </div>
+
+            <div className="pl-thread-messages">
+              {threadMessages.length === 0 ? (
+                <div className="pl-empty">暂无此号码的短信记录</div>
+              ) : (
+                threadMessages.map((msg) => {
+                  const isOut = msg.type === 2 || msg.type === 4 || msg.type === 6;
+                  const otp = !isOut ? extractVerificationCode(msg.body) : null;
+                  const copyId = `thread-${msg.id}`;
+                  const tag = formatSubTag(msg.subscriptionId);
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`pl-bubble-wrap ${isOut ? "pl-bubble-wrap--out" : "pl-bubble-wrap--in"}`}
+                    >
+                      <div className={`pl-bubble ${isOut ? "pl-bubble--out" : "pl-bubble--in"}`}>
+                        {msg.body}
+                      </div>
+                      {otp && (
+                        <button
+                          type="button"
+                          className={`pl-otp-btn ${copiedKey === copyId ? "pl-otp-btn--copied" : ""}`}
+                          onClick={() => void handleCopyCode(copyId, otp)}
+                        >
+                          {copiedKey === copyId ? <Check size={12} /> : <Copy size={12} />}
+                          {copiedKey === copyId ? `已复制 ${otp}` : `复制验证码 ${otp}`}
+                        </button>
+                      )}
+                      <div className="pl-bubble-meta">
+                        <span>{formatRelativeTime(msg.date)}</span>
+                        {tag && <span>· {tag}</span>}
+                        {msg.type === 5 && (
+                          <span style={{ color: "var(--pl-danger)" }}>· 发送失败</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+              <div ref={threadEndRef} />
+            </div>
+
+            <div className="pl-reply-bar">
+              {activeSims.length > 1 && (
+                <div className="pl-chip-strip">
+                  {activeSims.map((sim) => (
+                    <button
+                      key={sim.id}
+                      type="button"
+                      className={`pl-sim-chip ${replySubId === sim.id ? "pl-sim-chip--selected" : ""}`}
+                      onClick={() => setReplySubId(sim.id)}
+                    >
+                      {simDisplayLabel(sim)}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {(replyFeedback || latestReceipt) && (
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  {replyFeedback && (
+                    <span className="pl-muted" role="status" style={{ fontSize: 12 }}>
+                      {replyFeedback}
+                    </span>
+                  )}
+                  {latestReceipt && (
+                    <span
+                      className={`pl-pill ${latestReceipt.resultCode === -1 ? "pl-pill--ok" : "pl-pill--warn"}`}
+                    >
+                      {latestReceipt.phase === "delivered" ? "已送达" : "已发送"}
+                      {latestReceipt.parts > 1 ? ` (${latestReceipt.part + 1}/${latestReceipt.parts})` : ""}
+                    </span>
+                  )}
+                </div>
+              )}
+              <div className="pl-reply-row">
+                <textarea
+                  className="pl-textarea"
+                  rows={2}
+                  placeholder="输入回复内容…"
+                  value={replyBody}
+                  onChange={(e) => {
+                    setReplyBody(e.target.value);
+                    setReplyConfirm(false);
+                  }}
+                />
+                <button
+                  type="button"
+                  className={`pl-btn ${replyConfirm ? "pl-btn--pending" : ""}`}
+                  disabled={replySending || !replyBody.trim()}
+                  onClick={() => void handleSendReply("auto")}
+                  title={replyConfirm ? "再次点击确认发送" : "发送短信"}
+                >
+                  <Send size={15} />
+                  {replyConfirm ? "确认" : "发送"}
+                </button>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span className="pl-muted" style={{ fontSize: 11 }}>
+                  {replyBody.length} 字
+                </span>
+                <button
+                  type="button"
+                  className="pl-btn pl-btn--ghost pl-btn--sm"
+                  disabled={replySending || !replyBody.trim()}
+                  onClick={() => void handleSendReply("composer")}
+                  title="在手机短信应用中打开并预填内容"
+                >
+                  <ExternalLink size={12} /> 在手机端发送
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: SMS - COMPOSE SUBPAGE */}
+        {tab === "sms" && composeOpen && (
+          <div className="pl-subpage">
+            <div className="pl-toolbar">
+              <div className="pl-toolbar__title">
+                <button
+                  type="button"
+                  className="pl-icon-btn"
+                  aria-label="返回"
+                  onClick={() => {
+                    setComposeOpen(false);
+                    setComposeFeedback("");
+                    setComposeConfirm(false);
+                  }}
+                >
+                  <ArrowLeft size={18} />
+                </button>
+                <span>写新短信</span>
+              </div>
+            </div>
+
+            <div className="pl-compose-form">
+              {activeSims.length > 0 && (
+                <div className="pl-field">
+                  <label>发信卡槽</label>
+                  <div className="pl-chip-strip">
+                    {activeSims.map((sim) => (
+                      <button
+                        key={sim.id}
+                        type="button"
+                        className={`pl-sim-chip ${composeSubId === sim.id ? "pl-sim-chip--selected" : ""}`}
+                        onClick={() => setComposeSubId(sim.id)}
+                      >
+                        <SignalBars level={sim.signalLevel} />
+                        {simDisplayLabel(sim)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="pl-field">
+                <label htmlFor="pl-compose-number">接收号码</label>
+                <input
+                  id="pl-compose-number"
+                  type="tel"
+                  className="pl-input pl-mono"
+                  placeholder="例如 10086 或 +8613800138000"
+                  value={composeNumber}
+                  onChange={(e) => {
+                    setComposeNumber(e.target.value);
+                    setComposeConfirm(false);
+                  }}
+                />
+              </div>
+
+              <div className="pl-field">
+                <label htmlFor="pl-compose-body">短信正文（{composeBody.length} 字）</label>
+                <textarea
+                  id="pl-compose-body"
+                  className="pl-textarea"
+                  rows={5}
+                  placeholder="输入短信内容…"
+                  value={composeBody}
+                  onChange={(e) => {
+                    setComposeBody(e.target.value);
+                    setComposeConfirm(false);
+                  }}
+                />
+              </div>
+
+              {composeFeedback && (
+                <p className="pl-muted" role="status">
+                  {composeFeedback}
+                </p>
+              )}
+
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  type="button"
+                  className={`pl-btn ${composeConfirm ? "pl-btn--pending" : ""}`}
+                  style={{ flex: 1 }}
+                  disabled={
+                    composeSending || !isValidSmsNumber(composeNumber) || !composeBody.trim()
+                  }
+                  onClick={() => void handleSendCompose("auto")}
+                >
+                  <Send size={15} />
+                  {composeConfirm ? "再次点击确认发送" : "发送短信"}
+                </button>
+                <button
+                  type="button"
+                  className="pl-btn pl-btn--ghost"
+                  disabled={
+                    composeSending || !isValidSmsNumber(composeNumber) || !composeBody.trim()
+                  }
+                  onClick={() => void handleSendCompose("composer")}
+                  title="在手机短信应用中打开并预填内容"
+                >
+                  <ExternalLink size={15} /> 手机端发
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: SMS - THREAD LIST */}
+        {tab === "sms" && !activeThread && !composeOpen && (
+          <>
+            <div className="pl-toolbar">
+              <div className="pl-toolbar__title">
+                <span>短信会话</span>
+                {smsThreads.length > 0 && <span className="pl-pill">{smsThreads.length}</span>}
+              </div>
+              <div className="pl-toolbar__actions">
+                <button
+                  type="button"
+                  className={`pl-icon-btn ${smsSearchOpen || smsQuery || smsSimFilter !== null ? "pl-icon-btn--active" : ""}`}
+                  aria-label="搜索与筛选短信"
+                  title="搜索与筛选"
+                  onClick={() => setSmsSearchOpen((v) => !v)}
+                >
+                  <Search size={16} />
+                </button>
+                <button
+                  type="button"
+                  className="pl-icon-btn"
+                  aria-label="刷新短信"
+                  title="刷新短信"
+                  disabled={smsLoading}
+                  onClick={() => void loadSms()}
+                >
+                  <RefreshCw size={16} className={smsLoading ? "animate-spin" : ""} />
+                </button>
+                <button
+                  type="button"
+                  className="pl-icon-btn pl-icon-btn--active"
+                  aria-label="写新短信"
+                  title="写新短信"
+                  onClick={() => {
+                    setComposeFeedback("");
+                    setComposeConfirm(false);
+                    setComposeOpen(true);
+                  }}
+                >
+                  <MessageSquarePlus size={16} />
+                </button>
+              </div>
+            </div>
+
+            {smsSearchOpen && (
+              <div className="pl-search-drawer">
+                <div className="pl-search-row">
+                  <input
+                    type="search"
+                    className="pl-input"
+                    placeholder="搜索号码或短信内容…"
+                    value={smsQuery}
+                    onChange={(e) => setSmsQuery(e.target.value)}
+                  />
+                  {(smsQuery || smsSimFilter !== null) && (
+                    <button
+                      type="button"
+                      className="pl-icon-btn"
+                      aria-label="清除筛选"
+                      onClick={() => {
+                        setSmsQuery("");
+                        setSmsSimFilter(null);
+                      }}
+                    >
+                      <X size={15} />
+                    </button>
+                  )}
+                </div>
+                {sims.length > 1 && (
+                  <div className="pl-chip-strip">
+                    <button
+                      type="button"
+                      className={`pl-sim-chip ${smsSimFilter === null ? "pl-sim-chip--selected" : ""}`}
+                      onClick={() => setSmsSimFilter(null)}
+                    >
+                      全部卡
+                    </button>
+                    {sims.map((sim) => (
+                      <button
+                        key={sim.id}
+                        type="button"
+                        className={`pl-sim-chip ${smsSimFilter === sim.id ? "pl-sim-chip--selected" : ""}`}
+                        onClick={() => setSmsSimFilter(sim.id)}
+                      >
+                        {simDisplayLabel(sim)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {smsError && (
+              <p className="pl-muted" style={{ padding: "10px 14px", color: "var(--pl-danger)" }} role="alert">
+                {smsError}
+              </p>
+            )}
+
+            {!smsThreads.length ? (
+              <div className="pl-empty">
+                {smsLoading ? "正在读取设备短信…" : "暂无短信记录"}
+              </div>
+            ) : (
+              <>
+                <ul className="pl-feed-list">
+                  {smsThreads.map((thread) => {
+                    const latest = thread.latest;
+                    const otp = latest.type === 1 ? extractVerificationCode(latest.body) : null;
+                    const copyId = `list-${latest.id}`;
+                    const subTag = formatSubTag(latest.subscriptionId);
+                    return (
+                      <li
+                        key={thread.key}
+                        className="pl-feed-row pl-feed-row--clickable"
+                        onClick={() => setActiveThread(thread.number || thread.key)}
+                      >
+                        <div className="pl-feed-row__top">
+                          <span className="pl-feed-row__title">
+                            <span className="pl-mono">{thread.number || "未知号码"}</span>
+                            {subTag && <span className="pl-pill">{subTag}</span>}
+                            {thread.count > 1 && (
+                              <span className="pl-muted" style={{ fontSize: 11 }}>
+                                ({thread.count})
+                              </span>
+                            )}
+                          </span>
+                          <span className="pl-feed-row__time">
+                            {formatRelativeTime(latest.date)}
+                          </span>
+                        </div>
+                        <div className="pl-sms-preview">
+                          {latest.type === 2 ? "我：" : ""}
+                          {latest.body}
+                        </div>
+                        {otp && (
+                          <button
+                            type="button"
+                            className={`pl-otp-btn ${copiedKey === copyId ? "pl-otp-btn--copied" : ""}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleCopyCode(copyId, otp);
+                            }}
+                          >
+                            {copiedKey === copyId ? <Check size={12} /> : <Copy size={12} />}
+                            {copiedKey === copyId ? `已复制 ${otp}` : `验证码 ${otp}`}
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+                {smsNextId > 0 && (
+                  <div className="pl-load-more">
+                    <button
+                      type="button"
+                      className="pl-btn pl-btn--ghost pl-btn--sm"
+                      disabled={smsLoading}
+                      onClick={() => void loadSms({ beforeId: smsNextId })}
+                    >
+                      加载更早短信
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </>
+        )}
+
+        {/* TAB 3: CALL HISTORY */}
+        {tab === "calls" && (
+          <>
+            <div className="pl-toolbar">
+              <div className="pl-toolbar__title">
+                <span>通话记录</span>
+                {filteredCalls.length > 0 && <span className="pl-pill">{filteredCalls.length}</span>}
+              </div>
+              <div className="pl-toolbar__actions">
+                {sims.length > 1 && (
+                  <button
+                    type="button"
+                    className={`pl-icon-btn ${callsFilterOpen || callsSimFilter !== null ? "pl-icon-btn--active" : ""}`}
+                    aria-label="按卡筛选"
+                    title="按卡筛选"
+                    onClick={() => setCallsFilterOpen((v) => !v)}
+                  >
+                    <Filter size={16} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="pl-icon-btn"
+                  aria-label="刷新通话记录"
+                  title="刷新通话记录"
+                  disabled={callsLoading}
+                  onClick={() => void loadCalls()}
+                >
+                  <RefreshCw size={16} className={callsLoading ? "animate-spin" : ""} />
+                </button>
+              </div>
+            </div>
+
+            {callsFilterOpen && sims.length > 1 && (
+              <div className="pl-search-drawer">
+                <div className="pl-chip-strip">
+                  <button
+                    type="button"
+                    className={`pl-sim-chip ${callsSimFilter === null ? "pl-sim-chip--selected" : ""}`}
+                    onClick={() => setCallsSimFilter(null)}
+                  >
+                    全部卡
+                  </button>
+                  {sims.map((sim) => (
+                    <button
+                      key={sim.id}
+                      type="button"
+                      className={`pl-sim-chip ${callsSimFilter === sim.id ? "pl-sim-chip--selected" : ""}`}
+                      onClick={() => setCallsSimFilter(sim.id)}
+                    >
+                      {simDisplayLabel(sim)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {callsError && (
+              <p className="pl-muted" style={{ padding: "10px 14px", color: "var(--pl-danger)" }} role="alert">
+                {callsError}
+              </p>
+            )}
+
+            {!filteredCalls.length ? (
+              <div className="pl-empty">
+                {callsLoading ? "正在读取通话记录…" : "暂无通话记录"}
+              </div>
+            ) : (
+              <>
+                <ul className="pl-feed-list">
+                  {filteredCalls.map((c) => {
+                    const missed = c.type === 3 || c.type === 5 || c.type === 6;
+                    const incoming = c.type === 1;
+                    const subTag = formatSubTag(c.subscriptionId);
+                    return (
+                      <li key={c.id} className="pl-feed-row">
+                        <div className="pl-feed-row__top">
+                          <span className="pl-feed-row__title">
+                            {missed ? (
+                              <PhoneMissed size={15} style={{ color: "var(--pl-danger)", flexShrink: 0 }} />
+                            ) : incoming ? (
+                              <PhoneIncoming size={15} style={{ color: "var(--pl-ok)", flexShrink: 0 }} />
+                            ) : (
+                              <PhoneOutgoing size={15} style={{ color: "var(--pl-accent)", flexShrink: 0 }} />
+                            )}
+                            <span
+                              className={c.name ? "" : "pl-mono"}
+                              style={missed ? { color: "var(--pl-danger)" } : undefined}
+                            >
+                              {c.name || c.number || "未知号码"}
+                            </span>
+                            {subTag && <span className="pl-pill">{subTag}</span>}
+                          </span>
+                          <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+                            <span className="pl-feed-row__time" style={{ marginRight: 4 }}>
+                              {formatRelativeTime(c.date)}
+                            </span>
+                            {c.number && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="pl-icon-btn"
+                                  title="回拨"
+                                  aria-label={`回拨 ${c.number}`}
+                                  onClick={() => {
+                                    setDialNumber(c.number);
+                                    setTab("dialer");
+                                  }}
+                                >
+                                  <Phone size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="pl-icon-btn"
+                                  title="发短信"
+                                  aria-label={`发短信给 ${c.number}`}
+                                  onClick={() => {
+                                    setComposeNumber(c.number);
+                                    setComposeOpen(true);
+                                    setActiveThread(null);
+                                    setTab("sms");
+                                  }}
+                                >
+                                  <MessageSquare size={14} />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        <div className="pl-muted" style={{ fontSize: 12 }}>
+                          {c.name && c.number ? <span className="pl-mono">{c.number} · </span> : null}
+                          {missed
+                            ? c.type === 5
+                              ? "已拒接"
+                              : "未接来电"
+                            : incoming
+                              ? "呼入"
+                              : "呼出"}{" "}
+                          · {formatCallDuration(c.duration)}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {callsNextId > 0 && (
+                  <div className="pl-load-more">
+                    <button
+                      type="button"
+                      className="pl-btn pl-btn--ghost pl-btn--sm"
+                      disabled={callsLoading}
+                      onClick={() => void loadCalls({ beforeId: callsNextId })}
+                    >
+                      加载更早通话
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </>
+        )}
+
+        {/* TAB 4: STATUS & SIM SETTINGS */}
+        {tab === "status" && (
+          <>
+            <div className="pl-toolbar">
+              <div className="pl-toolbar__title">
+                <span>设备与 SIM 状态</span>
+              </div>
+              <div className="pl-toolbar__actions">
+                <button
+                  type="button"
+                  className="pl-icon-btn"
+                  aria-label="刷新全部状态"
+                  title="刷新全部状态"
+                  disabled={statusLoading}
+                  onClick={() => {
+                    void loadStatus();
+                    void loadSms();
+                    void loadCalls();
+                  }}
+                >
+                  <RefreshCw size={16} className={statusLoading ? "animate-spin" : ""} />
+                </button>
+              </div>
+            </div>
+
+            <div className="pl-status-wrap">
+              <section className="pl-card">
+                <div className="pl-card__head">
+                  <div className="pl-card__title">
+                    <Smartphone size={16} />
+                    <span>
+                      {status
+                        ? `${status.manufacturer !== "—" ? `${status.manufacturer} ` : ""}${status.model}`
+                        : "正在读取设备…"}
+                    </span>
+                  </div>
+                  {status?.batteryLevel !== null && status?.batteryLevel !== undefined && (
+                    <span className="pl-pill pl-pill--ok">
+                      {status.batteryCharging ? <BatteryCharging size={12} /> : <Battery size={12} />}
+                      {status.batteryLevel}%
+                      {typeof status.batteryTemperatureC === "number"
+                        ? ` · ${status.batteryTemperatureC.toFixed(1)}°C`
+                        : ""}
+                    </span>
+                  )}
+                </div>
+                <div className="pl-muted pl-mono" style={{ fontSize: 12 }}>
+                  {serial || status?.serial}
+                  {status?.androidVersion && status.androidVersion !== "—"
+                    ? ` · Android ${status.androidVersion} (API ${status.sdkVersion})`
+                    : ""}
+                </div>
+
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                  <span
+                    className={`pl-pill ${
+                      bridgeState === "live" ? "pl-pill--ok" : "pl-pill--warn"
+                    }`}
+                  >
+                    <Radio size={12} />
+                    {bridgeState === "live"
+                      ? "实时桥接已连接（双向语音 + 精准信令）"
+                      : "ADB 兼容模式（仅信令控制）"}
+                  </span>
+                  {!isMeshNodeId(normalizeNodeId(nodeId)) && bridgeState !== "live" && (
+                    <button
+                      type="button"
+                      className="pl-btn pl-btn--ghost pl-btn--sm"
+                      onClick={() => setBridgeReconnectNonce((n) => n + 1)}
+                    >
+                      重试实时桥接
+                    </button>
+                  )}
+                </div>
+                {bridgeError && (
+                  <p className="pl-muted" style={{ fontSize: 12, color: "var(--pl-warn)" }}>
+                    桥接回退原因：{bridgeError}
+                  </p>
+                )}
+
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingTop: 6, borderTop: "1px solid var(--pl-divider)" }}>
+                  <span style={{ fontSize: 13, fontWeight: 500 }}>来电与新短信提示音</span>
+                  <button
+                    type="button"
+                    className={`pl-sim-chip ${soundEnabled ? "pl-sim-chip--selected" : ""}`}
+                    onClick={() => {
+                      const next = !soundEnabled;
+                      setSoundEnabled(next);
+                      if (next) playPhoneAlertSound("sms");
+                    }}
+                  >
+                    {soundEnabled ? <Bell size={13} /> : <BellOff size={13} />}
+                    {soundEnabled ? "已开启" : "已静音"}
+                  </button>
+                </div>
+
+                {bridgeState !== "live" && (
+                  <div className="pl-field" style={{ marginTop: 4 }}>
+                    <label>ADB 轮询频率</label>
+                    <div className="pl-chip-strip">
+                      {POLL_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.ms}
+                          type="button"
+                          className={`pl-sim-chip ${pollMs === opt.ms ? "pl-sim-chip--selected" : ""}`}
+                          onClick={() => setPollMs(opt.ms)}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              <section className="pl-card">
+                <div className="pl-card__head">
+                  <div className="pl-card__title">SIM 卡与 eSIM 切换（{sims.length}）</div>
+                  <button
+                    type="button"
+                    className="pl-btn pl-btn--ghost pl-btn--sm"
+                    onClick={() => setAddingEsim((v) => !v)}
+                  >
+                    <Plus size={13} /> 添加 eSIM
+                  </button>
+                </div>
+
+                {status?.switchCapability && (
+                  <p
+                    className="pl-muted"
+                    style={{
+                      fontSize: 12,
+                      color: status.switchCapability.available ? undefined : "var(--pl-warn)",
+                    }}
+                  >
+                    {status.switchCapability.reason}
+                  </p>
+                )}
+
+                {switchingIccid && (
+                  <div className="pl-switch-progress" role="status">
+                    <div className="pl-switch-progress__head">
+                      <span>正在通过 STK 切换 eSIM（…{switchingIccid.slice(-6)}）</span>
+                      <span className="pl-mono">{switchElapsed}s</span>
+                    </div>
+                    <div className="pl-switch-progress__track">
+                      <div
+                        className="pl-switch-progress__bar"
+                        style={{ width: `${Math.min(95, 12 + switchElapsed * 2.2)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {switchMessage && !switchingIccid && (
+                  <p className="pl-muted" style={{ fontSize: 12 }} role="status">
+                    {switchMessage}
+                  </p>
+                )}
+
+                {addingEsim && (
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 8,
+                      padding: 10,
+                      borderRadius: 12,
+                      background: "var(--oh-bg)",
+                    }}
+                  >
+                    <input
+                      type="text"
+                      className="pl-input"
+                      placeholder="eSIM 名称（如 VOXI / 备用海外卡）"
+                      value={newEsimLabel}
+                      onChange={(e) => setNewEsimLabel(e.target.value)}
+                    />
+                    <input
+                      type="text"
+                      className="pl-input pl-mono"
+                      placeholder="18–22 位完整 ICCID"
+                      value={newEsimIccid}
+                      onChange={(e) => setNewEsimIccid(e.target.value)}
+                    />
+                    <div className="pl-chip-strip">
+                      {[0, 1].map((slotIdx) => (
+                        <button
+                          key={slotIdx}
+                          type="button"
+                          className={`pl-sim-chip ${newEsimSlot === slotIdx ? "pl-sim-chip--selected" : ""}`}
+                          onClick={() => setNewEsimSlot(slotIdx)}
+                        >
+                          卡槽 {slotIdx + 1}
+                        </button>
+                      ))}
+                    </div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        type="button"
+                        className="pl-btn pl-btn--sm"
+                        onClick={handleAddEsimPreset}
+                      >
+                        保存预设
+                      </button>
+                      <button
+                        type="button"
+                        className="pl-btn pl-btn--ghost pl-btn--sm"
+                        onClick={() => setAddingEsim(false)}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {sims.length === 0 ? (
+                  <p className="pl-muted">未检测到 SIM 卡订阅信息</p>
+                ) : (
+                  sims.map((sim) => {
+                    const editing = editingSimId === sim.id;
+                    const displayNum = simDisplayNumber(sim);
+                    const canSwitch =
+                      !sim.active &&
+                      /^[0-9]{18,22}$/.test(sim.iccid) &&
+                      bridgeState === "live" &&
+                      !inCall &&
+                      status?.switchCapability?.available !== false;
+                    return (
+                      <div
+                        key={sim.id}
+                        style={{
+                          paddingTop: 10,
+                          borderTop: "1px solid var(--pl-divider)",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 6,
+                        }}
+                      >
+                        <div className="pl-card__head">
+                          <div className="pl-card__title">
+                            <SignalBars level={sim.signalLevel} />
+                            <span>{simDisplayLabel(sim)}</span>
+                            <span className={`pl-pill ${sim.active ? "pl-pill--ok" : "pl-pill--warn"}`}>
+                              {sim.active ? `卡槽 ${sim.slot + 1}` : "未激活"}
+                            </span>
+                          </div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                            {canSwitch && (
+                              <button
+                                type="button"
+                                className={`pl-btn pl-btn--sm ${
+                                  switchConfirmIccid === sim.iccid ? "pl-btn--pending" : "pl-btn--ghost"
+                                }`}
+                                disabled={Boolean(switchingIccid)}
+                                onClick={() =>
+                                  void handleSwitchEsim(
+                                    sim.iccid,
+                                    simDisplayLabel(sim),
+                                    sim.slot >= 0 ? sim.slot : 1,
+                                  )
+                                }
+                              >
+                                <ArrowLeftRight size={12} />
+                                {switchConfirmIccid === sim.iccid ? "确认切换" : "切换"}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="pl-icon-btn"
+                              title="编辑备注与号码"
+                              aria-label="编辑备注与号码"
+                              onClick={() => {
+                                if (editing) {
+                                  setEditingSimId(null);
+                                } else {
+                                  setEditingSimId(sim.id);
+                                  setEditLabel(simDisplayLabel(sim));
+                                  setEditNumber(displayNum);
+                                }
+                              }}
+                            >
+                              <Pencil size={14} />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="pl-muted" style={{ fontSize: 12 }}>
+                          号码：<span className="pl-mono">{displayNum || "系统未上报（可点右侧编辑绑定）"}</span>
+                        </div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                          <span className="pl-pill">{serviceStateLabel(sim.serviceState)}</span>
+                          {sim.networkType !== "UNKNOWN" && (
+                            <span className="pl-pill pl-pill--accent">{sim.networkType}</span>
+                          )}
+                          {sim.signalDbm !== null && (
+                            <span className="pl-pill pl-mono">{sim.signalDbm} dBm</span>
+                          )}
+                          {sim.imsRegistered && (
+                            <span className="pl-pill pl-pill--ok">
+                              IMS {sim.imsRegistrationTech ? sim.imsRegistrationTech.toUpperCase() : "已注册"}
+                            </span>
+                          )}
+                          {sim.wifiCallingRegistered && (
+                            <span className="pl-pill pl-pill--ok">VoWiFi</span>
+                          )}
+                          {sim.iccid && (
+                            <span className="pl-pill pl-mono">ICCID …{sim.iccid.slice(-6)}</span>
+                          )}
+                        </div>
+
+                        {editing && (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}>
+                            <input
+                              type="text"
+                              className="pl-input"
+                              placeholder="卡片备注名（如 主卡 / 海外卡）"
+                              value={editLabel}
+                              onChange={(e) => setEditLabel(e.target.value)}
+                            />
+                            <input
+                              type="tel"
+                              className="pl-input pl-mono"
+                              placeholder="绑定本机号码（可选）"
+                              value={editNumber}
+                              onChange={(e) => setEditNumber(e.target.value)}
+                            />
+                            <div style={{ display: "flex", gap: 8 }}>
+                              <button
+                                type="button"
+                                className="pl-btn pl-btn--sm"
+                                onClick={() => saveSimAlias(sim.id)}
+                              >
+                                保存
+                              </button>
+                              <button
+                                type="button"
+                                className="pl-btn pl-btn--ghost pl-btn--sm"
+                                onClick={() => setEditingSimId(null)}
+                              >
+                                取消
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+
+                {esimPresets.map((preset) => {
+                  const alreadyActive = sims.some((s) => s.active && s.iccid === preset.iccid);
+                  return (
+                    <div
+                      key={preset.id}
+                      style={{
+                        paddingTop: 10,
+                        borderTop: "1px solid var(--pl-divider)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div className="pl-card__title">
+                          <span>{preset.label}</span>
+                          <span className={`pl-pill ${alreadyActive ? "pl-pill--ok" : ""}`}>
+                            {alreadyActive ? "当前激活" : `卡槽 ${preset.slot + 1}`}
+                          </span>
+                        </div>
+                        <div className="pl-muted pl-mono" style={{ fontSize: 11 }}>
+                          ICCID …{preset.iccid.slice(-8)}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                        {!alreadyActive && (
+                          <button
+                            type="button"
+                            className={`pl-btn pl-btn--sm ${
+                              switchConfirmIccid === preset.iccid ? "pl-btn--pending" : "pl-btn--ghost"
+                            }`}
+                            disabled={
+                              Boolean(switchingIccid) ||
+                              bridgeState !== "live" ||
+                              inCall ||
+                              status?.switchCapability?.available === false
+                            }
+                            onClick={() =>
+                              void handleSwitchEsim(preset.iccid, preset.label, preset.slot)
+                            }
+                          >
+                            <ArrowLeftRight size={12} />
+                            {switchConfirmIccid === preset.iccid ? "确认切换" : "切换"}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="pl-icon-btn"
+                          title="删除预设"
+                          aria-label="删除预设"
+                          onClick={() => handleRemoveEsimPreset(preset.id)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+
+              {audioDiag && (
+                <section className="pl-card">
+                  <div className="pl-card__head">
+                    <div className="pl-card__title">
+                      <Activity size={15} />
+                      <span>通话音频诊断</span>
+                    </div>
+                    <span
+                      className={`pl-pill ${audioDiag.profileVerified ? "pl-pill--ok" : "pl-pill--warn"}`}
+                    >
+                      {audioDiag.profileVerified ? "INCALL_MUSIC 已校验" : audioDiag.gate}
+                    </span>
+                  </div>
+                  <div className="pl-diag-grid pl-mono">
+                    <div className="pl-diag-item">
+                      <span className="pl-muted">门控</span>
+                      <span>{audioDiag.gate}</span>
+                    </div>
+                    <div className="pl-diag-item">
+                      <span className="pl-muted">Output</span>
+                      <span>{audioDiag.output}</span>
+                    </div>
+                    <div className="pl-diag-item">
+                      <span className="pl-muted">Flags</span>
+                      <span>0x{(audioDiag.outputFlags >>> 0).toString(16)}</span>
+                    </div>
+                    <div className="pl-diag-item">
+                      <span className="pl-muted">重开</span>
+                      <span>{audioDiag.txReopens}</span>
+                    </div>
+                    <div className="pl-diag-item">
+                      <span className="pl-muted">收到帧</span>
+                      <span>{audioDiag.receivedFrames}</span>
+                    </div>
+                    <div className="pl-diag-item">
+                      <span className="pl-muted">写入帧</span>
+                      <span>{audioDiag.writtenFrames}</span>
+                    </div>
+                  </div>
+                </section>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* BOTTOM 4-TAB BAR */}
+      <nav className="pl-bottom-nav" aria-label="电话短信导航">
+        <button
+          type="button"
+          className={`pl-nav-btn ${tab === "dialer" ? "pl-nav-btn--active" : ""}`}
+          onClick={() => setTab("dialer")}
+        >
+          <Phone size={19} />
+          <span>电话</span>
+          {inCall && <span className="pl-nav-badge" aria-label="通话中" />}
+        </button>
+        <button
+          type="button"
+          className={`pl-nav-btn ${tab === "sms" ? "pl-nav-btn--active" : ""}`}
+          onClick={() => setTab("sms")}
+        >
+          <MessageSquare size={19} />
+          <span>短信</span>
+        </button>
+        <button
+          type="button"
+          className={`pl-nav-btn ${tab === "calls" ? "pl-nav-btn--active" : ""}`}
+          onClick={() => setTab("calls")}
+        >
+          <History size={19} />
+          <span>通话</span>
+        </button>
+        <button
+          type="button"
+          className={`pl-nav-btn ${tab === "status" ? "pl-nav-btn--active" : ""}`}
+          onClick={() => setTab("status")}
+        >
+          <Settings size={19} />
+          <span>状态</span>
+        </button>
+      </nav>
+    </div>
+  );
+}
