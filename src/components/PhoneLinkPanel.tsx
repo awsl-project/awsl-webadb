@@ -386,7 +386,8 @@ export function PhoneLinkPanel({
   const [newEsimLabel, setNewEsimLabel] = useState("");
   const [newEsimIccid, setNewEsimIccid] = useState("");
   const [newEsimSlot, setNewEsimSlot] = useState<number>(1);
-  const [switchConfirmIccid, setSwitchConfirmIccid] = useState("");
+  const [switchConfirmKey, setSwitchConfirmKey] = useState("");
+  const [inactiveSimSlots, setInactiveSimSlots] = useState<Record<number, number>>({});
   const [switchingIccid, setSwitchingIccid] = useState("");
   const [switchElapsed, setSwitchElapsed] = useState(0);
   const [switchMessage, setSwitchMessage] = useState("");
@@ -422,10 +423,44 @@ export function PhoneLinkPanel({
   const [replySending, setReplySending] = useState(false);
   const [replyFeedback, setReplyFeedback] = useState("");
 
+  const replyDraftVersionsRef = useRef<Record<string, number>>({});
+  const composeDraftVersionRef = useRef(0);
+  const composeOpenRef = useRef(false);
+  composeOpenRef.current = composeOpen;
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+
   const replyBody = activeThread ? (replyDrafts[activeThread] ?? "") : "";
   const setReplyBodyForActive = (value: string) => {
     if (!activeThread) return;
+    replyDraftVersionsRef.current[activeThread] =
+      (replyDraftVersionsRef.current[activeThread] ?? 0) + 1;
     setReplyDrafts((prev) => ({ ...prev, [activeThread]: value }));
+  };
+  const openCompose = (initialNumber?: string) => {
+    composeDraftVersionRef.current += 1;
+    composeOpenRef.current = true;
+    if (initialNumber !== undefined) setComposeNumber(initialNumber);
+    setComposeFeedback("");
+    setComposeConfirmKey("");
+    setComposeOpen(true);
+  };
+  const closeCompose = () => {
+    composeDraftVersionRef.current += 1;
+    composeOpenRef.current = false;
+    setComposeOpen(false);
+    setComposeFeedback("");
+    setComposeConfirmKey("");
+  };
+  const updateComposeNumber = (value: string) => {
+    composeDraftVersionRef.current += 1;
+    setComposeNumber(value);
+    setComposeConfirmKey("");
+  };
+  const updateComposeBody = (value: string) => {
+    composeDraftVersionRef.current += 1;
+    setComposeBody(value);
+    setComposeConfirmKey("");
   };
   const currentReplySig = `${activeThread ?? ""}|${replySubId ?? ""}|${replyBody}`;
   const replyConfirm = Boolean(replyConfirmKey && replyConfirmKey === currentReplySig);
@@ -476,6 +511,8 @@ export function PhoneLinkPanel({
   useEffect(() => {
     setSimAliases(readSimAliases(deviceKey));
     setEsimPresets(readEsimPresets(deviceKey));
+    setInactiveSimSlots({});
+    setSwitchConfirmKey("");
   }, [deviceKey]);
 
   useEffect(() => {
@@ -959,9 +996,7 @@ export function PhoneLinkPanel({
         event.preventDefault();
         event.stopPropagation();
         if (composeOpen) {
-          setComposeOpen(false);
-          setComposeFeedback("");
-          setComposeConfirmKey("");
+          closeCompose();
         } else if (activeThread) {
           setActiveThread(null);
           setReplyFeedback("");
@@ -1011,7 +1046,7 @@ export function PhoneLinkPanel({
     !dialBusy &&
     (callSnapshotSource === "adb"
       ? bridgeState !== "live"
-      : callSnapshotSource === "live" && bridgeState === "live" && Boolean(call.callId));
+      : callSnapshotSource === "live" && Boolean(call.callId));
   const isCallAnswered =
     call.foreground === "active" || (!call.precise && call.state === "offhook");
 
@@ -1352,16 +1387,21 @@ export function PhoneLinkPanel({
       return;
     }
     const targetThread = activeThread;
+    const submittedDraftVersion = replyDraftVersionsRef.current[targetThread] ?? 0;
     setReplyConfirmKey("");
     await sendSms(targetThread, replyBody, replySubId, mode, {
       setSending: setReplySending,
       setFeedback: setReplyFeedback,
-      onSuccess: () =>
+      onSuccess: () => {
+        if ((replyDraftVersionsRef.current[targetThread] ?? 0) !== submittedDraftVersion) {
+          return;
+        }
         setReplyDrafts((prev) => {
           const next = { ...prev };
           delete next[targetThread];
           return next;
-        }),
+        });
+      },
     });
   };
 
@@ -1373,15 +1413,25 @@ export function PhoneLinkPanel({
       scheduleConfirmReset("compose", () => setComposeConfirmKey((curr) => (curr === sig ? "" : curr)));
       return;
     }
+    const submittedDraftVersion = composeDraftVersionRef.current;
+    const submittedTarget = normalizePhoneNumber(composeNumber);
     setComposeConfirmKey("");
     await sendSms(composeNumber, composeBody, composeSubId, mode, {
       setSending: setComposeSending,
       setFeedback: setComposeFeedback,
       onSuccess: () => {
-        const target = normalizePhoneNumber(composeNumber);
+        if (
+          tabRef.current !== "sms" ||
+          !composeOpenRef.current ||
+          composeDraftVersionRef.current !== submittedDraftVersion
+        ) {
+          return;
+        }
+        composeDraftVersionRef.current += 1;
+        composeOpenRef.current = false;
         setComposeBody("");
         setComposeOpen(false);
-        setActiveThread(target);
+        setActiveThread(submittedTarget);
       },
     });
   };
@@ -1432,12 +1482,19 @@ export function PhoneLinkPanel({
 
   const handleSwitchEsim = async (iccid: string, targetLabel: string, slot: number) => {
     if (switchingIccid) return;
-    if (switchConfirmIccid !== iccid) {
-      setSwitchConfirmIccid(iccid);
-      scheduleConfirmReset("switch", () => setSwitchConfirmIccid(""));
+    if (slot < 0) {
+      onNotify?.("请先选择目标卡槽", "error");
       return;
     }
-    setSwitchConfirmIccid("");
+    const confirmKey = `${iccid}:${slot}`;
+    if (switchConfirmKey !== confirmKey) {
+      setSwitchConfirmKey(confirmKey);
+      scheduleConfirmReset("switch", () =>
+        setSwitchConfirmKey((curr) => (curr === confirmKey ? "" : curr)),
+      );
+      return;
+    }
+    setSwitchConfirmKey("");
     setSwitchingIccid(iccid);
     setSwitchMessage("");
     try {
@@ -1986,11 +2043,7 @@ export function PhoneLinkPanel({
                   type="button"
                   className="pl-icon-btn"
                   aria-label="返回"
-                  onClick={() => {
-                    setComposeOpen(false);
-                    setComposeFeedback("");
-                    setComposeConfirmKey("");
-                  }}
+                  onClick={closeCompose}
                 >
                   <ArrowLeft size={18} />
                 </button>
@@ -2026,10 +2079,7 @@ export function PhoneLinkPanel({
                   className="pl-input pl-mono"
                   placeholder="例如 10086 或 +8613800138000"
                   value={composeNumber}
-                  onChange={(e) => {
-                    setComposeNumber(e.target.value);
-                    setComposeConfirmKey("");
-                  }}
+                  onChange={(e) => updateComposeNumber(e.target.value)}
                 />
               </div>
 
@@ -2041,10 +2091,7 @@ export function PhoneLinkPanel({
                   rows={5}
                   placeholder="输入短信内容…"
                   value={composeBody}
-                  onChange={(e) => {
-                    setComposeBody(e.target.value);
-                    setComposeConfirmKey("");
-                  }}
+                  onChange={(e) => updateComposeBody(e.target.value)}
                 />
               </div>
 
@@ -2116,11 +2163,7 @@ export function PhoneLinkPanel({
                   className="pl-icon-btn pl-icon-btn--active"
                   aria-label="写新短信"
                   title="写新短信"
-                  onClick={() => {
-                    setComposeFeedback("");
-                    setComposeConfirmKey("");
-                    setComposeOpen(true);
-                  }}
+                  onClick={() => openCompose()}
                 >
                   <MessageSquarePlus size={16} />
                 </button>
@@ -2183,70 +2226,72 @@ export function PhoneLinkPanel({
 
             {!smsThreads.length ? (
               <div className="pl-empty">
-                {smsLoading ? "正在读取设备短信…" : "暂无短信记录"}
+                {smsLoading
+                  ? "正在读取设备短信…"
+                  : smsNextId > 0 && (smsQuery.trim() || smsSimFilter !== null)
+                    ? "已加载的记录中没有匹配项"
+                    : "暂无短信记录"}
               </div>
             ) : (
-              <>
-                <ul className="pl-feed-list">
-                  {smsThreads.map((thread) => {
-                    const latest = thread.latest;
-                    const otp = latest.type === 1 ? extractVerificationCode(latest.body) : null;
-                    const copyId = `list-${latest.id}`;
-                    const subTag = formatSubTag(latest.subscriptionId);
-                    return (
-                      <li
-                        key={thread.key}
-                        className="pl-feed-row pl-feed-row--clickable"
-                        onClick={() => setActiveThread(thread.number || thread.key)}
-                      >
-                        <div className="pl-feed-row__top">
-                          <span className="pl-feed-row__title">
-                            <span className="pl-mono">{thread.number || "未知号码"}</span>
-                            {subTag && <span className="pl-pill">{subTag}</span>}
-                            {thread.count > 1 && (
-                              <span className="pl-muted" style={{ fontSize: 11 }}>
-                                ({thread.count})
-                              </span>
-                            )}
-                          </span>
-                          <span className="pl-feed-row__time">
-                            {formatRelativeTime(latest.date)}
-                          </span>
-                        </div>
-                        <div className="pl-sms-preview">
-                          {latest.type === 2 ? "我：" : ""}
-                          {latest.body}
-                        </div>
-                        {otp && (
-                          <button
-                            type="button"
-                            className={`pl-otp-btn ${copiedKey === copyId ? "pl-otp-btn--copied" : ""}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleCopyCode(copyId, otp);
-                            }}
-                          >
-                            {copiedKey === copyId ? <Check size={12} /> : <Copy size={12} />}
-                            {copiedKey === copyId ? `已复制 ${otp}` : `验证码 ${otp}`}
-                          </button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-                {smsNextId > 0 && (
-                  <div className="pl-load-more">
-                    <button
-                      type="button"
-                      className="pl-btn pl-btn--ghost pl-btn--sm"
-                      disabled={smsLoading}
-                      onClick={() => void loadSms({ beforeId: smsNextId })}
+              <ul className="pl-feed-list">
+                {smsThreads.map((thread) => {
+                  const latest = thread.latest;
+                  const otp = latest.type === 1 ? extractVerificationCode(latest.body) : null;
+                  const copyId = `list-${latest.id}`;
+                  const subTag = formatSubTag(latest.subscriptionId);
+                  return (
+                    <li
+                      key={thread.key}
+                      className="pl-feed-row pl-feed-row--clickable"
+                      onClick={() => setActiveThread(thread.number || thread.key)}
                     >
-                      加载更早短信
-                    </button>
-                  </div>
-                )}
-              </>
+                      <div className="pl-feed-row__top">
+                        <span className="pl-feed-row__title">
+                          <span className="pl-mono">{thread.number || "未知号码"}</span>
+                          {subTag && <span className="pl-pill">{subTag}</span>}
+                          {thread.count > 1 && (
+                            <span className="pl-muted" style={{ fontSize: 11 }}>
+                              ({thread.count})
+                            </span>
+                          )}
+                        </span>
+                        <span className="pl-feed-row__time">
+                          {formatRelativeTime(latest.date)}
+                        </span>
+                      </div>
+                      <div className="pl-sms-preview">
+                        {latest.type === 2 ? "我：" : ""}
+                        {latest.body}
+                      </div>
+                      {otp && (
+                        <button
+                          type="button"
+                          className={`pl-otp-btn ${copiedKey === copyId ? "pl-otp-btn--copied" : ""}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleCopyCode(copyId, otp);
+                          }}
+                        >
+                          {copiedKey === copyId ? <Check size={12} /> : <Copy size={12} />}
+                          {copiedKey === copyId ? `已复制 ${otp}` : `验证码 ${otp}`}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {smsNextId > 0 && (
+              <div className="pl-load-more">
+                <button
+                  type="button"
+                  className="pl-btn pl-btn--ghost pl-btn--sm"
+                  disabled={smsLoading}
+                  onClick={() => void loadSms({ beforeId: smsNextId })}
+                >
+                  加载更早短信
+                </button>
+              </div>
             )}
           </>
         )}
@@ -2316,98 +2361,99 @@ export function PhoneLinkPanel({
 
             {!filteredCalls.length ? (
               <div className="pl-empty">
-                {callsLoading ? "正在读取通话记录…" : "暂无通话记录"}
+                {callsLoading
+                  ? "正在读取通话记录…"
+                  : callsNextId > 0 && callsSimFilter !== null
+                    ? "已加载的记录中没有匹配项"
+                    : "暂无通话记录"}
               </div>
             ) : (
-              <>
-                <ul className="pl-feed-list">
-                  {filteredCalls.map((c) => {
-                    const missed = c.type === 3 || c.type === 5 || c.type === 6;
-                    const incoming = c.type === 1;
-                    const subTag = formatSubTag(c.subscriptionId);
-                    return (
-                      <li key={c.id} className="pl-feed-row">
-                        <div className="pl-feed-row__top">
-                          <span className="pl-feed-row__title">
-                            {missed ? (
-                              <PhoneMissed size={15} style={{ color: "var(--pl-danger)", flexShrink: 0 }} />
-                            ) : incoming ? (
-                              <PhoneIncoming size={15} style={{ color: "var(--pl-ok)", flexShrink: 0 }} />
-                            ) : (
-                              <PhoneOutgoing size={15} style={{ color: "var(--pl-accent)", flexShrink: 0 }} />
-                            )}
-                            <span
-                              className={c.name ? "" : "pl-mono"}
-                              style={missed ? { color: "var(--pl-danger)" } : undefined}
-                            >
-                              {c.name || c.number || "未知号码"}
-                            </span>
-                            {subTag && <span className="pl-pill">{subTag}</span>}
+              <ul className="pl-feed-list">
+                {filteredCalls.map((c) => {
+                  const missed = c.type === 3 || c.type === 5 || c.type === 6;
+                  const incoming = c.type === 1;
+                  const subTag = formatSubTag(c.subscriptionId);
+                  return (
+                    <li key={c.id} className="pl-feed-row">
+                      <div className="pl-feed-row__top">
+                        <span className="pl-feed-row__title">
+                          {missed ? (
+                            <PhoneMissed size={15} style={{ color: "var(--pl-danger)", flexShrink: 0 }} />
+                          ) : incoming ? (
+                            <PhoneIncoming size={15} style={{ color: "var(--pl-ok)", flexShrink: 0 }} />
+                          ) : (
+                            <PhoneOutgoing size={15} style={{ color: "var(--pl-accent)", flexShrink: 0 }} />
+                          )}
+                          <span
+                            className={c.name ? "" : "pl-mono"}
+                            style={missed ? { color: "var(--pl-danger)" } : undefined}
+                          >
+                            {c.name || c.number || "未知号码"}
                           </span>
-                          <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
-                            <span className="pl-feed-row__time" style={{ marginRight: 4 }}>
-                              {formatRelativeTime(c.date)}
-                            </span>
-                            {c.number && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="pl-icon-btn"
-                                  title="回拨"
-                                  aria-label={`回拨 ${c.number}`}
-                                  onClick={() => {
-                                    setDialNumber(c.number);
-                                    setTab("dialer");
-                                  }}
-                                >
-                                  <Phone size={14} />
-                                </button>
-                                <button
-                                  type="button"
-                                  className="pl-icon-btn"
-                                  title="发短信"
-                                  aria-label={`发短信给 ${c.number}`}
-                                  onClick={() => {
-                                    setComposeNumber(c.number);
-                                    setComposeOpen(true);
-                                    setActiveThread(null);
-                                    setTab("sms");
-                                  }}
-                                >
-                                  <MessageSquare size={14} />
-                                </button>
-                              </>
-                            )}
-                          </div>
+                          {subTag && <span className="pl-pill">{subTag}</span>}
+                        </span>
+                        <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+                          <span className="pl-feed-row__time" style={{ marginRight: 4 }}>
+                            {formatRelativeTime(c.date)}
+                          </span>
+                          {c.number && (
+                            <>
+                              <button
+                                type="button"
+                                className="pl-icon-btn"
+                                title="回拨"
+                                aria-label={`回拨 ${c.number}`}
+                                onClick={() => {
+                                  setDialNumber(c.number);
+                                  setTab("dialer");
+                                }}
+                              >
+                                <Phone size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                className="pl-icon-btn"
+                                title="发短信"
+                                aria-label={`发短信给 ${c.number}`}
+                                onClick={() => {
+                                  openCompose(c.number);
+                                  setActiveThread(null);
+                                  setTab("sms");
+                                }}
+                              >
+                                <MessageSquare size={14} />
+                              </button>
+                            </>
+                          )}
                         </div>
-                        <div className="pl-muted" style={{ fontSize: 12 }}>
-                          {c.name && c.number ? <span className="pl-mono">{c.number} · </span> : null}
-                          {missed
-                            ? c.type === 5
-                              ? "已拒接"
-                              : "未接来电"
-                            : incoming
-                              ? "呼入"
-                              : "呼出"}{" "}
-                          · {formatCallDuration(c.duration)}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-                {callsNextId > 0 && (
-                  <div className="pl-load-more">
-                    <button
-                      type="button"
-                      className="pl-btn pl-btn--ghost pl-btn--sm"
-                      disabled={callsLoading}
-                      onClick={() => void loadCalls({ beforeId: callsNextId })}
-                    >
-                      加载更早通话
-                    </button>
-                  </div>
-                )}
-              </>
+                      </div>
+                      <div className="pl-muted" style={{ fontSize: 12 }}>
+                        {c.name && c.number ? <span className="pl-mono">{c.number} · </span> : null}
+                        {missed
+                          ? c.type === 5
+                            ? "已拒接"
+                            : "未接来电"
+                          : incoming
+                            ? "呼入"
+                            : "呼出"}{" "}
+                        · {formatCallDuration(c.duration)}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {callsNextId > 0 && (
+              <div className="pl-load-more">
+                <button
+                  type="button"
+                  className="pl-btn pl-btn--ghost pl-btn--sm"
+                  disabled={callsLoading}
+                  onClick={() => void loadCalls({ beforeId: callsNextId })}
+                >
+                  加载更早通话
+                </button>
+              </div>
             )}
           </>
         )}
@@ -2640,6 +2686,13 @@ export function PhoneLinkPanel({
                       bridgeState === "live" &&
                       !inCall &&
                       status?.switchCapability?.available !== false;
+                    const targetSlot =
+                      sim.slot >= 0 ? sim.slot : (inactiveSimSlots[sim.id] ?? -1);
+                    const simConfirmKey =
+                      targetSlot >= 0 ? `${sim.iccid}:${targetSlot}` : "";
+                    const isSimConfirming = Boolean(
+                      simConfirmKey && switchConfirmKey === simConfirmKey,
+                    );
                     return (
                       <div
                         key={sim.id}
@@ -2664,19 +2717,20 @@ export function PhoneLinkPanel({
                               <button
                                 type="button"
                                 className={`pl-btn pl-btn--sm ${
-                                  switchConfirmIccid === sim.iccid ? "pl-btn--pending" : "pl-btn--ghost"
+                                  isSimConfirming ? "pl-btn--pending" : "pl-btn--ghost"
                                 }`}
-                                disabled={Boolean(switchingIccid)}
+                                disabled={Boolean(switchingIccid) || targetSlot < 0}
+                                title={targetSlot < 0 ? "请先在下方选择目标卡槽" : undefined}
                                 onClick={() =>
                                   void handleSwitchEsim(
                                     sim.iccid,
                                     simDisplayLabel(sim),
-                                    sim.slot >= 0 ? sim.slot : 1,
+                                    targetSlot,
                                   )
                                 }
                               >
                                 <ArrowLeftRight size={12} />
-                                {switchConfirmIccid === sim.iccid ? "确认切换" : "切换"}
+                                {isSimConfirming ? `确认切至卡槽 ${targetSlot + 1}` : "切换"}
                               </button>
                             )}
                             <button
@@ -2698,6 +2752,32 @@ export function PhoneLinkPanel({
                             </button>
                           </div>
                         </div>
+
+                        {canSwitch && sim.slot < 0 && (
+                          <div className="pl-chip-strip" style={{ alignItems: "center" }}>
+                            <span className="pl-muted" style={{ fontSize: 11 }}>
+                              目标卡槽：
+                            </span>
+                            {[0, 1].map((slotIdx) => (
+                              <button
+                                key={slotIdx}
+                                type="button"
+                                className={`pl-sim-chip ${
+                                  targetSlot === slotIdx ? "pl-sim-chip--selected" : ""
+                                }`}
+                                onClick={() => {
+                                  setInactiveSimSlots((prev) => ({
+                                    ...prev,
+                                    [sim.id]: slotIdx,
+                                  }));
+                                  setSwitchConfirmKey("");
+                                }}
+                              >
+                                卡槽 {slotIdx + 1}
+                              </button>
+                            ))}
+                          </div>
+                        )}
 
                         <div className="pl-muted" style={{ fontSize: 12 }}>
                           号码：<span className="pl-mono">{displayNum || "系统未上报（可点右侧编辑绑定）"}</span>
@@ -2764,6 +2844,8 @@ export function PhoneLinkPanel({
 
                 {esimPresets.map((preset) => {
                   const alreadyActive = sims.some((s) => s.active && s.iccid === preset.iccid);
+                  const presetConfirmKey = `${preset.iccid}:${preset.slot}`;
+                  const isPresetConfirming = switchConfirmKey === presetConfirmKey;
                   return (
                     <div
                       key={preset.id}
@@ -2792,7 +2874,7 @@ export function PhoneLinkPanel({
                           <button
                             type="button"
                             className={`pl-btn pl-btn--sm ${
-                              switchConfirmIccid === preset.iccid ? "pl-btn--pending" : "pl-btn--ghost"
+                              isPresetConfirming ? "pl-btn--pending" : "pl-btn--ghost"
                             }`}
                             disabled={
                               Boolean(switchingIccid) ||
@@ -2805,7 +2887,7 @@ export function PhoneLinkPanel({
                             }
                           >
                             <ArrowLeftRight size={12} />
-                            {switchConfirmIccid === preset.iccid ? "确认切换" : "切换"}
+                            {isPresetConfirming ? `确认切至卡槽 ${preset.slot + 1}` : "切换"}
                           </button>
                         )}
                         <button

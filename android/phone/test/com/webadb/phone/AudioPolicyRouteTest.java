@@ -109,6 +109,27 @@ public final class AudioPolicyRouteTest {
         dualNum.precise(2, new int[]{5, 0, 0, -1, -1});
         assertTrue("22222".equals(dualNum.number), "subChanged must not wipe newly arrived coarse number");
 
+        // 8. Delayed non-ringing precise() from previous call A must not wipe new coarse(1, B) callId/number
+        CallState delayedIdle = new CallState();
+        int[] idle = {0, 0, 0, -1, -1};
+        delayedIdle.precise(1, active);
+        delayedIdle.coarse(2, "");
+        delayedIdle.coarse(1, "33333");
+        String idBDelayed = delayedIdle.callId;
+        assertTrue(!idBDelayed.isEmpty(), "coarse(1, B) must allocate callId");
+        // Call A's delayed precise(IDLE) arrives before B's precise(INCOMING)
+        delayedIdle.precise(1, idle);
+        assertTrue(idBDelayed.equals(delayedIdle.callId), "Delayed precise(IDLE) from A must NOT wipe B's callId");
+        assertTrue("33333".equals(delayedIdle.number), "Delayed precise(IDLE) from A must NOT wipe B's number");
+        // Now B's precise(INCOMING) arrives and reuses B's callId
+        delayedIdle.precise(1, new int[]{5, 0, 0, -1, -1});
+        assertTrue(idBDelayed.equals(delayedIdle.callId), "B's precise(INCOMING) must reuse B's callId");
+        assertTrue("33333".equals(delayedIdle.number), "B's number must remain intact");
+        // Once B's precise(IDLE) arrives, B's callId must be cleared even if coarse is still 1
+        delayedIdle.precise(1, idle);
+        assertTrue(delayedIdle.callId.isEmpty(), "B's own precise(IDLE) must clear B's callId");
+        assertTrue(delayedIdle.number.isEmpty(), "B's own precise(IDLE) must clear B's number");
+
         System.out.println("AudioPolicyRouteTest PASSED");
     }
 }

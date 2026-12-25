@@ -15,6 +15,7 @@ final class CallState {
     boolean precise;
     boolean observed;
     boolean pendingCoarseNumber;
+    boolean ringingObservedByPrecise;
     String number = "";
     String callId = "";
     long at = System.currentTimeMillis();
@@ -58,7 +59,10 @@ final class CallState {
         if (value == 1) {
             if ((!wasCoarseRinging && !wasPreciseRinging) || callId.isEmpty()) {
                 callId = UUID.randomUUID().toString();
-                if (!wasPreciseRinging) ringingSubId = -1;
+                if (!wasPreciseRinging) {
+                    ringingSubId = -1;
+                    ringingObservedByPrecise = false;
+                }
             }
             if (incoming != null && !incoming.isEmpty()) {
                 if (!incoming.equals(number)) {
@@ -73,6 +77,7 @@ final class CallState {
                 callId = "";
                 ringingSubId = -1;
                 pendingCoarseNumber = false;
+                ringingObservedByPrecise = false;
             }
             if (value == 0 && (!observed || (foreground <= 0 && ringing <= 0 && background <= 0))) {
                 number = "";
@@ -102,13 +107,20 @@ final class CallState {
                 if (subChanged && !pendingCoarseNumber) number = "";
             }
             pendingCoarseNumber = false;
+            ringingObservedByPrecise = true;
             if (subId > 0) ringingSubId = subId;
         } else {
-            callId = "";
-            ringingSubId = -1;
-            pendingCoarseNumber = false;
-            if (nowIdle) {
-                number = "";
+            // Only clear callId/number if precise() actually observed this ringing episode
+            // or coarse has already left ringing; otherwise a delayed non-ringing precise()
+            // from the previous call would wipe a newly established coarse(1) incoming call.
+            if (ringingObservedByPrecise || coarse != 1) {
+                callId = "";
+                ringingSubId = -1;
+                pendingCoarseNumber = false;
+                ringingObservedByPrecise = false;
+                if (nowIdle) {
+                    number = "";
+                }
             }
         }
         if (values[3] >= 0) disconnectCause = values[3];
