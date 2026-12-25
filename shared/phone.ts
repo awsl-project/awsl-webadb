@@ -473,10 +473,11 @@ export function parseSubscriptions(output: string): {
   const defaultSmsSubId = smsMatch ? Number.parseInt(smsMatch[1]!, 10) : null;
 
   const simsById = new Map<number, SimCardInfo>();
-  // Match SubscriptionInfo:{...} or [SubscriptionInfo: ...] blocks
-  const blockMatches = output.matchAll(/\{[^}]*\bid=\d+[^}]*\}/g);
+  const blockMatches = output.matchAll(
+    /\{[^{}]*\}|\[SubscriptionInfo(?:Internal)?:(?:[^\[\]\r\n]|\[[^\[\]\r\n]*\])*\]/g,
+  );
   for (const match of blockMatches) {
-    const block = match[0];
+    const block = match[0].slice(1, -1);
     const id = Number.parseInt(readAttr(block, "id"), 10);
     if (!Number.isFinite(id) || id <= 0) continue;
 

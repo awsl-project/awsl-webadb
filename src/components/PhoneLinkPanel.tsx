@@ -391,7 +391,7 @@ export function PhoneLinkPanel({
     audioSendEnabledRef.current = false;
     observedPreRingStateRef.current = "unknown";
     pendingWaitingAudioRef.current = null;
-    setDialBusy(false);
+    setCallAction(null);
     setStatus(null);
     setSelectedSubId(null);
     setComposeSubId(null);
@@ -464,7 +464,8 @@ export function PhoneLinkPanel({
   const [dialNumber, setDialNumber] = useState("");
   const [selectedSubId, setSelectedSubId] = useState<number | null>(null);
   const [dialConfirm, setDialConfirm] = useState(false);
-  const [dialBusy, setDialBusy] = useState(false);
+  const [callAction, setCallAction] = useState<"dial" | "answer" | "hangup" | null>(null);
+  const dialBusy = callAction !== null;
   const [dialFeedback, setDialFeedback] = useState("");
   const [callElapsedSec, setCallElapsedSec] = useState(0);
   const callActiveSinceRef = useRef<number | null>(null);
@@ -1348,8 +1349,8 @@ export function PhoneLinkPanel({
   // Clear two-tap confirmation timers
   useEffect(() => {
     setDialConfirm(false);
-    if (dialBusy && !dialSim) opTokenRef.current += 1;
-  }, [dialNumber, dialSim?.id, dialBusy]);
+    if (callAction === "dial" && !dialSim) opTokenRef.current += 1;
+  }, [dialNumber, dialSim?.id, callAction]);
 
   useEffect(() => {
     if (!canCompose) setComposeConfirmKey("");
@@ -1420,7 +1421,7 @@ export function PhoneLinkPanel({
     const opToken = opTokenRef.current;
     const busyId = ++busyOpIdRef.current;
     setDialConfirm(false);
-    setDialBusy(true);
+    setCallAction("dial");
     setDialFeedback("");
     let preparedAudio: { engine: PhoneAudioEngine; ws: WebSocket } | null = null;
     const cancelDialAudio = () => cancelPreparedAudio(preparedAudio?.engine ?? null);
@@ -1468,7 +1469,7 @@ export function PhoneLinkPanel({
       setDialFeedback(msg);
       onNotify?.(msg, "error");
     } finally {
-      if (mountedRef.current && busyOpIdRef.current === busyId) setDialBusy(false);
+      if (mountedRef.current && busyOpIdRef.current === busyId) setCallAction(null);
     }
   };
 
@@ -1502,7 +1503,7 @@ export function PhoneLinkPanel({
       setDialFeedback("来电状态同步中，暂无法接听");
       return;
     }
-    setDialBusy(true);
+    setCallAction(action);
     setDialFeedback("");
     let preparedAudio: { engine: PhoneAudioEngine; ws: WebSocket } | null = null;
     let pendingWaitingEntry: {
@@ -1624,7 +1625,7 @@ export function PhoneLinkPanel({
       onNotify?.(msg, "error");
       if (action === "hangup") void loadStatus(true);
     } finally {
-      if (mountedRef.current && busyOpIdRef.current === busyId) setDialBusy(false);
+      if (mountedRef.current && busyOpIdRef.current === busyId) setCallAction(null);
     }
   };
 
