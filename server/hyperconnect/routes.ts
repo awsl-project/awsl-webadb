@@ -30,7 +30,7 @@ export function installHyperConnectRoutes(
   app: Express,
   bridge: HyperConnectBridge,
 ) {
-  app.get("/api/hyperconnect/status", async (_req: Request, res: Response) => {
+  app.get("/api/hyperconnect/status", async (req: Request, res: Response) => {
     res.set("Cache-Control", "no-store");
     if (!bridge.binaryPath) {
       const payload: HyperConnectStatus = {
@@ -50,7 +50,7 @@ export function installHyperConnectRoutes(
         accounts: number;
         devices: number;
         discovered: number;
-      }>("GET", "/health");
+      }>("GET", "/health", undefined, requestOwner(req));
       const payload: HyperConnectStatus = {
         available: true,
         running: Boolean(health.ok),
@@ -115,6 +115,8 @@ export function installHyperConnectRoutes(
       const result = await bridge.request<HyperConnectQrState>(
         "GET",
         `/accounts/qr/${loginId}`,
+        undefined,
+        requestOwner(req),
       );
       res.set("Cache-Control", "no-store").json(result);
     } catch (error) {
@@ -547,6 +549,8 @@ export function installHyperConnectRoutes(
       const relay = await bridge.request<HyperConnectRelay>(
         "GET",
         `/devices/${deviceId}/relay`,
+        undefined,
+        requestOwner(req),
       );
       res.set("Cache-Control", "no-store").json(relay);
     } catch (error) {
@@ -575,6 +579,10 @@ export function installHyperConnectRoutes(
 
     try {
       ws = await bridge.openWebSocket("/ws/events");
+      if (res.destroyed) {
+        cleanup();
+        return;
+      }
       ws.on("message", (data) => {
         if (!res.destroyed) {
           res.write(`data: ${data.toString("utf8")}\n\n`);
