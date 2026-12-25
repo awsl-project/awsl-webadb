@@ -390,6 +390,8 @@ export function installHyperConnectRoutes(
               .request(
                 "POST",
                 `/devices/${deviceId}/screens/${streamId}/keyframe`,
+                undefined,
+                owner,
               )
               .catch(() => undefined);
           },
@@ -458,7 +460,7 @@ export function installHyperConnectRoutes(
 
   app.post(
     "/api/hyperconnect/devices/:deviceId/mishare/send",
-    express.json({ limit: "64mb" }),
+    express.json({ limit: "86mb" }),
     async (req, res) => {
       try {
         const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
@@ -495,7 +497,7 @@ export function installHyperConnectRoutes(
 
   app.post(
     "/api/hyperconnect/devices/:deviceId/screens/:streamId/drop",
-    express.json({ limit: "64mb" }),
+    express.json({ limit: "86mb" }),
     async (req, res) => {
       try {
         const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));

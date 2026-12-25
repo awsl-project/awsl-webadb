@@ -772,7 +772,7 @@ async fn main() -> anyhow::Result<()> {
         )
         .route(
             "/devices/{device_id}/screens/{stream_id}/drop",
-            post(drop_file_screen).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+            post(drop_file_screen).layer(DefaultBodyLimit::max(90 * 1024 * 1024)),
         )
         .route(
             "/devices/{device_id}/screens/{stream_id}",
@@ -785,7 +785,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/clipboard/file", get(download_clipboard_file))
         .route(
             "/devices/{device_id}/mishare/send",
-            post(send_mishare).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+            post(send_mishare).layer(DefaultBodyLimit::max(90 * 1024 * 1024)),
         )
         .route(
             "/devices/{device_id}/mishare/received",
