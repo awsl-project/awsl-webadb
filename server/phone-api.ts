@@ -606,9 +606,10 @@ export function installPhoneApi(
     express.json({ limit: "4kb" }),
     async (req, res) => {
       try {
+        const callId = String(req.body?.callId ?? "").trim();
         const live = await bridgeManager?.getIfLive(String(req.body?.transportId ?? ""));
         if (live) {
-          await live.request("answer");
+          await live.request("answer", callId ? { callId } : {});
           res.json({ ok: true });
           return;
         }
@@ -735,7 +736,10 @@ export function installPhoneApi(
         if (!/^[0-9]{18,22}$/.test(expectedIccid)) {
           throw new Error("请提供合法的 18–22 位目标 ICCID");
         }
-        const safeSlot = Number.isFinite(slot) && slot >= 0 && slot <= 1 ? slot : 1;
+        if (!Number.isFinite(slot) || slot < 0 || slot > 1) {
+          throw new Error("无效的 SIM 卡槽");
+        }
+        const safeSlot = slot;
         const safeTimeout =
           Number.isFinite(timeoutMs) && timeoutMs >= 5000 && timeoutMs <= 60_000
             ? timeoutMs

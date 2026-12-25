@@ -223,6 +223,7 @@ public final class PhoneBridge implements AutoCloseable {
         return json(
             "state", coarse,
             "number", signals.number,
+            "callId", signals.callId,
             "at", signals.at,
             "subscriptionId", signals.subscriptionId > 0 ? signals.subscriptionId : null,
             "phase", phase,
@@ -603,7 +604,7 @@ public final class PhoneBridge implements AutoCloseable {
     }
 
     private JSONObject handleRequest(String id, String op, JSONObject args) throws Exception {
-        if (op.equals("ping")) return json("pong", true);
+        if (op.equals("ping")) return json("pong", true, "deviceNowMs", System.currentTimeMillis());
         long expiresAt = args.optLong("expiresAt", 0L);
         if (expiresAt > 0 && System.currentTimeMillis() > expiresAt) {
             throw new IllegalStateException("请求已过期，已取消执行");
@@ -800,6 +801,11 @@ public final class PhoneBridge implements AutoCloseable {
 
         if (op.equals("answer")) {
             if (!call.optString("state").equals("ringing")) throw new IllegalStateException("当前没有振铃来电");
+            String expectedCallId = args.optString("callId", "").trim();
+            String currentCallId = call.optString("callId", "").trim();
+            if (!expectedCallId.isEmpty() && !expectedCallId.equals(currentCallId)) {
+                throw new IllegalStateException("原来电已结束或已变更，已取消接听");
+            }
             telecom.acceptRingingCall();
             return json("accepted", true);
         }
@@ -817,7 +823,7 @@ public final class PhoneBridge implements AutoCloseable {
     private void serve(LocalSocket socket) throws Exception {
         DataInputStream input = new DataInputStream(socket.getInputStream());
         this.out = new DataOutputStream(socket.getOutputStream());
-        emitEvent("ready", json("precise", signals.precise, "sdk", Build.VERSION.SDK_INT));
+        emitEvent("ready", json("precise", signals.precise, "sdk", Build.VERSION.SDK_INT, "deviceNowMs", System.currentTimeMillis()));
         while (!closed.get()) {
             int type;
             try {

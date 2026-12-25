@@ -24,6 +24,7 @@ export interface ImsDisconnectCause {
 export interface PhoneCallState {
   state: "idle" | "ringing" | "offhook" | "unknown";
   number: string;
+  callId?: string;
   simSlot: number | null;
   subscriptionId: number | null;
   at: number;

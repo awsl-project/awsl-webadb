@@ -93,6 +93,7 @@ export function createPhoneBridgeManager(
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     let closed = false;
     let switchingProfile = false;
+    let clockOffsetMs: number | null = null;
     let writeChain: Promise<void> = Promise.resolve();
 
     const pending = new Map<string, PendingRpc>();
@@ -252,6 +253,12 @@ export function createPhoneBridgeManager(
             return;
           }
           if (msg.t === "event") {
+            if (msg.event === "ready") {
+              const readyData = msg.data as Record<string, unknown> | undefined;
+              if (typeof readyData?.deviceNowMs === "number") {
+                clockOffsetMs = readyData.deviceNowMs - Date.now();
+              }
+            }
             const serialized = JSON.stringify(msg);
             for (const client of clients) {
               if (client.ws.readyState === client.ws.OPEN) {
@@ -303,9 +310,10 @@ export function createPhoneBridgeManager(
         const id = crypto.randomUUID();
         const isSwitch = op === "switch_profile";
         if (isSwitch) switchingProfile = true;
+        const sentAt = Date.now();
         const wireArgs =
-          op === "send" || op === "dial" || op === "answer"
-            ? { ...args, expiresAt: Date.now() + timeoutMs }
+          (op === "send" || op === "dial" || op === "answer") && clockOffsetMs !== null
+            ? { ...args, expiresAt: Math.round(sentAt + clockOffsetMs + timeoutMs) }
             : args;
         return new Promise((resolve, reject) => {
           const timer = setTimeout(() => {
@@ -316,6 +324,10 @@ export function createPhoneBridgeManager(
           pending.set(id, {
             resolve: (data) => {
               if (isSwitch) switchingProfile = false;
+              if (op === "ping" && typeof data.deviceNowMs === "number") {
+                const midpoint = Math.round((sentAt + Date.now()) / 2);
+                clockOffsetMs = data.deviceNowMs - midpoint;
+              }
               resolve(data);
             },
             reject: (err) => {
@@ -412,6 +424,9 @@ export function createPhoneBridgeManager(
           scheduleIdleCheck();
         });
       };
+
+      // Sync initial device clock offset via ping so expiresAt is immune to host/device clock skew
+      void request("ping", {}, 5000).catch(() => undefined);
 
       heartbeat = setInterval(() => {
         // Pause ping heartbeats while any RPC (e.g. long-running switch_profile) is in flight,
@@ -541,6 +556,7 @@ export function formatBridgeStatus(
     call: {
       state: (rawCall.state as PhoneStatus["call"]["state"]) ?? "unknown",
       number: String(rawCall.number ?? ""),
+      callId: typeof rawCall.callId === "string" ? rawCall.callId : undefined,
       simSlot,
       subscriptionId: callSubId,
       at: typeof rawCall.at === "number" ? rawCall.at : Date.now(),

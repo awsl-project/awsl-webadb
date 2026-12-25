@@ -1,5 +1,7 @@
 package com.webadb.phone;
 
+import java.util.UUID;
+
 /** Signal-only state model. OFFHOOK never implies an answered call when precise signaling is active. */
 final class CallState {
     int coarse;
@@ -12,6 +14,7 @@ final class CallState {
     boolean precise;
     boolean observed;
     String number = "";
+    String callId = "";
     long at = System.currentTimeMillis();
 
     static String phase(int value) {
@@ -47,28 +50,44 @@ final class CallState {
     }
 
     void coarse(int value, String incoming) {
+        int prevCoarse = coarse;
         coarse = value;
         if (value == 0) {
             number = "";
-        } else if (incoming != null && !incoming.isEmpty()) {
-            number = incoming;
+            callId = "";
+        } else {
+            if (value == 1 && (prevCoarse != 1 || callId.isEmpty())) {
+                callId = UUID.randomUUID().toString();
+            } else if (callId.isEmpty()) {
+                callId = UUID.randomUUID().toString();
+            }
+            if (incoming != null && !incoming.isEmpty()) {
+                number = incoming;
+            }
         }
         at = System.currentTimeMillis();
     }
 
     void precise(int[] values) {
         boolean wasIdle = foreground <= 0 && ringing <= 0 && background <= 0;
+        boolean wasRinging = ringing == 5 || ringing == 6;
         ringing = values[0];
         foreground = values[1];
         background = values[2];
         observed = true;
         boolean nowIdle = foreground <= 0 && ringing <= 0 && background <= 0;
+        boolean nowRinging = ringing == 5 || ringing == 6;
         if (wasIdle && !nowIdle) {
             disconnectCause = -1;
             preciseDisconnectCause = -1;
         }
         if (nowIdle) {
             number = "";
+            callId = "";
+        } else if (nowRinging && !wasRinging) {
+            callId = UUID.randomUUID().toString();
+        } else if (callId.isEmpty()) {
+            callId = UUID.randomUUID().toString();
         }
         if (values[3] >= 0) disconnectCause = values[3];
         if (values[4] >= 0) preciseDisconnectCause = values[4];
