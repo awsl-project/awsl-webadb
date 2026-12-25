@@ -204,6 +204,7 @@ pub struct OpenScreen {
 
 pub struct ConnectedDevice {
     pub id: String,
+    pub owner_id: String,
     pub account_id: String,
     pub name: String,
     pub ip: Ipv4Addr,
@@ -221,6 +222,7 @@ pub struct ConnectedDevice {
 
 pub struct BridgeState {
     pub store: AccountStore,
+    pub account_owners: RwLock<HashMap<String, String>>,
     pub qr_logins: RwLock<HashMap<String, QrLoginStateDto>>,
     pub discovered: RwLock<BTreeMap<String, DiscoveredDeviceDto>>,
     pub devices: RwLock<HashMap<String, Arc<ConnectedDevice>>>,
@@ -239,8 +241,10 @@ impl BridgeState {
         let (watcher, mut mdns_rx) = MdnsWatcher::start();
 
         let remembered = load_remembered_devices();
+        let account_owners = load_account_owners();
         let state = Arc::new(Self {
             store,
+            account_owners: RwLock::new(account_owners),
             qr_logins: RwLock::new(HashMap::new()),
             discovered: RwLock::new(BTreeMap::new()),
             devices: RwLock::new(HashMap::new()),
@@ -300,17 +304,25 @@ impl BridgeState {
         Ok(state)
     }
 
-    pub fn list_accounts(&self) -> Result<Vec<AccountDto>> {
+    pub async fn list_accounts(&self, owner_id: &str) -> Result<Vec<AccountDto>> {
         let active_id = self.store.active_id()?;
         let records = self.store.list()?;
+        let owners = self.account_owners.read().await;
         Ok(records
             .into_iter()
+            .filter(|r| {
+                owners
+                    .get(&r.id)
+                    .map(|o| o == owner_id)
+                    .unwrap_or(owner_id == "default")
+            })
             .map(|r| account_to_dto(&r, active_id.as_deref() == Some(r.id.as_str())))
             .collect())
     }
 
     pub async fn start_qr_login(
         self: &Arc<Self>,
+        owner_id: String,
         region: ServiceRegion,
         profile: DeviceProfile,
     ) -> Result<QrLoginStateDto> {
@@ -360,8 +372,13 @@ impl BridgeState {
 
             let next = match outcome {
                 Ok(record) => {
+                    {
+                        let mut owners = state.account_owners.write().await;
+                        owners.insert(record.id.clone(), owner_id.clone());
+                        save_account_owners(&owners);
+                    }
                     let dto = account_to_dto(&record, true);
-                    if let Ok(accounts) = state.list_accounts() {
+                    if let Ok(accounts) = state.list_accounts(&owner_id).await {
                         let _ = state.events.send(BridgeEvent::AccountsUpdated { accounts });
                     }
                     QrLoginStateDto {
@@ -392,7 +409,14 @@ impl BridgeState {
         self.qr_logins.read().await.get(login_id).cloned()
     }
 
-    pub async fn remove_account(&self, account_id: &str) -> Result<()> {
+    pub async fn remove_account(&self, owner_id: &str, account_id: &str) -> Result<()> {
+        {
+            let owners = self.account_owners.read().await;
+            let actual = owners.get(account_id).map(|s| s.as_str()).unwrap_or("default");
+            if actual != owner_id {
+                bail!("account belongs to another user");
+            }
+        }
         let to_close: Vec<String> = {
             self.devices
                 .read()
@@ -403,10 +427,15 @@ impl BridgeState {
                 .collect()
         };
         for device_id in to_close {
-            let _ = self.disconnect_device(&device_id).await;
+            let _ = self.disconnect_device(owner_id, &device_id).await;
         }
         self.store.remove(account_id)?;
-        if let Ok(accounts) = self.list_accounts() {
+        {
+            let mut owners = self.account_owners.write().await;
+            owners.remove(account_id);
+            save_account_owners(&owners);
+        }
+        if let Ok(accounts) = self.list_accounts(owner_id).await {
             let _ = self.events.send(BridgeEvent::AccountsUpdated { accounts });
         }
         Ok(())
@@ -422,9 +451,15 @@ impl BridgeState {
         self.discovered.read().await.values().cloned().collect()
     }
 
-    pub async fn list_devices(&self) -> Vec<DeviceDto> {
-        let devs: Vec<Arc<ConnectedDevice>> =
-            self.devices.read().await.values().cloned().collect();
+    pub async fn list_devices(&self, owner_id: &str) -> Vec<DeviceDto> {
+        let devs: Vec<Arc<ConnectedDevice>> = self
+            .devices
+            .read()
+            .await
+            .values()
+            .filter(|d| d.owner_id == owner_id)
+            .cloned()
+            .collect();
         let mut out = Vec::with_capacity(devs.len());
         for dev in devs {
             let screen_count = dev.screens.read().await.len();
@@ -446,6 +481,7 @@ impl BridgeState {
 
     pub async fn connect_device(
         self: &Arc<Self>,
+        owner_id: &str,
         account_id: Option<String>,
         ip: Ipv4Addr,
         port: u16,
@@ -454,14 +490,29 @@ impl BridgeState {
         device_type: Option<u32>,
     ) -> Result<DeviceDto> {
         let record = match account_id {
-            Some(id) if !id.trim().is_empty() => self
-                .store
-                .get(id.trim())?
-                .ok_or_else(|| anyhow!("Xiaomi account not found: {id}"))?,
-            _ => self
-                .store
-                .active_record()?
-                .ok_or_else(|| anyhow!("No Xiaomi account signed in"))?,
+            Some(id) if !id.trim().is_empty() => {
+                let owners = self.account_owners.read().await;
+                let actual = owners.get(id.trim()).map(|s| s.as_str()).unwrap_or("default");
+                if actual != owner_id {
+                    bail!("account belongs to another user");
+                }
+                self.store
+                    .get(id.trim())?
+                    .ok_or_else(|| anyhow!("Xiaomi account not found: {id}"))?
+            }
+            _ => {
+                let owners = self.account_owners.read().await;
+                let list = self.store.list()?;
+                list.into_iter()
+                    .find(|r| {
+                        owners
+                            .get(&r.id)
+                            .map(|o| o.as_str())
+                            .unwrap_or("default")
+                            == owner_id
+                    })
+                    .ok_or_else(|| anyhow!("No Xiaomi account signed in"))?
+            }
         };
         let account_dir = self.store.account_dir(&record.id)?;
         let account = Account::load_profile(&account_dir, record.profile)
@@ -482,7 +533,7 @@ impl BridgeState {
 
         let device_id = format!("hc-{}-{}", ip, port);
         if self.devices.read().await.contains_key(&device_id) {
-            let _ = self.disconnect_device(&device_id).await;
+            let _ = self.disconnect_device(owner_id, &device_id).await;
         }
 
         let mut endpoint = DeviceEndpoint::new(resolved_local_ip, ip, port);
@@ -503,6 +554,7 @@ impl BridgeState {
 
         let dev = Arc::new(ConnectedDevice {
             id: device_id.clone(),
+            owner_id: owner_id.to_string(),
             account_id: record.id.clone(),
             name: endpoint.name.clone(),
             ip,
@@ -672,7 +724,12 @@ impl BridgeState {
         Ok(dto)
     }
 
-    pub async fn disconnect_device(&self, device_id: &str) -> Result<()> {
+    pub async fn disconnect_device(&self, owner_id: &str, device_id: &str) -> Result<()> {
+        if let Some(existing) = self.devices.read().await.get(device_id)
+            && existing.owner_id != owner_id
+        {
+            bail!("device belongs to another user");
+        }
         let Some(dev) = self.devices.write().await.remove(device_id) else {
             return Ok(());
         };
@@ -1102,8 +1159,16 @@ impl BridgeState {
                 return;
             };
             let local_ip = ep_clone.local_ip.parse::<Ipv4Addr>().ok();
+            let owner_id = st
+                .account_owners
+                .read()
+                .await
+                .get(&rec.account_id)
+                .cloned()
+                .unwrap_or_else(|| "default".to_string());
             let _ = st
                 .connect_device(
+                    &owner_id,
                     Some(rec.account_id),
                     ip,
                     ep_clone.port,
@@ -1209,6 +1274,23 @@ fn load_remembered_devices() -> Vec<RememberedDevice> {
 fn save_remembered_devices(list: &[RememberedDevice]) {
     if let Ok(json) = serde_json::to_string_pretty(list) {
         let _ = std::fs::write(remembered_path(), json);
+    }
+}
+
+fn owners_path() -> std::path::PathBuf {
+    paths::data_dir().join("owners.json")
+}
+
+fn load_account_owners() -> HashMap<String, String> {
+    let Ok(raw) = std::fs::read_to_string(owners_path()) else {
+        return HashMap::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn save_account_owners(map: &HashMap<String, String>) {
+    if let Ok(json) = serde_json::to_string_pretty(map) {
+        let _ = std::fs::write(owners_path(), json);
     }
 }
 

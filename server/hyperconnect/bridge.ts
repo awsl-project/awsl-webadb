@@ -31,7 +31,12 @@ function resolveBridgeBinary(): string | null {
 export interface HyperConnectBridge {
   binaryPath: string | null;
   ensureRunning(): Promise<{ port: number; token: string }>;
-  request<T>(method: string, path: string, body?: unknown): Promise<T>;
+  request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    ownerId?: string,
+  ): Promise<T>;
   openWebSocket(path: string): Promise<WebSocket>;
   close(): void;
 }
@@ -169,12 +174,14 @@ export function createHyperConnectBridge(): HyperConnectBridge {
     method: string,
     path: string,
     body?: unknown,
+    ownerId?: string,
   ): Promise<T> => {
     const info = await ensureRunning();
     const res = await fetch(`http://127.0.0.1:${info.port}${path}`, {
       method,
       headers: {
         Authorization: `Bearer ${info.token}`,
+        ...(ownerId ? { "X-WebADB-Owner": ownerId } : {}),
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,

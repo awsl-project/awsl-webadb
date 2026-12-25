@@ -21,6 +21,11 @@ function sendError(res: Response, error: unknown, status = 400) {
   });
 }
 
+function requestOwner(req: Request): string {
+  const raw = String(req.headers["x-webadb-owner"] ?? "").trim();
+  return /^[a-zA-Z0-9_-]{1,64}$/.test(raw) ? raw : "default";
+}
+
 export function installHyperConnectRoutes(
   app: Express,
   bridge: HyperConnectBridge,
@@ -67,11 +72,13 @@ export function installHyperConnectRoutes(
     }
   });
 
-  app.get("/api/hyperconnect/accounts", async (_req, res) => {
+  app.get("/api/hyperconnect/accounts", async (req, res) => {
     try {
       const accounts = await bridge.request<HyperConnectAccount[]>(
         "GET",
         "/accounts",
+        undefined,
+        requestOwner(req),
       );
       res.set("Cache-Control", "no-store").json(accounts);
     } catch (error) {
@@ -93,6 +100,7 @@ export function installHyperConnectRoutes(
             profile:
               typeof req.body?.profile === "string" ? req.body.profile : "pc",
           },
+          requestOwner(req),
         );
         res.set("Cache-Control", "no-store").json(result);
       } catch (error) {
@@ -117,7 +125,7 @@ export function installHyperConnectRoutes(
   app.delete("/api/hyperconnect/accounts/:accountId", async (req, res) => {
     try {
       const accountId = encodeURIComponent(String(req.params.accountId ?? ""));
-      await bridge.request("DELETE", `/accounts/${accountId}`);
+      await bridge.request("DELETE", `/accounts/${accountId}`, undefined, requestOwner(req));
       res.json({ ok: true });
     } catch (error) {
       sendError(res, error);
@@ -148,11 +156,13 @@ export function installHyperConnectRoutes(
     }
   });
 
-  app.get("/api/hyperconnect/devices", async (_req, res) => {
+  app.get("/api/hyperconnect/devices", async (req, res) => {
     try {
       const list = await bridge.request<HyperConnectDevice[]>(
         "GET",
         "/devices",
+        undefined,
+        requestOwner(req),
       );
       res.set("Cache-Control", "no-store").json(list);
     } catch (error) {
@@ -169,6 +179,7 @@ export function installHyperConnectRoutes(
           "POST",
           "/devices/connect",
           req.body ?? {},
+          requestOwner(req),
         );
         res.json(device);
       } catch (error) {
@@ -182,7 +193,12 @@ export function installHyperConnectRoutes(
     async (req, res) => {
       try {
         const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
-        await bridge.request("POST", `/devices/${deviceId}/disconnect`);
+        await bridge.request(
+          "POST",
+          `/devices/${deviceId}/disconnect`,
+          undefined,
+          requestOwner(req),
+        );
         res.json({ ok: true });
       } catch (error) {
         sendError(res, error);

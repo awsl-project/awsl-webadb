@@ -53,6 +53,21 @@ fn authorized(headers: &HeaderMap, query: Option<&TokenQuery>, expected: &str) -
     false
 }
 
+fn owner_from_headers(headers: &HeaderMap) -> String {
+    headers
+        .get("x-webadb-owner")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+        .unwrap_or("default")
+        .to_string()
+}
+
 fn err_response(status: StatusCode, err: impl std::fmt::Display) -> (StatusCode, Json<serde_json::Value>) {
     (status, Json(serde_json::json!({ "message": err.to_string() })))
 }
@@ -64,8 +79,9 @@ async fn health(
     if !authorized(&headers, None, &app.token) {
         return err_response(StatusCode::UNAUTHORIZED, "unauthorized");
     }
-    let accounts = app.bridge.list_accounts().map(|a| a.len()).unwrap_or(0);
-    let devices = app.bridge.list_devices().await.len();
+    let owner = owner_from_headers(&headers);
+    let accounts = app.bridge.list_accounts(&owner).await.map(|a| a.len()).unwrap_or(0);
+    let devices = app.bridge.list_devices(&owner).await.len();
     let discovered = app.bridge.list_discovered().await.len();
     (
         StatusCode::OK,
@@ -85,7 +101,8 @@ async fn list_accounts(
     if !authorized(&headers, None, &app.token) {
         return err_response(StatusCode::UNAUTHORIZED, "unauthorized");
     }
-    match app.bridge.list_accounts() {
+    let owner = owner_from_headers(&headers);
+    match app.bridge.list_accounts(&owner).await {
         Ok(list) => (StatusCode::OK, Json(serde_json::json!(list))),
         Err(err) => err_response(StatusCode::INTERNAL_SERVER_ERROR, err),
     }
@@ -116,7 +133,8 @@ async fn start_qr(
         .as_deref()
         .and_then(DeviceProfile::parse_slug)
         .unwrap_or(DeviceProfile::Pc);
-    match app.bridge.start_qr_login(region, profile).await {
+    let owner = owner_from_headers(&headers);
+    match app.bridge.start_qr_login(owner, region, profile).await {
         Ok(dto) => (StatusCode::OK, Json(serde_json::json!(dto))),
         Err(err) => err_response(StatusCode::BAD_REQUEST, format!("{err:#}")),
     }
@@ -144,7 +162,8 @@ async fn remove_account(
     if !authorized(&headers, None, &app.token) {
         return err_response(StatusCode::UNAUTHORIZED, "unauthorized");
     }
-    match app.bridge.remove_account(&account_id).await {
+    let owner = owner_from_headers(&headers);
+    match app.bridge.remove_account(&owner, &account_id).await {
         Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))),
         Err(err) => err_response(StatusCode::BAD_REQUEST, format!("{err:#}")),
     }
@@ -180,7 +199,8 @@ async fn list_devices(
     if !authorized(&headers, None, &app.token) {
         return err_response(StatusCode::UNAUTHORIZED, "unauthorized");
     }
-    let list = app.bridge.list_devices().await;
+    let owner = owner_from_headers(&headers);
+    let list = app.bridge.list_devices(&owner).await;
     (StatusCode::OK, Json(serde_json::json!(list)))
 }
 
@@ -210,9 +230,11 @@ async fn connect_device(
         .local_ip
         .as_deref()
         .and_then(|s| s.trim().parse::<Ipv4Addr>().ok());
+    let owner = owner_from_headers(&headers);
     match app
         .bridge
         .connect_device(
+            &owner,
             body.account_id,
             ip,
             body.port,
@@ -235,7 +257,8 @@ async fn disconnect_device(
     if !authorized(&headers, None, &app.token) {
         return err_response(StatusCode::UNAUTHORIZED, "unauthorized");
     }
-    match app.bridge.disconnect_device(&device_id).await {
+    let owner = owner_from_headers(&headers);
+    match app.bridge.disconnect_device(&owner, &device_id).await {
         Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))),
         Err(err) => err_response(StatusCode::BAD_REQUEST, format!("{err:#}")),
     }

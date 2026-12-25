@@ -19,6 +19,16 @@ import {
   normalizeNodeId,
   type NodeSummary,
 } from "../../shared/nodes";
+import { createHyperConnectClient } from "../lib/hyperconnect";
+
+function hyperConnectTransportId(deviceId: string): bigint {
+  let hash = 2166136261n;
+  for (let i = 0; i < deviceId.length; i++) {
+    hash ^= BigInt(deviceId.charCodeAt(i));
+    hash = (hash * 16777619n) & 0xffffffffn;
+  }
+  return 900_000_000_000n + hash;
+}
 
 const FALLBACK_NODES: NodeSummary[] = [
   { id: LOCAL_NODE_ID, name: "本机", local: true, status: "online" },
@@ -139,11 +149,29 @@ export function useDevices(
               const list = node.local && localDevices
                 ? localDevices
                 : await getAdbClient(node.id).getDevices(TRACKED_STATES);
-              return list.map((device) => ({
+              const adbMapped: DeviceRecord[] = list.map((device) => ({
                 ...device,
                 nodeId: node.id,
                 nodeName: node.name,
+                protocol: "adb",
               }));
+              const hcDevices = await createHyperConnectClient(node.id)
+                .listDevices()
+                .catch(() => []);
+              const hcMapped: DeviceRecord[] = hcDevices.map((hc) => ({
+                serial: hc.id,
+                state: hc.state === "device" ? "device" : "offline",
+                authenticating: false,
+                product: "hyperconnect",
+                model: hc.name,
+                device: hc.ip,
+                transportId: hyperConnectTransportId(hc.id),
+                nodeId: node.id,
+                nodeName: node.name,
+                protocol: "hyperconnect",
+                hyperConnect: hc,
+              }));
+              return [...adbMapped, ...hcMapped];
             }),
           );
 
