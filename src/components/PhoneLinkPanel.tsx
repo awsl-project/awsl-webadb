@@ -339,7 +339,7 @@ export function PhoneLinkPanel({
   const wsRef = useRef<WebSocket | null>(null);
   const audioEngineRef = useRef<PhoneAudioEngine | null>(null);
   const audioSendEnabledRef = useRef(false);
-  const hadActiveCallBeforeRingRef = useRef(false);
+  const observedPreRingStateRef = useRef<"unknown" | "idle" | "offhook">("unknown");
   const pendingWaitingAudioRef = useRef<{
     engine: PhoneAudioEngine;
     ws: WebSocket;
@@ -388,7 +388,7 @@ export function PhoneLinkPanel({
     liveSmsSeqRef.current = 0;
     recentLiveSmsRef.current = [];
     audioSendEnabledRef.current = false;
-    hadActiveCallBeforeRingRef.current = false;
+    observedPreRingStateRef.current = "unknown";
     pendingWaitingAudioRef.current = null;
     setDialBusy(false);
     setStatus(null);
@@ -788,11 +788,11 @@ export function PhoneLinkPanel({
   const syncIncomingCallAlert = useCallback(
     (nextCall: PhoneCallState, isLive: boolean) => {
       const prevState = lastCallStateRef.current;
-      // Track whether a call was already active before ringing started (covers coarse-only devices)
-      if (nextCall.state === "ringing" && prevState !== "ringing") {
-        hadActiveCallBeforeRingRef.current = prevState === "offhook";
-      } else if (nextCall.state === "idle") {
-        hadActiveCallBeforeRingRef.current = false;
+      // Track the last actually-observed non-ringing state ("unknown" if panel opened while already ringing)
+      if (nextCall.state === "idle") {
+        observedPreRingStateRef.current = "idle";
+      } else if (nextCall.state === "offhook") {
+        observedPreRingStateRef.current = "offhook";
       }
 
       // Resolve any deferred waiting-call audio capture once B is confirmed foreground (or invalidated)
@@ -1448,11 +1448,17 @@ export function PhoneLinkPanel({
     const isWaitingCall =
       call.phase === "waiting" ||
       call.foreground === "active" ||
-      hadActiveCallBeforeRingRef.current;
-    // On coarse-only devices, returning to offhook cannot distinguish B answered from A resumed;
-    // keep browser voice manual so mic audio never leaks into A.
+      observedPreRingStateRef.current === "offhook";
+    // On coarse-only devices, only auto-start browser voice when we explicitly observed "idle"
+    // before ringing started; if another call was active OR pre-ring state is unknown (panel opened
+    // while already ringing), keep voice manual so mic audio never leaks into an existing call.
+    const coarseRequiresManualVoice =
+      !call.precise && observedPreRingStateRef.current !== "idle";
     const canAutoStartAnswerAudio =
-      bridgeState === "live" && !hadExistingAudio && (!isWaitingCall || Boolean(call.precise));
+      bridgeState === "live" &&
+      !hadExistingAudio &&
+      !coarseRequiresManualVoice &&
+      (!isWaitingCall || Boolean(call.precise));
     if (action === "answer" && !canAnswerCurrentCall) {
       setDialFeedback("来电状态同步中，暂无法接听");
       return;
@@ -1479,8 +1485,13 @@ export function PhoneLinkPanel({
           if (!mountedRef.current || opTokenRef.current !== opToken) return;
           setAudioNotice(formatError(audioErr));
         }
-      } else if (action === "answer" && bridgeState === "live" && !hadExistingAudio && isWaitingCall) {
-        setAudioNotice("等待来电接通后请手动开启网页语音");
+      } else if (
+        action === "answer" &&
+        bridgeState === "live" &&
+        !hadExistingAudio &&
+        (isWaitingCall || coarseRequiresManualVoice)
+      ) {
+        setAudioNotice("请确认来电接通后手动开启网页语音");
       }
       if (!mountedRef.current || opTokenRef.current !== opToken) {
         if (action === "answer") cancelPreparedAudio(preparedAudio?.engine ?? null);
