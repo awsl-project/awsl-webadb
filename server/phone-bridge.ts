@@ -486,6 +486,17 @@ export function formatBridgeStatus(
   const rawCall = (raw.call as Record<string, unknown> | null) ?? {};
   const sims = Array.isArray(raw.sims) ? (raw.sims as PhoneStatus["sims"]) : [];
 
+  const callSubId =
+    typeof rawCall.subscriptionId === "number" ? rawCall.subscriptionId : null;
+  const matchedSim =
+    callSubId !== null ? sims.find((s) => s.id === callSubId) : undefined;
+  const simSlot =
+    typeof rawCall.simSlot === "number"
+      ? rawCall.simSlot
+      : matchedSim && matchedSim.slot >= 0
+        ? matchedSim.slot
+        : null;
+
   return {
     transportId,
     serial,
@@ -500,9 +511,8 @@ export function formatBridgeStatus(
     call: {
       state: (rawCall.state as PhoneStatus["call"]["state"]) ?? "unknown",
       number: String(rawCall.number ?? ""),
-      simSlot: null,
-      subscriptionId:
-        typeof rawCall.subscriptionId === "number" ? rawCall.subscriptionId : null,
+      simSlot,
+      subscriptionId: callSubId,
       at: typeof rawCall.at === "number" ? rawCall.at : Date.now(),
       phase: rawCall.phase as PhoneStatus["call"]["phase"],
       precise: Boolean(rawCall.precise),

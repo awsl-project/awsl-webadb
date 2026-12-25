@@ -755,9 +755,10 @@ public final class PhoneBridge implements AutoCloseable {
             int subId = args.has("subscriptionId") && !args.isNull("subscriptionId") ? args.getInt("subscriptionId") : -1;
             if (subId > 0) {
                 PhoneAccountHandle handle = mapPhoneAccounts().get(subId);
-                if (handle != null) {
-                    extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle);
+                if (handle == null) {
+                    throw new IllegalStateException("未找到 subId=" + subId + " 对应的通话账号，禁止回退到其他 SIM 卡拨号");
                 }
+                extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle);
             }
             synchronized (signals) {
                 signals.number = number;
