@@ -20,8 +20,10 @@ import android.os.ParcelFileDescriptor;
 import android.os.Parcelable;
 import android.os.Process;
 import android.os.RemoteException;
+import android.os.TelephonyServiceManager;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
+import android.telephony.TelephonyFrameworkInitializer;
 import android.telephony.TelephonyManager;
 import android.telephony.ims.ImsManager;
 import android.telephony.ims.ImsMmTelManager;
@@ -81,6 +83,11 @@ final class PhonePlatform {
 
     private static Context createShellContext() throws Exception {
         initSharedMemory();
+        try {
+            if (TelephonyFrameworkInitializer.getTelephonyServiceManager() == null) {
+                TelephonyFrameworkInitializer.setTelephonyServiceManager(new TelephonyServiceManager());
+            }
+        } catch (LinkageError | SecurityException ignored) {}
         if (Looper.getMainLooper() == null) Looper.prepareMainLooper();
         Class<?> threadClass = Class.forName("android.app.ActivityThread");
         Object thread = threadClass.getMethod("systemMain").invoke(null);

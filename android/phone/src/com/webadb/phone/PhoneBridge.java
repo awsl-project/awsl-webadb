@@ -127,6 +127,16 @@ public final class PhoneBridge implements AutoCloseable {
         return obj;
     }
 
+    private int defaultSubscriptionId(boolean voice) {
+        if (subscriptionManager == null) return SubscriptionManager.INVALID_SUBSCRIPTION_ID;
+        try {
+            return voice ? SubscriptionManager.getDefaultVoiceSubscriptionId()
+                : SubscriptionManager.getDefaultSmsSubscriptionId();
+        } catch (RuntimeException | LinkageError unavailable) {
+            return SubscriptionManager.INVALID_SUBSCRIPTION_ID;
+        }
+    }
+
     private synchronized void syncPreciseListeners() {
         if (subscriptionManager == null) return;
         Set<Integer> activeIds = new LinkedHashSet<>();
@@ -138,8 +148,10 @@ public final class PhoneBridge implements AutoCloseable {
                 }
             }
         } catch (Throwable ignored) {}
-        int defVoice = SubscriptionManager.getDefaultVoiceSubscriptionId();
-        if (activeIds.isEmpty() && defVoice > 0) activeIds.add(defVoice);
+        if (activeIds.isEmpty()) {
+            int defVoice = defaultSubscriptionId(true);
+            if (defVoice > 0) activeIds.add(defVoice);
+        }
 
         for (Integer subId : new ArrayList<>(preciseListeners.keySet())) {
             if (!activeIds.contains(subId)) {
@@ -485,13 +497,20 @@ public final class PhoneBridge implements AutoCloseable {
     private JSONArray subscriptions() {
         JSONArray list = new JSONArray();
         if (subscriptionManager == null || phone == null) return list;
-        List<SubscriptionInfo> activeList = subscriptionManager.getActiveSubscriptionInfoList();
+        List<SubscriptionInfo> activeList;
+        List<SubscriptionInfo> all;
+        try {
+            activeList = subscriptionManager.getActiveSubscriptionInfoList();
+            all = platform.getAllSubscriptions(subscriptionManager);
+        } catch (RuntimeException | LinkageError unavailable) {
+            return list;
+        }
+        if (all.isEmpty()) return list;
         Set<Integer> activeIds = new HashSet<>();
         if (activeList != null) {
             for (SubscriptionInfo s : activeList) activeIds.add(s.getSubscriptionId());
         }
         Map<Integer, PhoneAccountHandle> accountMap = mapPhoneAccounts();
-        List<SubscriptionInfo> all = platform.getAllSubscriptions(subscriptionManager);
         Map<Integer, String> storedNumbers = new HashMap<>();
         for (SubscriptionInfo s : all) {
             try {
@@ -629,8 +648,8 @@ public final class PhoneBridge implements AutoCloseable {
                     callChanged(false);
                 }
             }
-            int defVoice = SubscriptionManager.getDefaultVoiceSubscriptionId();
-            int defSms = SubscriptionManager.getDefaultSmsSubscriptionId();
+            int defVoice = defaultSubscriptionId(true);
+            int defSms = defaultSubscriptionId(false);
             boolean locked = platform.isDeviceLocked();
             return json(
                 "manufacturer", Build.MANUFACTURER,
