@@ -731,6 +731,7 @@ export function createNodeRegistry(options: {
     clientWs: WebSocket,
   ) {
     const node = await getRemoteNode(nodeId);
+    if (clientWs.readyState !== WebSocket.OPEN) return;
     if (!node) {
       clientWs.close(1008, "Node not found");
       return;
