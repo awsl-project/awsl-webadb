@@ -94,8 +94,13 @@ public final class AudioPolicyRouteTest {
         String lagIdA = lag.callId;
         lag.coarse(2, "");
         assertTrue(lag.callId.isEmpty(), "coarse(2) ending ring must immediately invalidate callId even if precise lags");
+        assertTrue(!PhoneBridge.canAcceptCall("ringing", lag.callId, lagIdA), "Old callId A must be rejected on intermediate snapshot");
+        assertTrue(!PhoneBridge.canAcceptCall("ringing", lag.callId, ""), "Empty callId must be rejected on intermediate snapshot");
         lag.coarse(1, "22222");
         assertTrue(!lag.callId.isEmpty() && !lagIdA.equals(lag.callId), "coarse(1, 22222) after coarse(2) must immediately get new callId");
+        assertTrue(!PhoneBridge.canAcceptCall("ringing", lag.callId, ""), "Delayed empty callId request must NOT accept call B");
+        assertTrue(!PhoneBridge.canAcceptCall("ringing", lag.callId, lagIdA), "Delayed callId A request must NOT accept call B");
+        assertTrue(PhoneBridge.canAcceptCall("ringing", lag.callId, lag.callId), "Matching callId B must be accepted");
 
         // 7. Dual-SIM switch must preserve newly received coarse number for SIM 2
         CallState dualNum = new CallState();

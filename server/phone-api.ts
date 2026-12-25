@@ -609,7 +609,10 @@ export function installPhoneApi(
         const callId = String(req.body?.callId ?? "").trim();
         const live = await bridgeManager?.getIfLive(String(req.body?.transportId ?? ""));
         if (live) {
-          await live.request("answer", callId ? { callId } : {});
+          if (!callId) {
+            throw new Error("实时桥接接听需要有效的来电标识，请等待来电状态同步");
+          }
+          await live.request("answer", { callId });
           res.json({ ok: true });
           return;
         }

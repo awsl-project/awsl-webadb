@@ -1064,6 +1064,10 @@ export function PhoneLinkPanel({
     const targetRingNumber = call.number;
     const targetRingAt = call.at;
     const targetCallId = call.callId || "";
+    if (action === "answer" && bridgeState === "live" && !targetCallId) {
+      setDialFeedback("来电状态同步中，暂无法接听");
+      return;
+    }
     setDialBusy(true);
     setDialFeedback("");
     try {
@@ -1613,7 +1617,7 @@ export function PhoneLinkPanel({
                       <button
                         type="button"
                         className="pl-btn pl-btn--ok"
-                        disabled={dialBusy}
+                        disabled={dialBusy || (bridgeState === "live" && !call.callId)}
                         onClick={() => void handleCallAction("answer")}
                       >
                         <PhoneCall size={16} /> 接听

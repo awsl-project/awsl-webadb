@@ -603,6 +603,13 @@ public final class PhoneBridge implements AutoCloseable {
         });
     }
 
+    static boolean canAcceptCall(String state, String currentCallId, String expectedCallId) {
+        if (!"ringing".equals(state)) return false;
+        String expected = expectedCallId == null ? "" : expectedCallId.trim();
+        String current = currentCallId == null ? "" : currentCallId.trim();
+        return !expected.isEmpty() && !current.isEmpty() && expected.equals(current);
+    }
+
     private JSONObject handleRequest(String id, String op, JSONObject args) throws Exception {
         if (op.equals("ping")) return json("pong", true, "deviceNowMs", System.currentTimeMillis());
         long expiresAt = args.optLong("expiresAt", 0L);
@@ -800,11 +807,12 @@ public final class PhoneBridge implements AutoCloseable {
         }
 
         if (op.equals("answer")) {
-            if (!call.optString("state").equals("ringing")) throw new IllegalStateException("当前没有振铃来电");
+            String state = call.optString("state", "");
+            if (!"ringing".equals(state)) throw new IllegalStateException("当前没有振铃来电");
             String expectedCallId = args.optString("callId", "").trim();
             String currentCallId = call.optString("callId", "").trim();
-            if (!expectedCallId.isEmpty() && !expectedCallId.equals(currentCallId)) {
-                throw new IllegalStateException("原来电已结束或已变更，已取消接听");
+            if (!canAcceptCall(state, currentCallId, expectedCallId)) {
+                throw new IllegalStateException("来电标识缺失或已变更，已取消接听");
             }
             telecom.acceptRingingCall();
             return json("accepted", true);
