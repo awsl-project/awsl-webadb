@@ -384,7 +384,7 @@ export function createPhoneBridgeManager(
                 : raw instanceof ArrayBuffer
                   ? new Uint8Array(raw)
                   : null;
-            if (bytes && bytes.byteLength === PHONE_AUDIO_FRAME_BYTES) {
+            if (entry.audio && bytes && bytes.byteLength === PHONE_AUDIO_FRAME_BYTES) {
               sendPcm(bytes);
             }
             return;
