@@ -344,6 +344,7 @@ export function PhoneLinkPanel({
     engine: PhoneAudioEngine;
     ws: WebSocket;
     targetCallId: string;
+    mode: "waiting" | "normal";
     answerSucceeded: boolean;
     confirmedForeground: boolean;
     invalidated: boolean;
@@ -795,7 +796,7 @@ export function PhoneLinkPanel({
         observedPreRingStateRef.current = "offhook";
       }
 
-      // Resolve any deferred waiting-call audio capture once B is confirmed foreground (or invalidated)
+      // Resolve any deferred answer audio capture once target call is confirmed foreground (or invalidated)
       const pendingAudio = pendingWaitingAudioRef.current;
       if (pendingAudio) {
         if (nextCall.state === "ringing") {
@@ -806,9 +807,22 @@ export function PhoneLinkPanel({
           ) {
             pendingAudio.invalidated = true;
             cancelPreparedAudio(pendingAudio.engine);
+          } else if (nextCall.phase === "waiting" || nextCall.foreground === "active") {
+            // Late precise callback revealed an active foreground call A -> require holding confirmation
+            pendingAudio.mode = "waiting";
+          } else if (nextCall.precise && nextCall.foreground === "idle") {
+            // Late precise callback explicitly confirmed no active foreground call A
+            pendingAudio.mode = "normal";
           }
         } else if (nextCall.state === "offhook") {
-          if (
+          if (pendingAudio.mode === "normal") {
+            if (pendingAudio.answerSucceeded) {
+              pendingWaitingAudioRef.current = null;
+              commitAudioEngine(pendingAudio.engine, pendingAudio.ws);
+            } else {
+              pendingAudio.confirmedForeground = true;
+            }
+          } else if (
             nextCall.precise &&
             nextCall.foreground === "active" &&
             nextCall.background === "holding"
@@ -823,7 +837,7 @@ export function PhoneLinkPanel({
             !nextCall.precise ||
             (nextCall.ringing !== "waiting" && nextCall.ringing !== "incoming")
           ) {
-            // Waiting call ended/rejected while original call A remains active (or coarse-only); never send mic audio to A
+            // Waiting/unconfirmed call ended or could not be distinguished from existing call A
             pendingAudio.invalidated = true;
             cancelPreparedAudio(pendingAudio.engine);
           }
@@ -1085,6 +1099,7 @@ export function PhoneLinkPanel({
     }
 
     let closedByEffect = false;
+    observedPreRingStateRef.current = "unknown";
     setBridgeState("connecting");
     setBridgeError("");
 
@@ -1116,6 +1131,7 @@ export function PhoneLinkPanel({
 
       if (msg.t === "bridge") {
         statusEpochRef.current += 1;
+        observedPreRingStateRef.current = "unknown";
         if (msg.connected) {
           setBridgeState("live");
           setBridgeError("");
@@ -1240,6 +1256,9 @@ export function PhoneLinkPanel({
     ws.onerror = () => {
       if (!closedByEffect) {
         statusEpochRef.current += 1;
+        observedPreRingStateRef.current = "unknown";
+        pendingWaitingAudioRef.current = null;
+        audioSendEnabledRef.current = false;
         setBridgeState("adb");
         setCallSnapshotSource("stale");
       }
@@ -1249,6 +1268,9 @@ export function PhoneLinkPanel({
       if (wsRef.current === ws) wsRef.current = null;
       if (!closedByEffect) {
         statusEpochRef.current += 1;
+        observedPreRingStateRef.current = "unknown";
+        pendingWaitingAudioRef.current = null;
+        audioSendEnabledRef.current = false;
         setBridgeState("adb");
         setCallSnapshotSource("stale");
         audioEngineRef.current?.stop();
@@ -1260,6 +1282,9 @@ export function PhoneLinkPanel({
 
     return () => {
       closedByEffect = true;
+      observedPreRingStateRef.current = "unknown";
+      pendingWaitingAudioRef.current = null;
+      audioSendEnabledRef.current = false;
       audioEngineRef.current?.stop();
       audioEngineRef.current = null;
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
@@ -1470,6 +1495,7 @@ export function PhoneLinkPanel({
       engine: PhoneAudioEngine;
       ws: WebSocket;
       targetCallId: string;
+      mode: "waiting" | "normal";
       answerSucceeded: boolean;
       confirmedForeground: boolean;
       invalidated: boolean;
@@ -1508,18 +1534,33 @@ export function PhoneLinkPanel({
           setDialFeedback("原来电已结束，已取消接听");
           return;
         }
-        // Start tracking B's callId BEFORE sending /call/answer so if B ends or C replaces B
-        // while the HTTP request is in flight, the delayed response can never re-arm audio for C.
-        if (preparedAudio && isWaitingCall) {
-          pendingWaitingEntry = {
-            engine: preparedAudio.engine,
-            ws: preparedAudio.ws,
-            targetCallId,
-            answerSucceeded: false,
-            confirmedForeground: false,
-            invalidated: false,
-          };
-          pendingWaitingAudioRef.current = pendingWaitingEntry;
+        // Re-evaluate waiting/pre-ring status using the LATEST snapshot after mic permission
+        // and track the target callId BEFORE sending /call/answer.
+        if (preparedAudio) {
+          const curIsWaiting =
+            cur.phase === "waiting" ||
+            cur.foreground === "active" ||
+            observedPreRingStateRef.current === "offhook";
+          const curConfirmedNoActiveCall =
+            Boolean(cur.precise && cur.foreground === "idle") ||
+            observedPreRingStateRef.current === "idle";
+          const needsForegroundConfirm = curIsWaiting || !curConfirmedNoActiveCall;
+          if (!cur.precise && needsForegroundConfirm) {
+            cancelPreparedAudio(preparedAudio.engine);
+            preparedAudio = null;
+            setAudioNotice("请确认来电接通后手动开启网页语音");
+          } else {
+            pendingWaitingEntry = {
+              engine: preparedAudio.engine,
+              ws: preparedAudio.ws,
+              targetCallId,
+              mode: needsForegroundConfirm ? "waiting" : "normal",
+              answerSucceeded: false,
+              confirmedForeground: false,
+              invalidated: false,
+            };
+            pendingWaitingAudioRef.current = pendingWaitingEntry;
+          }
         }
       }
       await apiRequest(`/api/device/phone/call/${action}`, {
@@ -1534,22 +1575,21 @@ export function PhoneLinkPanel({
         if (action === "answer") cancelPreparedAudio(preparedAudio?.engine ?? null);
         return;
       }
-      if (action === "answer" && preparedAudio) {
-        if (pendingWaitingEntry) {
-          if (
-            pendingWaitingEntry.invalidated ||
-            pendingWaitingAudioRef.current !== pendingWaitingEntry
-          ) {
-            cancelPreparedAudio(preparedAudio.engine);
-          } else {
-            pendingWaitingEntry.answerSucceeded = true;
-            if (pendingWaitingEntry.confirmedForeground) {
-              pendingWaitingAudioRef.current = null;
-              commitAudioEngine(preparedAudio.engine, preparedAudio.ws);
-            }
-          }
+      if (action === "answer" && preparedAudio && pendingWaitingEntry) {
+        if (
+          pendingWaitingEntry.invalidated ||
+          pendingWaitingAudioRef.current !== pendingWaitingEntry
+        ) {
+          cancelPreparedAudio(preparedAudio.engine);
         } else {
-          commitAudioEngine(preparedAudio.engine, preparedAudio.ws);
+          pendingWaitingEntry.answerSucceeded = true;
+          if (
+            pendingWaitingEntry.mode === "normal" ||
+            pendingWaitingEntry.confirmedForeground
+          ) {
+            pendingWaitingAudioRef.current = null;
+            commitAudioEngine(preparedAudio.engine, preparedAudio.ws);
+          }
         }
       }
       onNotify?.(action === "answer" ? "已接听来电" : "已挂断通话", "info");
