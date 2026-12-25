@@ -56,6 +56,35 @@ public final class AudioPolicyRouteTest {
         cs.precise(1, new int[]{5, 0, 0, -1, -1});
         assertTrue(idC.equals(cs.callId), "precise() after coarse(1) on same call must reuse callId");
 
+        // 4. Same-SIM consecutive call-waiting while foreground call stays active (coarse B before precise B)
+        CallState cw = new CallState();
+        int[] active = {0, 1, 0, -1, -1};
+        int[] waiting = {6, 1, 0, -1, -1};
+        cw.precise(1, active);
+        cw.coarse(2, "");
+        cw.precise(1, waiting);
+        cw.coarse(1, "11111");
+        String waitIdA = cw.callId;
+        assertTrue(!waitIdA.isEmpty(), "Waiting call A must have callId");
+        cw.precise(1, active);
+        assertTrue(cw.callId.isEmpty(), "Ending waiting call A must invalidate callId while foreground is active");
+        cw.coarse(2, "");
+        cw.coarse(1, "22222");
+        String waitIdBCoarse = cw.callId;
+        assertTrue(!waitIdBCoarse.isEmpty() && !waitIdA.equals(waitIdBCoarse), "Waiting call B must get new callId");
+        cw.precise(1, waiting);
+        assertTrue(waitIdBCoarse.equals(cw.callId), "precise() for waiting call B must reuse B's callId");
+
+        // 5. Coarse-only 2 -> 1 -> 2 -> 1 must generate distinct callIds
+        CallState co = new CallState();
+        co.coarse(2, "");
+        co.coarse(1, "11111");
+        String coA = co.callId;
+        co.coarse(2, "");
+        assertTrue(co.callId.isEmpty(), "Coarse offhook after ringing must clear callId");
+        co.coarse(1, "22222");
+        assertTrue(!co.callId.isEmpty() && !coA.equals(co.callId), "Second coarse ring must get new callId");
+
         System.out.println("AudioPolicyRouteTest PASSED");
     }
 }

@@ -51,20 +51,24 @@ final class CallState {
     }
 
     void coarse(int value, String incoming) {
+        boolean wasCoarseRinging = coarse == 1;
+        boolean wasPreciseRinging = ringing == 5 || ringing == 6;
         coarse = value;
-        if (value == 0) {
-            if (!observed || (foreground <= 0 && ringing <= 0 && background <= 0)) {
-                number = "";
-                callId = "";
-                ringingSubId = -1;
-            }
-        } else {
-            // Reuse existing callId if precise() already created one for this call
-            if (callId.isEmpty()) {
+        if (value == 1) {
+            if ((!wasCoarseRinging && !wasPreciseRinging) || callId.isEmpty()) {
                 callId = UUID.randomUUID().toString();
+                if (!wasPreciseRinging) ringingSubId = -1;
             }
             if (incoming != null && !incoming.isEmpty()) {
                 number = incoming;
+            }
+        } else {
+            if (!wasPreciseRinging) {
+                callId = "";
+                ringingSubId = -1;
+            }
+            if (value == 0 && (!observed || (foreground <= 0 && ringing <= 0 && background <= 0))) {
+                number = "";
             }
         }
         at = System.currentTimeMillis();
@@ -72,7 +76,8 @@ final class CallState {
 
     void precise(int subId, int[] values) {
         boolean wasIdle = foreground <= 0 && ringing <= 0 && background <= 0;
-        boolean wasRinging = ringing == 5 || ringing == 6 || (coarse == 1 && !callId.isEmpty());
+        boolean wasPreciseRinging = ringing == 5 || ringing == 6;
+        boolean wasCoarseRinging = coarse == 1;
         ringing = values[0];
         foreground = values[1];
         background = values[2];
@@ -83,19 +88,20 @@ final class CallState {
             disconnectCause = -1;
             preciseDisconnectCause = -1;
         }
-        if (nowIdle) {
-            number = "";
-            callId = "";
-            ringingSubId = -1;
-        } else if (nowRinging) {
+        if (nowRinging) {
             boolean subChanged = subId > 0 && ringingSubId > 0 && subId != ringingSubId;
-            if (callId.isEmpty() || !wasRinging || subChanged) {
+            if ((!wasPreciseRinging && !wasCoarseRinging) || callId.isEmpty() || subChanged) {
                 callId = UUID.randomUUID().toString();
                 if (subChanged) number = "";
             }
             if (subId > 0) ringingSubId = subId;
-        } else if (callId.isEmpty()) {
-            callId = UUID.randomUUID().toString();
+        } else {
+            // Invalidate ringing callId as soon as ringing/waiting ends, even if a foreground call stays active
+            callId = "";
+            ringingSubId = -1;
+            if (nowIdle) {
+                number = "";
+            }
         }
         if (values[3] >= 0) disconnectCause = values[3];
         if (values[4] >= 0) preciseDisconnectCause = values[4];
