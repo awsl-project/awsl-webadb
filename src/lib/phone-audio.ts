@@ -32,8 +32,14 @@ export function createPhoneAudioEngine(
   let running = false;
   let muted = false;
   let nextPlayAt = 0;
+  let captureGen = 0;
+
+  const releaseStream = (target: MediaStream | null) => {
+    target?.getTracks().forEach((track) => track.stop());
+  };
 
   const stopCapture = () => {
+    captureGen += 1;
     sourceNode?.disconnect();
     sourceNode = null;
     if (workletNode) {
@@ -44,16 +50,17 @@ export function createPhoneAudioEngine(
     }
     silentGain?.disconnect();
     silentGain = null;
-    stream?.getTracks().forEach((track) => track.stop());
+    releaseStream(stream);
     stream = null;
   };
 
-  const startCapture = async (audioCtx: AudioContext) => {
+  const startCapture = async (audioCtx: AudioContext, gen: number) => {
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) {
       throw new Error("当前浏览器不支持双向通话音频采集（请通过 HTTPS 或 localhost 访问）");
     }
+    let acquired: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
+      acquired = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
@@ -65,21 +72,23 @@ export function createPhoneAudioEngine(
     } catch (error) {
       throw new Error(describeMicrophoneError(error));
     }
-    if (!running) {
-      stopCapture();
+    if (!running || ctx !== audioCtx || captureGen !== gen) {
+      releaseStream(acquired);
       return;
     }
-    for (const track of stream.getAudioTracks()) {
+    stream = acquired;
+    for (const track of acquired.getAudioTracks()) {
       track.enabled = !muted;
     }
     await audioCtx.audioWorklet.addModule(
       new URL("./microphone-worklet.js", import.meta.url),
     );
-    if (!running || !stream) {
-      stopCapture();
+    if (!running || ctx !== audioCtx || captureGen !== gen || stream !== acquired) {
+      releaseStream(acquired);
+      if (stream === acquired) stream = null;
       return;
     }
-    sourceNode = audioCtx.createMediaStreamSource(stream);
+    sourceNode = audioCtx.createMediaStreamSource(acquired);
     workletNode = new AudioWorkletNode(audioCtx, "webadb-microphone", {
       channelCount: 1,
       channelCountMode: "explicit",
@@ -92,7 +101,7 @@ export function createPhoneAudioEngine(
     silentGain = audioCtx.createGain();
     silentGain.gain.value = 0;
     workletNode.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-      if (!running || muted) return;
+      if (!running || muted || captureGen !== gen) return;
       if (event.data instanceof ArrayBuffer && event.data.byteLength === PHONE_AUDIO_FRAME_BYTES) {
         sendUplinkPcm(event.data);
       }
@@ -106,10 +115,11 @@ export function createPhoneAudioEngine(
     running = false;
     nextPlayAt = 0;
     stopCapture();
-    if (ctx && ctx.state !== "closed") {
-      void ctx.close().catch(() => undefined);
-    }
+    const closing = ctx;
     ctx = null;
+    if (closing && closing.state !== "closed") {
+      void closing.close().catch(() => undefined);
+    }
   };
 
   const start = async () => {
@@ -117,22 +127,35 @@ export function createPhoneAudioEngine(
       if (ctx.state === "suspended") await ctx.resume();
       return;
     }
+    stop();
     running = true;
     nextPlayAt = 0;
+    const gen = ++captureGen;
+    const audioCtx = createAudioContext();
+    ctx = audioCtx;
     try {
-      ctx = createAudioContext();
-      if (ctx.state === "suspended") await ctx.resume();
-      await startCapture(ctx);
+      if (audioCtx.state === "suspended") await audioCtx.resume();
+      if (!running || ctx !== audioCtx || captureGen !== gen) {
+        if (audioCtx.state !== "closed") void audioCtx.close().catch(() => undefined);
+        return;
+      }
+      await startCapture(audioCtx, gen);
     } catch (error) {
-      stop();
+      if (ctx === audioCtx && captureGen === gen) {
+        stop();
+      } else if (audioCtx.state !== "closed") {
+        void audioCtx.close().catch(() => undefined);
+      }
       throw error;
     }
   };
 
   const recapture = async () => {
     if (!running || !ctx) return;
+    const audioCtx = ctx;
     stopCapture();
-    await startCapture(ctx);
+    const gen = captureGen;
+    await startCapture(audioCtx, gen);
   };
 
   const setMuted = (nextMuted: boolean) => {

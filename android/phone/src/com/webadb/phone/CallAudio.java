@@ -47,6 +47,7 @@ final class CallAudio {
     }
 
     void start() throws Exception {
+        if (running) stop();
         AudioManager manager = context.getSystemService(AudioManager.class);
         AudioDeviceInfo tx = null;
         for (AudioDeviceInfo d : manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
@@ -132,11 +133,16 @@ final class CallAudio {
     void capture() {
         try {
             while (running) {
+                AudioRecord rec = record;
+                if (rec == null) return;
                 byte[] frame = new byte[640];
                 int offset = 0;
                 while (running && offset < frame.length) {
-                    int count = record.read(frame, offset, frame.length - offset, AudioRecord.READ_BLOCKING);
-                    if (count <= 0) throw new IOException("Downlink read failed: " + count);
+                    int count = rec.read(frame, offset, frame.length - offset, AudioRecord.READ_BLOCKING);
+                    if (count <= 0) {
+                        if (!running) return;
+                        throw new IOException("Downlink read failed: " + count);
+                    }
                     offset += count;
                 }
                 if (running) downlink.accept(frame);
@@ -167,12 +173,14 @@ final class CallAudio {
                         txReopens++;
                     }
                 }
-                AudioDeviceInfo actual = track.getRoutedDevice();
+                AudioTrack currentTrack = track;
+                if (currentTrack == null) return;
+                AudioDeviceInfo actual = currentTrack.getRoutedDevice();
                 route = actual == null ? -1 : actual.getType();
                 boolean safe = mode == AudioManager.MODE_IN_CALL && route == AudioDeviceInfo.TYPE_TELEPHONY;
                 if (!safe) {
                     gate = "waiting-route";
-                    track.setVolume(0f);
+                    currentTrack.setVolume(0f);
                     if (routed) throw new IOException("Telephony TX route or call mode changed");
                     Thread.sleep(5);
                     continue;
@@ -199,7 +207,7 @@ final class CallAudio {
                 routed = true;
                 boolean canSpeak = answered.getAsBoolean();
                 gate = canSpeak ? "open" : "waiting-active";
-                track.setVolume(canSpeak ? 0.65f : 0f);
+                currentTrack.setVolume(canSpeak ? 0.65f : 0f);
                 byte[] bytes = uplink.poll(20, TimeUnit.MILLISECONDS);
                 short[] stereo = new short[640];
                 boolean injected = bytes != null && canSpeak;
@@ -210,8 +218,11 @@ final class CallAudio {
                 }
                 int offset = 0;
                 while (running && offset < stereo.length) {
-                    int count = track.write(stereo, offset, stereo.length - offset, AudioTrack.WRITE_NON_BLOCKING);
-                    if (count < 0) throw new IOException("Uplink write failed: " + count);
+                    int count = currentTrack.write(stereo, offset, stereo.length - offset, AudioTrack.WRITE_NON_BLOCKING);
+                    if (count < 0) {
+                        if (!running) return;
+                        throw new IOException("Uplink write failed: " + count);
+                    }
                     if (count == 0) {
                         Thread.sleep(2);
                         continue;
@@ -228,16 +239,45 @@ final class CallAudio {
         }
     }
 
-    synchronized void stop() {
-        running = false;
-        gate = "stopped";
-        uplink.clear();
-        if (record != null) {
-            try { record.stop(); } catch (Exception ignored) {}
-            try { record.release(); } catch (Exception ignored) {}
+    void stop() {
+        AudioRecord rec;
+        AudioTrack trk;
+        Thread cap;
+        Thread play;
+        synchronized (this) {
+            running = false;
+            gate = "stopped";
+            uplink.clear();
+            rec = record;
             record = null;
+            trk = track;
+            track = null;
+            cap = capture;
+            capture = null;
+            play = playback;
+            playback = null;
         }
-        releaseTrack(track);
-        track = null;
+        // Stop native streams & interrupt workers first so blocking reads/sleeps exit before release()
+        if (rec != null) {
+            try { rec.stop(); } catch (Exception ignored) {}
+        }
+        if (trk != null) {
+            try { trk.setVolume(0f); trk.stop(); } catch (Exception ignored) {}
+        }
+        Thread self = Thread.currentThread();
+        if (cap != null && cap != self) {
+            cap.interrupt();
+            try { cap.join(500); } catch (InterruptedException ignored) { self.interrupt(); }
+        }
+        if (play != null && play != self) {
+            play.interrupt();
+            try { play.join(500); } catch (InterruptedException ignored) { self.interrupt(); }
+        }
+        if (rec != null) {
+            try { rec.release(); } catch (Exception ignored) {}
+        }
+        if (trk != null) {
+            try { trk.release(); } catch (Exception ignored) {}
+        }
     }
 }

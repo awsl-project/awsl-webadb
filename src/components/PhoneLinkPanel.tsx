@@ -617,6 +617,9 @@ export function PhoneLinkPanel({
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       throw new Error("实时桥接未连接，无法建立浏览器双向语音");
     }
+    // Always stop any previous engine before creating a new one so no MediaStream/AudioContext leaks
+    audioEngineRef.current?.stop();
+    audioEngineRef.current = null;
     setAudioPhase("connecting");
     setAudioNotice("");
     const engine = createPhoneAudioEngine((pcm) => {
@@ -629,16 +632,27 @@ export function PhoneLinkPanel({
     audioEngineRef.current = engine;
     try {
       await engine.start();
-      if (!mountedRef.current || wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) {
+      if (
+        !mountedRef.current ||
+        audioEngineRef.current !== engine ||
+        !engine.isRunning() ||
+        wsRef.current !== ws ||
+        ws.readyState !== WebSocket.OPEN
+      ) {
         engine.stop();
-        if (audioEngineRef.current === engine) audioEngineRef.current = null;
+        if (audioEngineRef.current === engine) {
+          audioEngineRef.current = null;
+          setAudioPhase("idle");
+        }
         return;
       }
       ws.send(JSON.stringify({ t: "media_start" }));
     } catch (error) {
       engine.stop();
-      audioEngineRef.current = null;
-      setAudioPhase("idle");
+      if (audioEngineRef.current === engine) {
+        audioEngineRef.current = null;
+        setAudioPhase("idle");
+      }
       const msg = formatError(error);
       setAudioNotice(msg);
       throw new Error(msg);
