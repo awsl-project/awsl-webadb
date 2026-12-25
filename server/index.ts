@@ -1100,6 +1100,10 @@ server.on("upgrade", (request, socket, head) => {
       void hyperConnectBridge
         .openWebSocket(`/ws/media/${encodeURIComponent(streamId)}`)
         .then((upstreamWs) => {
+          if (clientWs.readyState !== clientWs.OPEN) {
+            upstreamWs.close();
+            return;
+          }
           upstreamWs.on("message", (data, isBinary) => {
             if (clientWs.readyState === clientWs.OPEN) {
               clientWs.send(data, { binary: isBinary });

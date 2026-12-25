@@ -350,10 +350,13 @@ export function installHyperConnectRoutes(
         if (!sdp) throw new Error("缺少 WebRTC SDP offer");
         const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
         const streamId = encodeURIComponent(String(req.params.streamId ?? ""));
+        const owner = requestOwner(req);
         const rtcSession = await sendExternalH264Stream(
           sdp,
           async (push, signal) => {
-            const ws = await bridge.openWebSocket(`/ws/media/${streamId}`);
+            const ws = await bridge.openWebSocket(
+              `/ws/media/${streamId}?owner=${encodeURIComponent(owner)}`,
+            );
             const reader = new EncodedUnitReader();
             const stop = () => {
               if (ws.readyState === ws.OPEN || ws.readyState === ws.CONNECTING) {
