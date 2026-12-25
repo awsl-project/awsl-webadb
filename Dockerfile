@@ -1,3 +1,10 @@
+FROM rust:1.92-bookworm AS hyperconnect-builder
+
+WORKDIR /hyperconnect
+RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler && rm -rf /var/lib/apt/lists/*
+COPY hyperconnect/ ./
+RUN cargo build --release -p hyperconnect-bridge
+
 FROM oven/bun:1.5.0 AS deps
 
 WORKDIR /app
@@ -22,9 +29,10 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /app/awsl-webadb ./awsl-webadb
+COPY --from=hyperconnect-builder /hyperconnect/target/release/hyperconnect-bridge ./hyperconnect-bridge
 COPY docker-entrypoint.sh ./docker-entrypoint.sh
 
-RUN chmod +x ./docker-entrypoint.sh ./awsl-webadb \
+RUN chmod +x ./docker-entrypoint.sh ./awsl-webadb ./hyperconnect-bridge \
   && ln -s awsl-webadb webadb
 
 ENV NODE_ENV=production

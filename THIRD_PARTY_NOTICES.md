@@ -58,3 +58,10 @@ furnished to do so, subject to the following conditions:
 ## FFmpeg
 
 后端调用独立的 FFmpeg 可执行文件进行媒体解码、等比缩放及 JPEG 编码。容器使用 Debian 官方仓库的 FFmpeg 软件包；本机安装的版本由运行环境提供。FFmpeg 的许可证依构建配置为 LGPL 或 GPL，容器内可通过 `ffmpeg -L` 查看对应声明；软件包版权与源代码获取信息见 `/usr/share/doc/ffmpeg/copyright` 和 Debian 对应版本的源包。项目未将 FFmpeg 静态链接进 CLI 或后端二进制。详见 [FFmpeg Legal](https://ffmpeg.org/legal.html) 与 [Debian FFmpeg source](https://sources.debian.org/src/ffmpeg/)。
+
+## HyperClix & mi-hyperconnect-lite
+
+`hyperconnect/` 中的小米澎湃互联协议桥接引擎（`mi-proto`、`mi-core`、`hyperconnect-bridge`）复用并改编自以下 MIT 许可开源项目的协议与核心实现：
+- [ZeroFormStudio/HyperClix](https://github.com/ZeroFormStudio/HyperClix)（MIT License）
+- [Aurum807/mi-hyperconnect-lite](https://github.com/Aurum807/mi-hyperconnect-lite)（MIT License）
+- 内嵌 KCP 传输实现源自 [skywind3000/kcp](https://github.com/skywind3000/kcp)（MIT License）

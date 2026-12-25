@@ -6,10 +6,16 @@ import type {
 import type { WebCodecsVideoDecoder } from "@yume-chan/scrcpy-decoder-webcodecs";
 
 import type { adbClient } from "./lib/adb-client";
+import type {
+  DeviceProtocol,
+  HyperConnectDevice,
+} from "../shared/hyperconnect";
 
 export type DeviceRecord = AdbServerClient.Device & {
   nodeId?: string;
   nodeName?: string;
+  protocol?: DeviceProtocol;
+  hyperConnect?: HyperConnectDevice;
 };
 export type AdbConnection = Awaited<ReturnType<typeof adbClient.createAdb>>;
 

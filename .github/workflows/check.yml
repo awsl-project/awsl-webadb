@@ -52,3 +52,16 @@ jobs:
         if: steps.formula.outputs.formula_only != 'true'
       - run: node scripts/smoke-binary.mjs bin/awsl-webadb
         if: steps.formula.outputs.formula_only != 'true'
+
+  hyperconnect-bridge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.92.0
+      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - run: cargo test -p mi-proto -p hyperconnect-bridge
+        working-directory: hyperconnect
+      - run: cargo test -p mi-core unix_secret_round_trip_and_legacy_migration
+        working-directory: hyperconnect
+      - run: cargo build --release -p hyperconnect-bridge
+        working-directory: hyperconnect

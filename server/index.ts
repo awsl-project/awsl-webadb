@@ -22,6 +22,8 @@ import express from "express";
 import { AndroidXml, readManifest } from "./android-xml";
 import { installAppSessions } from "./app-sessions";
 import { installDeviceApi } from "./device-api";
+import { createHyperConnectBridge } from "./hyperconnect/bridge";
+import { installHyperConnectRoutes } from "./hyperconnect/routes";
 import { AndroidResources } from "./android-resources";
 import { WebSocketServer } from "ws";
 import { MICROPHONE_PACKET_BYTES } from "../shared/microphone";
@@ -122,6 +124,11 @@ const touchBridge = new WebSocketServer({
   maxPayload: TOUCH_PACKET_BYTES,
 });
 const remoteBridge = new WebSocketServer({
+  noServer: true,
+  perMessageDeflate: false,
+  maxPayload: 16 * 1024 * 1024,
+});
+const hyperConnectMediaWs = new WebSocketServer({
   noServer: true,
   perMessageDeflate: false,
   maxPayload: 16 * 1024 * 1024,
@@ -471,6 +478,9 @@ const { streamMicrophone, streamTouch } = installAppSessions(
   webPort,
 );
 installDeviceApi(app, adbClient);
+const hyperConnectBridge = createHyperConnectBridge();
+server.once("close", () => hyperConnectBridge.close());
+installHyperConnectRoutes(app, hyperConnectBridge);
 
 app.get("/api/health", async (request, response) => {
   const health = await getLocalHealth(request.query.devices === "1");
@@ -1077,6 +1087,82 @@ server.on("upgrade", (request, socket, head) => {
   if (url.pathname === "/ws/adb") {
     bridge.handleUpgrade(request, socket, head, (webSocket) => {
       bridge.emit("connection", webSocket, request);
+    });
+    return;
+  }
+
+  const hcMediaMatch = /^\/ws\/hyperconnect\/media\/([a-zA-Z0-9_-]{1,80})$/.exec(
+    url.pathname,
+  );
+  if (hcMediaMatch) {
+    const streamId = hcMediaMatch[1]!;
+    const rawOwner = String(
+      request.headers["x-webadb-owner"] ?? url.searchParams.get("owner") ?? "",
+    ).trim();
+    const owner = /^[a-zA-Z0-9_-]{1,64}$/.test(rawOwner) ? rawOwner : "default";
+    hyperConnectMediaWs.handleUpgrade(request, socket, head, (clientWs) => {
+      void hyperConnectBridge
+        .openWebSocket(
+          `/ws/media/${encodeURIComponent(streamId)}?owner=${encodeURIComponent(owner)}`,
+        )
+        .then((upstreamWs) => {
+          if (clientWs.readyState !== clientWs.OPEN) {
+            upstreamWs.close();
+            return;
+          }
+          upstreamWs.on("message", (data, isBinary) => {
+            if (clientWs.readyState === clientWs.OPEN) {
+              clientWs.send(data, { binary: isBinary });
+            }
+          });
+          upstreamWs.on("close", () => {
+            if (clientWs.readyState === clientWs.OPEN) clientWs.close();
+          });
+          upstreamWs.on("error", () => {
+            if (clientWs.readyState === clientWs.OPEN) clientWs.close(1011);
+          });
+          clientWs.on("close", () => {
+            if (upstreamWs.readyState === upstreamWs.OPEN) upstreamWs.close();
+          });
+          clientWs.on("error", () => {
+            if (upstreamWs.readyState === upstreamWs.OPEN) upstreamWs.close();
+          });
+        })
+        .catch(() => {
+          if (clientWs.readyState === clientWs.OPEN) clientWs.close(1011);
+        });
+    });
+    return;
+  }
+
+  const remoteHcMediaMatch =
+    /^\/ws\/nodes\/([^/]+)\/hyperconnect-media\/([a-zA-Z0-9_-]{1,80})$/.exec(
+      url.pathname,
+    );
+  if (remoteHcMediaMatch) {
+    let nodeId: string;
+    try {
+      nodeId = decodeURIComponent(remoteHcMediaMatch[1]!);
+    } catch {
+      socket.destroy();
+      return;
+    }
+    if (!isValidNodeId(nodeId)) {
+      socket.destroy();
+      return;
+    }
+    const streamId = remoteHcMediaMatch[2]!;
+    const rawOwner = String(
+      request.headers["x-webadb-owner"] ?? url.searchParams.get("owner") ?? "",
+    ).trim();
+    const owner = /^[a-zA-Z0-9_-]{1,64}$/.test(rawOwner) ? rawOwner : "default";
+    hyperConnectMediaWs.handleUpgrade(request, socket, head, (webSocket) => {
+      void nodeRegistry.proxyHyperConnectMediaWebSocket(
+        nodeId,
+        streamId,
+        `?owner=${encodeURIComponent(owner)}`,
+        webSocket,
+      );
     });
     return;
   }

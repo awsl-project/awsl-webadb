@@ -1,0 +1,75 @@
+[workspace]
+members = [
+    "crates/proto",
+    "crates/core",
+    "crates/bridge",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+mi-proto = { path = "crates/proto" }
+mi-core = { path = "crates/core" }
+
+anyhow = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "fs", "signal", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+rand = "0.8"
+sha1 = "0.11"
+sha2 = "0.11"
+hkdf = "0.13"
+hex = "0.4"
+subtle = "2"
+aes-gcm = "0.10"
+p256 = { version = "0.14", features = ["ecdh", "ecdsa", "pkcs8", "pem"] }
+ecdsa = { version = "0.17", features = ["der", "algorithm"] }
+x509-cert = { version = "0.3", features = ["pem", "std", "builder"] }
+der = { version = "0.8", features = ["pem", "std", "oid", "flagset"] }
+spki = { version = "0.8", features = ["pem", "std"] }
+pkcs8 = { version = "0.11", features = ["pem", "std"] }
+signature = "3"
+uuid = { version = "1", features = ["v4"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "rustls-tls-webpki-roots", "rustls-tls-native-roots", "socks"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+prost = "0.14"
+prost-build = "0.14"
+bytes = "1"
+directories = "6"
+mime_guess = "2"
+mdns-sd = "0.13"
+if-addrs = "0.13"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
+zeroize = "1"
+axum = { version = "0.8", features = ["ws", "json"] }
+futures-util = "0.3"
+socket2 = { version = "0.6", features = ["all"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-pki-types = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = "s"
+
+[profile.release.package.aes-gcm]
+opt-level = 3
+
+[profile.release.package.aes]
+opt-level = 3
+
+[profile.release.package.ghash]
+opt-level = 3
+
+[profile.release.package.polyval]
+opt-level = 3

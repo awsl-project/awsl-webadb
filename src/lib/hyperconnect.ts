@@ -1,0 +1,254 @@
+import type {
+  HyperConnectAccount,
+  HyperConnectClipboard,
+  HyperConnectDevice,
+  HyperConnectDiscoveredDevice,
+  HyperConnectMiShareResult,
+  HyperConnectQrState,
+  HyperConnectRecentApp,
+  HyperConnectRelay,
+  HyperConnectScreen,
+  HyperConnectStatus,
+} from "../../shared/hyperconnect";
+import { LOCAL_NODE_ID } from "../../shared/nodes";
+import { nodeFetch } from "./node-transport";
+
+async function hcRequest<T>(
+  nodeId: string,
+  path: string,
+  init?: RequestInit,
+): Promise<T> {
+  const response = await nodeFetch(nodeId, `/api/hyperconnect${path}`, init);
+  const text = await response.text();
+  let data: unknown;
+  try {
+    data = text ? JSON.parse(text) : undefined;
+  } catch {
+    data = { message: text };
+  }
+  if (!response.ok) {
+    const msg =
+      (data as { message?: string } | undefined)?.message ||
+      `澎湃互联请求失败 (${response.status})`;
+    throw new Error(msg);
+  }
+  return data as T;
+}
+
+export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
+  return {
+    status: () => hcRequest<HyperConnectStatus>(nodeId, "/status"),
+    listAccounts: () => hcRequest<HyperConnectAccount[]>(nodeId, "/accounts"),
+    startQrLogin: (region = "cn", profile = "pc") =>
+      hcRequest<HyperConnectQrState>(nodeId, "/accounts/qr/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ region, profile }),
+      }),
+    pollQrLogin: (loginId: string) =>
+      hcRequest<HyperConnectQrState>(
+        nodeId,
+        `/accounts/qr/${encodeURIComponent(loginId)}`,
+      ),
+    removeAccount: (accountId: string) =>
+      hcRequest<{ ok: boolean }>(
+        nodeId,
+        `/accounts/${encodeURIComponent(accountId)}`,
+        { method: "DELETE" },
+      ),
+    listDiscovered: () =>
+      hcRequest<HyperConnectDiscoveredDevice[]>(nodeId, "/discover"),
+    scanDiscovered: () =>
+      hcRequest<HyperConnectDiscoveredDevice[]>(nodeId, "/discover/scan", {
+        method: "POST",
+      }),
+    listDevices: () => hcRequest<HyperConnectDevice[]>(nodeId, "/devices"),
+    connectDevice: (payload: {
+      accountId?: string;
+      ip: string;
+      port: number;
+      localIp?: string;
+      name?: string;
+      deviceType?: number;
+    }) =>
+      hcRequest<HyperConnectDevice>(nodeId, "/devices/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }),
+    disconnectDevice: (deviceId: string) =>
+      hcRequest<{ ok: boolean }>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/disconnect`,
+        { method: "POST" },
+      ),
+    recentApps: (deviceId: string) =>
+      hcRequest<HyperConnectRecentApp[]>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/apps/recent`,
+      ),
+    openScreen: (
+      deviceId: string,
+      payload: {
+        kind: "desktop" | "app" | "attach";
+        packageName?: string;
+        width?: number;
+        height?: number;
+        density?: number;
+      },
+    ) =>
+      hcRequest<HyperConnectScreen>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/screens`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+      ),
+    resizeScreen: (
+      deviceId: string,
+      streamId: string,
+      width: number,
+      height: number,
+    ) =>
+      hcRequest<{ ok: boolean }>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}/resize`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ width, height }),
+        },
+      ),
+    closeScreen: (deviceId: string, streamId: string) =>
+      hcRequest<{ ok: boolean }>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}`,
+        { method: "DELETE" },
+      ),
+    requestKeyframe: (deviceId: string, streamId: string) =>
+      hcRequest<{ ok: boolean }>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}/keyframe`,
+        { method: "POST" },
+      ),
+    negotiateWebRtc: (
+      deviceId: string,
+      streamId: string,
+      sdp: string,
+      latency?: number,
+    ) =>
+      hcRequest<{ id: string; sdp: string }>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}/webrtc`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sdp, latency }),
+        },
+      ),
+    sendMouse: (
+      deviceId: string,
+      streamId: string,
+      payload: {
+        action: number;
+        x: number;
+        y: number;
+        state?: number;
+        scroll?: number;
+      },
+    ) =>
+      hcRequest<{ ok: boolean }>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}/input/mouse`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+      ),
+    sendKey: (
+      deviceId: string,
+      streamId: string,
+      payload: { code: number; down: boolean; meta?: number },
+    ) =>
+      hcRequest<{ ok: boolean }>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}/input/key`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+      ),
+    sendText: (deviceId: string, streamId: string, text: string) =>
+      hcRequest<{ ok: boolean }>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}/input/text`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        },
+      ),
+    getClipboard: (deviceId: string) =>
+      hcRequest<HyperConnectClipboard>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/clipboard`,
+      ),
+    setClipboard: (deviceId: string, text: string) =>
+      hcRequest<{ ok: boolean }>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/clipboard`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        },
+      ),
+    sendMiShareFile: (
+      deviceId: string,
+      fileName: string,
+      contentBase64: string,
+    ) =>
+      hcRequest<HyperConnectMiShareResult>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/mishare/send`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fileName, contentBase64 }),
+        },
+      ),
+    dropFileToScreen: (
+      deviceId: string,
+      streamId: string,
+      payload: {
+        fileName: string;
+        contentBase64: string;
+        x: number;
+        y: number;
+      },
+    ) =>
+      hcRequest<HyperConnectMiShareResult>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}/drop`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+      ),
+    listReceivedMiShare: (deviceId: string) =>
+      hcRequest<string[]>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/mishare/received`,
+      ),
+    getRelay: (deviceId: string) =>
+      hcRequest<HyperConnectRelay>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/relay`,
+      ),
+  };
+}
