@@ -1,0 +1,26 @@
+[package]
+name = "hyperconnect-bridge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Headless HTTP/WebSocket bridge for Xiaomi HyperConnect (Lyra + WFD) used by WebADB"
+
+[dependencies]
+mi-core.workspace = true
+mi-proto.workspace = true
+
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+if-addrs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+socket2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true

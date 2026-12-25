@@ -1,0 +1,514 @@
+import type { Express, Request, Response } from "express";
+import express from "express";
+import type {
+  HyperConnectAccount,
+  HyperConnectClipboard,
+  HyperConnectDevice,
+  HyperConnectDiscoveredDevice,
+  HyperConnectMiShareResult,
+  HyperConnectQrState,
+  HyperConnectRecentApp,
+  HyperConnectRelay,
+  HyperConnectScreen,
+  HyperConnectStatus,
+} from "../../shared/hyperconnect";
+import { EncodedUnitReader, sendExternalH264Stream } from "../rtc";
+import type { HyperConnectBridge } from "./bridge";
+
+function sendError(res: Response, error: unknown, status = 400) {
+  res.status(status).json({
+    message: error instanceof Error ? error.message : String(error),
+  });
+}
+
+export function installHyperConnectRoutes(
+  app: Express,
+  bridge: HyperConnectBridge,
+) {
+  app.get("/api/hyperconnect/status", async (_req: Request, res: Response) => {
+    res.set("Cache-Control", "no-store");
+    if (!bridge.binaryPath) {
+      const payload: HyperConnectStatus = {
+        available: false,
+        running: false,
+        accounts: 0,
+        devices: 0,
+        discovered: 0,
+        error: "未检测到 hyperconnect-bridge 二进制文件",
+      };
+      res.json(payload);
+      return;
+    }
+    try {
+      const health = await bridge.request<{
+        ok: boolean;
+        accounts: number;
+        devices: number;
+        discovered: number;
+      }>("GET", "/health");
+      const payload: HyperConnectStatus = {
+        available: true,
+        running: Boolean(health.ok),
+        accounts: health.accounts ?? 0,
+        devices: health.devices ?? 0,
+        discovered: health.discovered ?? 0,
+      };
+      res.json(payload);
+    } catch (error) {
+      const payload: HyperConnectStatus = {
+        available: true,
+        running: false,
+        accounts: 0,
+        devices: 0,
+        discovered: 0,
+        error: error instanceof Error ? error.message : String(error),
+      };
+      res.json(payload);
+    }
+  });
+
+  app.get("/api/hyperconnect/accounts", async (_req, res) => {
+    try {
+      const accounts = await bridge.request<HyperConnectAccount[]>(
+        "GET",
+        "/accounts",
+      );
+      res.set("Cache-Control", "no-store").json(accounts);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.post(
+    "/api/hyperconnect/accounts/qr/start",
+    express.json({ limit: "4kb" }),
+    async (req, res) => {
+      try {
+        const result = await bridge.request<HyperConnectQrState>(
+          "POST",
+          "/accounts/qr/start",
+          {
+            region:
+              typeof req.body?.region === "string" ? req.body.region : "cn",
+            profile:
+              typeof req.body?.profile === "string" ? req.body.profile : "pc",
+          },
+        );
+        res.set("Cache-Control", "no-store").json(result);
+      } catch (error) {
+        sendError(res, error);
+      }
+    },
+  );
+
+  app.get("/api/hyperconnect/accounts/qr/:loginId", async (req, res) => {
+    try {
+      const loginId = encodeURIComponent(String(req.params.loginId ?? ""));
+      const result = await bridge.request<HyperConnectQrState>(
+        "GET",
+        `/accounts/qr/${loginId}`,
+      );
+      res.set("Cache-Control", "no-store").json(result);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.delete("/api/hyperconnect/accounts/:accountId", async (req, res) => {
+    try {
+      const accountId = encodeURIComponent(String(req.params.accountId ?? ""));
+      await bridge.request("DELETE", `/accounts/${accountId}`);
+      res.json({ ok: true });
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.get("/api/hyperconnect/discover", async (_req, res) => {
+    try {
+      const list = await bridge.request<HyperConnectDiscoveredDevice[]>(
+        "GET",
+        "/discover",
+      );
+      res.set("Cache-Control", "no-store").json(list);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.post("/api/hyperconnect/discover/scan", async (_req, res) => {
+    try {
+      const list = await bridge.request<HyperConnectDiscoveredDevice[]>(
+        "POST",
+        "/discover/scan",
+      );
+      res.set("Cache-Control", "no-store").json(list);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.get("/api/hyperconnect/devices", async (_req, res) => {
+    try {
+      const list = await bridge.request<HyperConnectDevice[]>(
+        "GET",
+        "/devices",
+      );
+      res.set("Cache-Control", "no-store").json(list);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.post(
+    "/api/hyperconnect/devices/connect",
+    express.json({ limit: "8kb" }),
+    async (req, res) => {
+      try {
+        const device = await bridge.request<HyperConnectDevice>(
+          "POST",
+          "/devices/connect",
+          req.body ?? {},
+        );
+        res.json(device);
+      } catch (error) {
+        sendError(res, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/hyperconnect/devices/:deviceId/disconnect",
+    async (req, res) => {
+      try {
+        const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
+        await bridge.request("POST", `/devices/${deviceId}/disconnect`);
+        res.json({ ok: true });
+      } catch (error) {
+        sendError(res, error);
+      }
+    },
+  );
+
+  app.get("/api/hyperconnect/devices/:deviceId/apps/recent", async (req, res) => {
+    try {
+      const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
+      const apps = await bridge.request<HyperConnectRecentApp[]>(
+        "GET",
+        `/devices/${deviceId}/apps/recent`,
+      );
+      res.set("Cache-Control", "no-store").json(apps);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.post(
+    "/api/hyperconnect/devices/:deviceId/screens",
+    express.json({ limit: "8kb" }),
+    async (req, res) => {
+      try {
+        const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
+        const screen = await bridge.request<HyperConnectScreen>(
+          "POST",
+          `/devices/${deviceId}/screens`,
+          req.body ?? {},
+        );
+        res.json(screen);
+      } catch (error) {
+        sendError(res, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/hyperconnect/devices/:deviceId/screens/:streamId/resize",
+    express.json({ limit: "4kb" }),
+    async (req, res) => {
+      try {
+        const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
+        const streamId = encodeURIComponent(String(req.params.streamId ?? ""));
+        await bridge.request(
+          "POST",
+          `/devices/${deviceId}/screens/${streamId}/resize`,
+          req.body ?? {},
+        );
+        res.json({ ok: true });
+      } catch (error) {
+        sendError(res, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/hyperconnect/devices/:deviceId/screens/:streamId/input/mouse",
+    express.json({ limit: "4kb" }),
+    async (req, res) => {
+      try {
+        const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
+        const streamId = encodeURIComponent(String(req.params.streamId ?? ""));
+        await bridge.request(
+          "POST",
+          `/devices/${deviceId}/screens/${streamId}/input/mouse`,
+          req.body ?? {},
+        );
+        res.json({ ok: true });
+      } catch (error) {
+        sendError(res, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/hyperconnect/devices/:deviceId/screens/:streamId/input/key",
+    express.json({ limit: "4kb" }),
+    async (req, res) => {
+      try {
+        const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
+        const streamId = encodeURIComponent(String(req.params.streamId ?? ""));
+        await bridge.request(
+          "POST",
+          `/devices/${deviceId}/screens/${streamId}/input/key`,
+          req.body ?? {},
+        );
+        res.json({ ok: true });
+      } catch (error) {
+        sendError(res, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/hyperconnect/devices/:deviceId/screens/:streamId/input/text",
+    express.json({ limit: "16kb" }),
+    async (req, res) => {
+      try {
+        const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
+        const streamId = encodeURIComponent(String(req.params.streamId ?? ""));
+        await bridge.request(
+          "POST",
+          `/devices/${deviceId}/screens/${streamId}/input/text`,
+          req.body ?? {},
+        );
+        res.json({ ok: true });
+      } catch (error) {
+        sendError(res, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/hyperconnect/devices/:deviceId/screens/:streamId/keyframe",
+    async (req, res) => {
+      try {
+        const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
+        const streamId = encodeURIComponent(String(req.params.streamId ?? ""));
+        await bridge.request(
+          "POST",
+          `/devices/${deviceId}/screens/${streamId}/keyframe`,
+        );
+        res.json({ ok: true });
+      } catch (error) {
+        sendError(res, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/hyperconnect/devices/:deviceId/screens/:streamId/webrtc",
+    express.json({ limit: "64kb" }),
+    async (req, res) => {
+      try {
+        const sdp = typeof req.body?.sdp === "string" ? req.body.sdp : "";
+        if (!sdp) throw new Error("缺少 WebRTC SDP offer");
+        const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
+        const streamId = encodeURIComponent(String(req.params.streamId ?? ""));
+        const rtcSession = await sendExternalH264Stream(
+          sdp,
+          async (push, signal) => {
+            const ws = await bridge.openWebSocket(`/ws/media/${streamId}`);
+            const reader = new EncodedUnitReader();
+            const stop = () => {
+              if (ws.readyState === ws.OPEN || ws.readyState === ws.CONNECTING) {
+                ws.close();
+              }
+            };
+            if (signal.aborted) {
+              stop();
+              return;
+            }
+            signal.addEventListener("abort", stop, { once: true });
+            ws.on("message", (data, isBinary) => {
+              if (!isBinary || signal.aborted) return;
+              const buf = Buffer.isBuffer(data)
+                ? data
+                : Buffer.from(data as ArrayBuffer);
+              if (buf.length < 15 || buf[0] !== 0x01) return;
+              for (const unit of reader.push(buf.subarray(1))) {
+                push(unit);
+              }
+            });
+            ws.on("close", () => {
+              if (!signal.aborted) rtcSession.close();
+            });
+            ws.on("error", () => {
+              if (!signal.aborted) rtcSession.close();
+            });
+          },
+          () => {
+            void bridge
+              .request(
+                "POST",
+                `/devices/${deviceId}/screens/${streamId}/keyframe`,
+              )
+              .catch(() => undefined);
+          },
+          req.body?.latency,
+        );
+        res.json({ id: rtcSession.id, sdp: rtcSession.answer });
+      } catch (error) {
+        sendError(res, error);
+      }
+    },
+  );
+
+  app.delete(
+    "/api/hyperconnect/devices/:deviceId/screens/:streamId",
+    async (req, res) => {
+      try {
+        const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
+        const streamId = encodeURIComponent(String(req.params.streamId ?? ""));
+        await bridge.request(
+          "DELETE",
+          `/devices/${deviceId}/screens/${streamId}`,
+        );
+        res.json({ ok: true });
+      } catch (error) {
+        sendError(res, error);
+      }
+    },
+  );
+
+  app.get("/api/hyperconnect/devices/:deviceId/clipboard", async (req, res) => {
+    try {
+      const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
+      const dto = await bridge.request<HyperConnectClipboard>(
+        "GET",
+        `/devices/${deviceId}/clipboard`,
+      );
+      res.set("Cache-Control", "no-store").json(dto);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.post(
+    "/api/hyperconnect/devices/:deviceId/clipboard",
+    express.json({ limit: "2mb" }),
+    async (req, res) => {
+      try {
+        const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
+        const text = typeof req.body?.text === "string" ? req.body.text : "";
+        await bridge.request("POST", `/devices/${deviceId}/clipboard`, { text });
+        res.json({ ok: true });
+      } catch (error) {
+        sendError(res, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/hyperconnect/devices/:deviceId/mishare/send",
+    express.json({ limit: "64mb" }),
+    async (req, res) => {
+      try {
+        const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
+        const result = await bridge.request<HyperConnectMiShareResult>(
+          "POST",
+          `/devices/${deviceId}/mishare/send`,
+          req.body ?? {},
+        );
+        res.json(result);
+      } catch (error) {
+        sendError(res, error);
+      }
+    },
+  );
+
+  app.get(
+    "/api/hyperconnect/devices/:deviceId/mishare/received",
+    async (req, res) => {
+      try {
+        const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
+        const files = await bridge.request<string[]>(
+          "GET",
+          `/devices/${deviceId}/mishare/received`,
+        );
+        res.set("Cache-Control", "no-store").json(files);
+      } catch (error) {
+        sendError(res, error);
+      }
+    },
+  );
+
+  app.get("/api/hyperconnect/devices/:deviceId/relay", async (req, res) => {
+    try {
+      const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
+      const relay = await bridge.request<HyperConnectRelay>(
+        "GET",
+        `/devices/${deviceId}/relay`,
+      );
+      res.set("Cache-Control", "no-store").json(relay);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.get("/api/hyperconnect/events", async (req, res) => {
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+
+    let ws: Awaited<ReturnType<HyperConnectBridge["openWebSocket"]>> | null =
+      null;
+    const heartbeat = setInterval(() => {
+      if (!res.destroyed) res.write(": ping\n\n");
+    }, 15_000);
+
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      if (ws && ws.readyState === ws.OPEN) ws.close();
+      ws = null;
+    };
+    req.on("close", cleanup);
+
+    try {
+      ws = await bridge.openWebSocket("/ws/events");
+      ws.on("message", (data) => {
+        if (!res.destroyed) {
+          res.write(`data: ${data.toString("utf8")}\n\n`);
+        }
+      });
+      ws.on("close", () => {
+        cleanup();
+        if (!res.destroyed) res.end();
+      });
+      ws.on("error", () => {
+        cleanup();
+        if (!res.destroyed) res.end();
+      });
+    } catch (error) {
+      cleanup();
+      if (!res.destroyed) {
+        res.write(
+          `data: ${JSON.stringify({
+            type: "error",
+            message: error instanceof Error ? error.message : String(error),
+          })}\n\n`,
+        );
+        res.end();
+      }
+    }
+  });
+}
