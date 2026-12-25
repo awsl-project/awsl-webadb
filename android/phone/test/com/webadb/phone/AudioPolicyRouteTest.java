@@ -121,6 +121,7 @@ public final class AudioPolicyRouteTest {
         delayedIdle.precise(1, idle);
         assertTrue(idBDelayed.equals(delayedIdle.callId), "Delayed precise(IDLE) from A must NOT wipe B's callId");
         assertTrue("33333".equals(delayedIdle.number), "Delayed precise(IDLE) from A must NOT wipe B's number");
+        assertTrue("incoming".equals(delayedIdle.phase()), "Delayed precise(IDLE) from A must keep phase incoming for B");
         // Now B's precise(INCOMING) arrives and reuses B's callId
         delayedIdle.precise(1, new int[]{5, 0, 0, -1, -1});
         assertTrue(idBDelayed.equals(delayedIdle.callId), "B's precise(INCOMING) must reuse B's callId");
@@ -168,6 +169,18 @@ public final class AudioPolicyRouteTest {
         assertTrue("10086".equals(activeThenWait.number), "Answered call A should retain its number while active");
         activeThenWait.precise(1, waiting);
         assertTrue(!activeThenWait.callId.isEmpty() && activeThenWait.number.isEmpty(), "New waiting call B must NOT show active call A's number");
+
+        // 11. Answering waiting call B ([6,1,0] -> [0,1,2] with holding background) preserves B's number
+        CallState answerWait = new CallState();
+        int[] activeWithHold = {0, 1, 2, -1, -1};
+        answerWait.precise(1, active);
+        answerWait.coarse(2, "");
+        answerWait.precise(1, waiting);
+        answerWait.coarse(1, "22222");
+        answerWait.coarse(2, "");
+        answerWait.precise(1, activeWithHold);
+        assertTrue(answerWait.callId.isEmpty(), "Answering waiting call B must clear ringing callId");
+        assertTrue("22222".equals(answerWait.number), "Answering waiting call B must preserve B's number");
 
         System.out.println("AudioPolicyRouteTest PASSED");
     }

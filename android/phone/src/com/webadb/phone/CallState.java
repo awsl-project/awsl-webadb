@@ -43,6 +43,7 @@ final class CallState {
             return "unknown";
         }
         if (ringing == 5 || ringing == 6) return phase(ringing);
+        if (coarse == 1 && !ringingObservedByPrecise && !callId.isEmpty()) return "incoming";
         if (foreground > 0) return phase(foreground);
         if (background > 0) return phase(background);
         return foreground == 0 ? "idle" : "unknown";
@@ -80,9 +81,6 @@ final class CallState {
                 ringingSubId = -1;
                 pendingCoarseNumber = false;
                 ringingObservedByPrecise = false;
-                if (wasCoarseRinging && ringing == 6) {
-                    number = "";
-                }
             }
             if (value == 0 && (!observed || (foreground <= 0 && ringing <= 0 && background <= 0))) {
                 number = "";
@@ -124,7 +122,7 @@ final class CallState {
                 ringingSubId = -1;
                 pendingCoarseNumber = false;
                 ringingObservedByPrecise = false;
-                if (nowIdle || wasWaiting) {
+                if (nowIdle || (wasWaiting && background <= 0)) {
                     number = "";
                 }
             }

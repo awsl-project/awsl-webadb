@@ -346,6 +346,8 @@ export function PhoneLinkPanel({
   const transportEpochRef = useRef(0);
   const smsLoadIdRef = useRef(0);
   const callsLoadIdRef = useRef(0);
+  const smsFetchSeqRef = useRef(0);
+  const activeSmsSnapshotFetchesRef = useRef(0);
   const liveSmsSeqRef = useRef(0);
   const recentLiveSmsRef = useRef<Array<{ seq: number; item: SmsMessageItem }>>([]);
 
@@ -362,9 +364,11 @@ export function PhoneLinkPanel({
     transportEpochRef.current += 1;
     smsLoadIdRef.current += 1;
     callsLoadIdRef.current += 1;
+    smsFetchSeqRef.current += 1;
+    activeSmsSnapshotFetchesRef.current = 0;
     lastSmsIdRef.current = 0;
     lastCallStateRef.current = "idle";
-    lastAlertCallKeyRef.current = "";
+    lastAlertCallInfoRef.current = null;
     smsLoadedRef.current = false;
     callsLoadedRef.current = false;
     replyDraftVersionsRef.current = {};
@@ -535,7 +539,13 @@ export function PhoneLinkPanel({
   const [alert, setAlert] = useState<PhoneAlert | null>(null);
   const lastSmsIdRef = useRef<number>(0);
   const lastCallStateRef = useRef<string>("idle");
-  const lastAlertCallKeyRef = useRef<string>("");
+  const lastAlertCallInfoRef = useRef<{
+    key: string;
+    number: string;
+    simSlot: number | null;
+    alertId: string;
+  } | null>(null);
+  const adbAlertSeqRef = useRef(0);
   const lastCallSigRef = useRef<string>("");
   const confirmTimersRef = useRef<Record<string, number>>({});
 
@@ -706,30 +716,77 @@ export function PhoneLinkPanel({
     const prevState = lastCallStateRef.current;
     lastCallStateRef.current = nextCall.state;
 
-    if (nextCall.state !== "ringing") {
-      lastAlertCallKeyRef.current = "";
+    if (nextCall.state !== "ringing" || (isLive && !nextCall.callId)) {
+      lastAlertCallInfoRef.current = null;
       setAlert((prev) => (prev?.kind === "call" ? null : prev));
       return;
     }
 
-    if (isLive && !nextCall.callId) {
-      lastAlertCallKeyRef.current = "";
-      setAlert((prev) => (prev?.kind === "call" ? null : prev));
-      return;
-    }
-
-    const callKey = nextCall.callId
-      ? `id:${nextCall.callId}`
-      : `adb:${nextCall.at || 0}`;
-    const alertId = `call-${callKey}`;
+    const prevInfo = lastAlertCallInfoRef.current;
     const body = nextCall.number || "未知来电";
+
+    if (nextCall.callId) {
+      const callKey = `id:${nextCall.callId}`;
+      const alertId = `call-${callKey}`;
+      const isNewRinging =
+        prevState !== "ringing" || !prevInfo || prevInfo.key !== callKey;
+
+      if (isNewRinging) {
+        lastAlertCallInfoRef.current = {
+          key: callKey,
+          number: nextCall.number,
+          simSlot: nextCall.simSlot,
+          alertId,
+        };
+        if (soundEnabledRef.current) playPhoneAlertSound("incoming_call");
+        setAlert({
+          id: alertId,
+          kind: "call",
+          title: "收到来电",
+          body,
+          number: nextCall.number,
+        });
+        return;
+      }
+
+      lastAlertCallInfoRef.current = {
+        ...prevInfo,
+        number: nextCall.number || prevInfo.number,
+        simSlot: nextCall.simSlot ?? prevInfo.simSlot,
+      };
+      setAlert((prev) =>
+        prev && prev.kind === "call" && prev.id === alertId
+          ? { ...prev, body, number: nextCall.number }
+          : prev,
+      );
+      return;
+    }
+
+    // ADB polling mode (no callId): track continuous ringing state instead of polling timestamp `at`
+    const numberChanged = Boolean(
+      prevInfo && prevInfo.number && nextCall.number && prevInfo.number !== nextCall.number,
+    );
+    const slotChanged = Boolean(
+      prevInfo &&
+        prevInfo.simSlot !== null &&
+        nextCall.simSlot !== null &&
+        prevInfo.simSlot !== nextCall.simSlot,
+    );
     const isNewRinging =
       prevState !== "ringing" ||
-      (lastAlertCallKeyRef.current !== "" && lastAlertCallKeyRef.current !== callKey) ||
-      (isLive && lastAlertCallKeyRef.current === "");
+      !prevInfo ||
+      prevInfo.key !== "adb" ||
+      numberChanged ||
+      slotChanged;
 
     if (isNewRinging) {
-      lastAlertCallKeyRef.current = callKey;
+      const alertId = `call-adb-${++adbAlertSeqRef.current}`;
+      lastAlertCallInfoRef.current = {
+        key: "adb",
+        number: nextCall.number,
+        simSlot: nextCall.simSlot,
+        alertId,
+      };
       if (soundEnabledRef.current) playPhoneAlertSound("incoming_call");
       setAlert({
         id: alertId,
@@ -741,9 +798,15 @@ export function PhoneLinkPanel({
       return;
     }
 
-    // Same ringing call with late-arriving number: refresh visible alert without replaying sound
+    // Continuous same ADB ringing call: update only if banner is still visible, never re-open or replay sound
+    lastAlertCallInfoRef.current = {
+      ...prevInfo,
+      number: nextCall.number || prevInfo.number,
+      simSlot: nextCall.simSlot ?? prevInfo.simSlot,
+    };
+    const activeAlertId = prevInfo.alertId;
     setAlert((prev) =>
-      prev && prev.kind === "call" && prev.id === alertId
+      prev && prev.kind === "call" && prev.id === activeAlertId
         ? { ...prev, body, number: nextCall.number }
         : prev,
     );
@@ -782,8 +845,11 @@ export function PhoneLinkPanel({
     async ({ beforeId = 0, silent = false, mergeOnly = false } = {}) => {
       if (!transportId) return;
       const reqTransportEpoch = transportEpochRef.current;
+      const isSnapshotFetch = beforeId === 0 && !mergeOnly;
+      const reqSmsFetchSeq = isSnapshotFetch ? ++smsFetchSeqRef.current : 0;
       const reqLiveSmsSeq = liveSmsSeqRef.current;
       const loadId = !silent ? ++smsLoadIdRef.current : 0;
+      if (isSnapshotFetch) activeSmsSnapshotFetchesRef.current += 1;
       if (!silent) setSmsLoading(true);
       setSmsError("");
       try {
@@ -793,12 +859,12 @@ export function PhoneLinkPanel({
           `/api/device/phone/sms?${params.toString()}`,
         );
         if (!mountedRef.current || transportEpochRef.current !== reqTransportEpoch) return;
-        const arrivedDuringFetch =
-          beforeId === 0 && !mergeOnly
-            ? recentLiveSmsRef.current
-                .filter((entry) => entry.seq > reqLiveSmsSeq)
-                .map((entry) => entry.item)
-            : [];
+        if (reqSmsFetchSeq > 0 && smsFetchSeqRef.current !== reqSmsFetchSeq) return;
+        const arrivedDuringFetch = isSnapshotFetch
+          ? recentLiveSmsRef.current
+              .filter((entry) => entry.seq > reqLiveSmsSeq)
+              .map((entry) => entry.item)
+          : [];
         setSmsList((prev) => {
           const merged =
             beforeId > 0 || mergeOnly
@@ -831,6 +897,18 @@ export function PhoneLinkPanel({
           setSmsError(formatError(error));
         }
       } finally {
+        if (isSnapshotFetch && transportEpochRef.current === reqTransportEpoch) {
+          activeSmsSnapshotFetchesRef.current = Math.max(
+            0,
+            activeSmsSnapshotFetchesRef.current - 1,
+          );
+          if (
+            activeSmsSnapshotFetchesRef.current === 0 &&
+            recentLiveSmsRef.current.length > 50
+          ) {
+            recentLiveSmsRef.current.splice(0, recentLiveSmsRef.current.length - 50);
+          }
+        }
         if (!silent && mountedRef.current && smsLoadIdRef.current === loadId) {
           setSmsLoading(false);
         }
@@ -963,7 +1041,10 @@ export function PhoneLinkPanel({
           if (item && typeof item.id === "number") {
             const seq = ++liveSmsSeqRef.current;
             recentLiveSmsRef.current.push({ seq, item });
-            if (recentLiveSmsRef.current.length > 50) {
+            if (
+              activeSmsSnapshotFetchesRef.current === 0 &&
+              recentLiveSmsRef.current.length > 50
+            ) {
               recentLiveSmsRef.current.splice(0, recentLiveSmsRef.current.length - 50);
             }
             setSmsList((prev) =>
@@ -1074,7 +1155,7 @@ export function PhoneLinkPanel({
     if (!transportId) return;
     lastSmsIdRef.current = 0;
     lastCallStateRef.current = "idle";
-    lastAlertCallKeyRef.current = "";
+    lastAlertCallInfoRef.current = null;
     smsLoadedRef.current = false;
     callsLoadedRef.current = false;
     void loadStatus();
