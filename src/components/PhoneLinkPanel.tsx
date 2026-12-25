@@ -341,6 +341,7 @@ export function PhoneLinkPanel({
   const mountedRef = useRef(true);
   const opTokenRef = useRef(0);
   const busyOpIdRef = useRef(0);
+  const statusEpochRef = useRef(0);
 
   useEffect(() => {
     audioMutedRef.current = audioMuted;
@@ -350,11 +351,14 @@ export function PhoneLinkPanel({
     mountedRef.current = true;
     opTokenRef.current += 1;
     busyOpIdRef.current += 1;
+    statusEpochRef.current += 1;
     setDialBusy(false);
+    setCallSnapshotSource("stale");
     return () => {
       mountedRef.current = false;
       opTokenRef.current += 1;
       busyOpIdRef.current += 1;
+      statusEpochRef.current += 1;
     };
   }, [transportId, nodeId]);
 
@@ -613,6 +617,7 @@ export function PhoneLinkPanel({
   const loadStatus = useCallback(
     async (silent = false) => {
       if (!transportId) return;
+      const reqEpoch = ++statusEpochRef.current;
       if (!silent) setStatusLoading(true);
       setStatusError("");
       try {
@@ -620,6 +625,7 @@ export function PhoneLinkPanel({
         const next = await apiRequest<PhoneStatus>(
           `/api/device/phone/status?${params.toString()}`,
         );
+        if (!mountedRef.current || statusEpochRef.current !== reqEpoch) return;
         setStatus(next);
         setCallSnapshotSource(next.bridgeMode === "live" ? "live" : "adb");
         if (next.call.state === "ringing" && lastCallStateRef.current !== "ringing") {
@@ -634,9 +640,13 @@ export function PhoneLinkPanel({
         }
         lastCallStateRef.current = next.call.state;
       } catch (error) {
-        setStatusError(formatError(error));
+        if (mountedRef.current && statusEpochRef.current === reqEpoch) {
+          setStatusError(formatError(error));
+        }
       } finally {
-        if (!silent) setStatusLoading(false);
+        if (!silent && mountedRef.current && statusEpochRef.current === reqEpoch) {
+          setStatusLoading(false);
+        }
       }
     },
     [transportId, apiRequest],
@@ -759,6 +769,7 @@ export function PhoneLinkPanel({
       }
 
       if (msg.t === "bridge") {
+        statusEpochRef.current += 1;
         if (msg.connected) {
           setBridgeState("live");
           setBridgeError("");
@@ -772,6 +783,7 @@ export function PhoneLinkPanel({
       }
 
       if (msg.t === "status" && msg.data) {
+        statusEpochRef.current += 1;
         const next = msg.data as PhoneStatus;
         setStatus(next);
         setCallSnapshotSource("live");
@@ -784,6 +796,7 @@ export function PhoneLinkPanel({
         const data = (msg.data as Record<string, unknown>) ?? {};
 
         if (ev === "call") {
+          statusEpochRef.current += 1;
           const nextCall = data as unknown as PhoneCallState;
           setStatus((prev) => (prev ? { ...prev, call: nextCall, updatedAt: Date.now() } : prev));
           setCallSnapshotSource("live");
@@ -881,6 +894,7 @@ export function PhoneLinkPanel({
 
     ws.onerror = () => {
       if (!closedByEffect) {
+        statusEpochRef.current += 1;
         setBridgeState("adb");
         setCallSnapshotSource("stale");
       }
@@ -889,6 +903,7 @@ export function PhoneLinkPanel({
     ws.onclose = () => {
       if (wsRef.current === ws) wsRef.current = null;
       if (!closedByEffect) {
+        statusEpochRef.current += 1;
         setBridgeState("adb");
         setCallSnapshotSource("stale");
         audioEngineRef.current?.stop();
