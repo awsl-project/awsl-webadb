@@ -41,11 +41,11 @@ furnished to do so, subject to the following conditions:
 - IBM Plex Sans / IBM Plex Mono：IBM，SIL Open Font License 1.1；许可证位于 `public/fonts/LICENSE-ibm-plex.txt`。
 - Android 资源表和二进制 XML 读取实现依据 [AOSP ResourceTypes.h](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/libs/androidfw/include/androidfw/ResourceTypes.h) 的格式定义，支持稀疏索引、16 位偏移与 compact 条目。
 
-测试使用 node-apk 的多命名空间 Android manifest 样本，MIT 许可证见 `tests/fixtures/LICENSE.node-apk`；来源见 `tests/fixtures/README.md`。
+测试使用 node-apk 的多命名空间 Android manifest 样本，MIT 许可证见 [LICENSE.node-apk](tests/fixtures/LICENSE.node-apk)，来源见[测试素材说明](tests/fixtures/README.md)。
 
-## Android 摄像头 helper 构建工具
+## Android 摄像头与电话辅助程序构建工具
 
-`android/camera` 为本项目实现，运行时调用 Android VirtualDevice / VirtualCamera 系统 API。构建需要 Android 16 API stubs（或 Robolectric android-all）及 R8 / D8；这些工具和 Android framework 代码不包含在生成的 helper JAR 中。R8 来源于 Google，采用 BSD 3-Clause 许可证；Android framework API 来自 AOSP，采用 Apache-2.0 许可证。
+[摄像头](android/camera)和[电话](android/phone)辅助程序均为本项目实现，分别调用 Android 虚拟设备与摄像头、电话与音频相关系统 API。两者[构建](docs/development.md#android-辅助程序)均需要 Android 16 API stubs（或 Robolectric android-all）及 R8 / D8；这些工具和 Android framework 代码不包含在生成的 helper JAR 中。R8 来源于 Google，采用 BSD 3-Clause 许可证；Android framework API 来自 AOSP，采用 Apache-2.0 许可证。
 
 ## 界面组件
 
