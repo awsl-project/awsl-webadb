@@ -501,14 +501,15 @@ public final class PhoneBridge implements AutoCloseable {
         List<SubscriptionInfo> all;
         try {
             activeList = subscriptionManager.getActiveSubscriptionInfoList();
-            if (activeList == null) return null;
             all = platform.getAllSubscriptions(subscriptionManager);
         } catch (RuntimeException | LinkageError unavailable) {
             return null;
         }
         if (all.isEmpty()) return list;
         Set<Integer> activeIds = new HashSet<>();
-        for (SubscriptionInfo s : activeList) activeIds.add(s.getSubscriptionId());
+        if (activeList != null) {
+            for (SubscriptionInfo s : activeList) activeIds.add(s.getSubscriptionId());
+        }
         Map<Integer, PhoneAccountHandle> accountMap = mapPhoneAccounts();
         Map<Integer, String> storedNumbers = new HashMap<>();
         for (SubscriptionInfo s : all) {

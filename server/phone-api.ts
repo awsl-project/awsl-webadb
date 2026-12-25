@@ -63,7 +63,7 @@ function requireSubscriptionId(value: unknown) {
   return id;
 }
 
-function requireActiveSim(isub: string, subId: number) {
+function requireActiveSim(isub: string, subId: number | null) {
   const sim = parseSubscriptions(isub).sims.find((s) => s.active && s.id === subId);
   if (!sim) throw new Error("无法确认所选 SIM 卡，请刷新后重试");
   return sim;
@@ -310,7 +310,9 @@ export function installPhoneApi(
         const rawNumber = String(req.body?.number ?? "");
         const body = String(req.body?.body ?? "");
         const mode = req.body?.mode === "composer" ? "composer" : "auto";
-        const requestedSubId = mode === "composer" ? null : requireSubscriptionId(req.body?.subscriptionId);
+        const requestedSubId = mode === "composer" && req.body?.subscriptionId == null
+          ? null
+          : requireSubscriptionId(req.body?.subscriptionId);
 
         if (!isValidSmsNumber(rawNumber)) {
           throw new Error("请输入有效的接收号码");
@@ -320,7 +322,7 @@ export function installPhoneApi(
         }
         const number = normalizePhoneNumber(rawNumber);
 
-        if (requestedSubId !== null) {
+        if (mode !== "composer") {
           const live = await bridgeManager?.getIfLive(String(req.body?.transportId ?? ""));
           if (live) {
             const raw = await live.request("send", {
@@ -361,6 +363,9 @@ export function installPhoneApi(
               "exit_on_sent",
               "true",
             ];
+            if (subId !== null) {
+              cmd.push("--ei", "android.telephony.extra.SUBSCRIPTION_INDEX", String(subId));
+            }
             const out = await run(cmd);
             if (/Error:|Exception|Permission Denial/i.test(out)) {
               throw new Error(out.trim());
@@ -368,8 +373,8 @@ export function installPhoneApi(
             return { ok: true, mode: "composer", subscriptionId: subId, message };
           };
 
-          if (requestedSubId === null) {
-            return openComposer(null, "已在手机端打开短信编辑页并预填内容");
+          if (mode === "composer") {
+            return openComposer(requestedSubId, "已在手机端预填短信，请核对发信 SIM 卡后发送");
           }
 
           const [sdkRaw, isubOut] = await Promise.all([
@@ -469,7 +474,7 @@ export function installPhoneApi(
 
           return openComposer(
             subId,
-            "当前系统限制后台直发，已在手机端打开短信编辑页并预填内容，请在镜像中确认发送",
+            "当前系统限制后台直发，已在手机端预填短信，请核对发信 SIM 卡后发送",
           );
         });
 

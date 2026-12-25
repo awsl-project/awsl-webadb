@@ -1818,7 +1818,7 @@ export function PhoneLinkPanel({
     const targetThread = activeThread;
     const submittedDraftVersion = replyDraftVersionsRef.current[targetThread] ?? 0;
     setReplyConfirmKey("");
-    await sendSms(targetThread, replyBody, replySubId, mode, {
+    await sendSms(targetThread, replyBody, canReply ? replySubId : null, mode, {
       setSending: setReplySending,
       setFeedback: setReplyFeedback,
       onSuccess: () => {
@@ -1846,7 +1846,7 @@ export function PhoneLinkPanel({
     const submittedDraftVersion = composeDraftVersionRef.current;
     const submittedTarget = normalizePhoneNumber(composeNumber);
     setComposeConfirmKey("");
-    await sendSms(composeNumber, composeBody, composeSubId, mode, {
+    await sendSms(composeNumber, composeBody, canCompose ? composeSubId : null, mode, {
       setSending: setComposeSending,
       setFeedback: setComposeFeedback,
       onSuccess: () => {
