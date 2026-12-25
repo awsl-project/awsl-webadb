@@ -360,6 +360,7 @@ export function PhoneLinkPanel({
 
   // Status & SIM state
   const [status, setStatus] = useState<PhoneStatus | null>(null);
+  const [callSnapshotSource, setCallSnapshotSource] = useState<"live" | "adb" | "stale">("stale");
   const [statusLoading, setStatusLoading] = useState(false);
   const [statusError, setStatusError] = useState("");
   const [simAliases, setSimAliases] = useState<Record<string, SimAliasEntry>>(() =>
@@ -620,6 +621,7 @@ export function PhoneLinkPanel({
           `/api/device/phone/status?${params.toString()}`,
         );
         setStatus(next);
+        setCallSnapshotSource(next.bridgeMode === "live" ? "live" : "adb");
         if (next.call.state === "ringing" && lastCallStateRef.current !== "ringing") {
           if (soundEnabledRef.current) playPhoneAlertSound("incoming_call");
           setAlert({
@@ -762,6 +764,7 @@ export function PhoneLinkPanel({
           setBridgeError("");
         } else {
           setBridgeState("adb");
+          setCallSnapshotSource("stale");
           if (typeof msg.error === "string") setBridgeError(msg.error);
           stopCallAudio();
         }
@@ -771,6 +774,7 @@ export function PhoneLinkPanel({
       if (msg.t === "status" && msg.data) {
         const next = msg.data as PhoneStatus;
         setStatus(next);
+        setCallSnapshotSource("live");
         lastCallStateRef.current = next.call.state;
         return;
       }
@@ -782,6 +786,7 @@ export function PhoneLinkPanel({
         if (ev === "call") {
           const nextCall = data as unknown as PhoneCallState;
           setStatus((prev) => (prev ? { ...prev, call: nextCall, updatedAt: Date.now() } : prev));
+          setCallSnapshotSource("live");
           if (nextCall.state === "ringing" && lastCallStateRef.current !== "ringing") {
             if (soundEnabledRef.current) playPhoneAlertSound("incoming_call");
             setAlert({
@@ -877,6 +882,7 @@ export function PhoneLinkPanel({
     ws.onerror = () => {
       if (!closedByEffect) {
         setBridgeState("adb");
+        setCallSnapshotSource("stale");
       }
     };
 
@@ -884,6 +890,7 @@ export function PhoneLinkPanel({
       if (wsRef.current === ws) wsRef.current = null;
       if (!closedByEffect) {
         setBridgeState("adb");
+        setCallSnapshotSource("stale");
         audioEngineRef.current?.stop();
         audioEngineRef.current = null;
         setAudioPhase("idle");
@@ -979,6 +986,12 @@ export function PhoneLinkPanel({
     at: 0,
   };
   const inCall = call.state === "ringing" || call.state === "offhook" || audioPhase !== "idle";
+  const canAnswerCurrentCall =
+    call.state === "ringing" &&
+    !dialBusy &&
+    (callSnapshotSource === "adb"
+      ? bridgeState !== "live"
+      : callSnapshotSource === "live" && bridgeState === "live" && Boolean(call.callId));
   const isCallAnswered =
     call.foreground === "active" || (!call.precise && call.state === "offhook");
 
@@ -1064,7 +1077,7 @@ export function PhoneLinkPanel({
     const targetRingNumber = call.number;
     const targetRingAt = call.at;
     const targetCallId = call.callId || "";
-    if (action === "answer" && bridgeState === "live" && !targetCallId) {
+    if (action === "answer" && !canAnswerCurrentCall) {
       setDialFeedback("来电状态同步中，暂无法接听");
       return;
     }
@@ -1617,7 +1630,7 @@ export function PhoneLinkPanel({
                       <button
                         type="button"
                         className="pl-btn pl-btn--ok"
-                        disabled={dialBusy || (bridgeState === "live" && !call.callId)}
+                        disabled={!canAnswerCurrentCall}
                         onClick={() => void handleCallAction("answer")}
                       >
                         <PhoneCall size={16} /> 接听
