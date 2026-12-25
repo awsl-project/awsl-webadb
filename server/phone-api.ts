@@ -55,6 +55,20 @@ function clampLimit(raw: unknown, fallback: number, max: number): number {
   return Math.min(n, max);
 }
 
+function requireSubscriptionId(value: unknown) {
+  const id = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  if (typeof id !== "number" || !Number.isInteger(id) || id <= 0 || id >= 2147483647) {
+    throw new Error("请先选择可用的 SIM 卡");
+  }
+  return id;
+}
+
+function requireActiveSim(isub: string, subId: number) {
+  const sim = parseSubscriptions(isub).sims.find((s) => s.active && s.id === subId);
+  if (!sim) throw new Error("无法确认所选 SIM 卡，请刷新后重试");
+  return sim;
+}
+
 export function installPhoneApi(
   app: Express,
   adbClient: AdbServerClient,
@@ -170,6 +184,7 @@ export function installPhoneApi(
           batteryCharging,
           call,
           sims,
+          simsUnavailable: !isubOut.trim() || /Permission Denial|SecurityException/i.test(isubOut),
           defaultVoiceSubId,
           defaultSmsSubId,
           bridgeMode: "adb",
@@ -295,7 +310,7 @@ export function installPhoneApi(
         const rawNumber = String(req.body?.number ?? "");
         const body = String(req.body?.body ?? "");
         const mode = req.body?.mode === "composer" ? "composer" : "auto";
-        const requestedSubId = Number.parseInt(String(req.body?.subscriptionId ?? ""), 10);
+        const requestedSubId = mode === "composer" ? null : requireSubscriptionId(req.body?.subscriptionId);
 
         if (!isValidSmsNumber(rawNumber)) {
           throw new Error("请输入有效的接收号码");
@@ -305,15 +320,13 @@ export function installPhoneApi(
         }
         const number = normalizePhoneNumber(rawNumber);
 
-        if (mode !== "composer") {
+        if (requestedSubId !== null) {
           const live = await bridgeManager?.getIfLive(String(req.body?.transportId ?? ""));
           if (live) {
             const raw = await live.request("send", {
               number,
               body,
-              ...(Number.isFinite(requestedSubId) && requestedSubId > 0
-                ? { subscriptionId: requestedSubId }
-                : {}),
+              subscriptionId: requestedSubId,
             });
             res.json({
               ok: true,
@@ -355,11 +368,8 @@ export function installPhoneApi(
             return { ok: true, mode: "composer", subscriptionId: subId, message };
           };
 
-          if (mode === "composer") {
-            return openComposer(
-              Number.isFinite(requestedSubId) && requestedSubId > 0 ? requestedSubId : null,
-              "已在手机端打开短信编辑页并预填内容",
-            );
+          if (requestedSubId === null) {
+            return openComposer(null, "已在手机端打开短信编辑页并预填内容");
           }
 
           const [sdkRaw, isubOut] = await Promise.all([
@@ -367,11 +377,7 @@ export function installPhoneApi(
             run(["dumpsys", "isub"]).catch(() => ""),
           ]);
           const sdk = Number.parseInt(sdkRaw.trim(), 10) || 31;
-          const { sims, defaultSmsSubId } = parseSubscriptions(isubOut);
-          const subId =
-            Number.isFinite(requestedSubId) && requestedSubId > 0
-              ? requestedSubId
-              : defaultSmsSubId ?? sims.find((s) => s.active)?.id ?? 1;
+          const subId = requireActiveSim(isubOut, requestedSubId).id;
 
           // Attempt headless send via Android ISms Binder interface
           let args: string[];
@@ -555,20 +561,18 @@ export function installPhoneApi(
           throw new Error("请输入有效的拨号号码");
         }
         const number = normalizePhoneNumber(rawNumber);
-        const slot = Number.parseInt(String(req.body?.slot ?? ""), 10);
-        const subId = Number.parseInt(String(req.body?.subscriptionId ?? ""), 10);
+        const subId = requireSubscriptionId(req.body?.subscriptionId);
 
         const live = await bridgeManager?.getIfLive(String(req.body?.transportId ?? ""));
         if (live) {
-          await live.request("dial", {
-            number,
-            ...(Number.isFinite(subId) && subId > 0 ? { subscriptionId: subId } : {}),
-          });
+          await live.request("dial", { number, subscriptionId: subId });
           res.json({ ok: true, number });
           return;
         }
 
         await withAdb(req.body?.transportId, async (adb) => {
+          const isub = await adb.subprocess.noneProtocol.spawn(["dumpsys", "isub"]).wait().toString();
+          const { slot } = requireActiveSim(isub, subId);
           const cmd = [
             "am",
             "start",
@@ -580,9 +584,7 @@ export function installPhoneApi(
           if (Number.isFinite(slot) && slot >= 0 && slot <= 3) {
             cmd.push("--ei", "com.android.phone.extra.slot", String(slot));
           }
-          if (Number.isFinite(subId) && subId > 0) {
-            cmd.push("--ei", "subscription", String(subId));
-          }
+          cmd.push("--ei", "subscription", String(subId));
           const output = await adb.subprocess.noneProtocol
             .spawn(cmd)
             .wait()

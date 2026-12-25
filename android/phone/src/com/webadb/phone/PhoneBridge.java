@@ -496,20 +496,19 @@ public final class PhoneBridge implements AutoCloseable {
 
     private JSONArray subscriptions() {
         JSONArray list = new JSONArray();
-        if (subscriptionManager == null || phone == null) return list;
+        if (subscriptionManager == null || phone == null) return null;
         List<SubscriptionInfo> activeList;
         List<SubscriptionInfo> all;
         try {
             activeList = subscriptionManager.getActiveSubscriptionInfoList();
+            if (activeList == null) return null;
             all = platform.getAllSubscriptions(subscriptionManager);
         } catch (RuntimeException | LinkageError unavailable) {
-            return list;
+            return null;
         }
         if (all.isEmpty()) return list;
         Set<Integer> activeIds = new HashSet<>();
-        if (activeList != null) {
-            for (SubscriptionInfo s : activeList) activeIds.add(s.getSubscriptionId());
-        }
+        for (SubscriptionInfo s : activeList) activeIds.add(s.getSubscriptionId());
         Map<Integer, PhoneAccountHandle> accountMap = mapPhoneAccounts();
         Map<Integer, String> storedNumbers = new HashMap<>();
         for (SubscriptionInfo s : all) {
@@ -627,6 +626,16 @@ public final class PhoneBridge implements AutoCloseable {
         String expected = expectedCallId == null ? "" : expectedCallId.trim();
         String current = currentCallId == null ? "" : currentCallId.trim();
         return !expected.isEmpty() && !current.isEmpty() && expected.equals(current);
+    }
+
+    private int requireActiveSubscription(JSONObject args) {
+        int id = args.optInt("subscriptionId", -1);
+        if (id <= 0 || subscriptionManager == null) throw new IllegalStateException("请先选择可用的 SIM 卡");
+        SubscriptionInfo sim = subscriptionManager.getActiveSubscriptionInfo(id);
+        if (sim == null || sim.getSimSlotIndex() < 0) {
+            throw new IllegalStateException("所选 SIM 卡已不可用，请刷新后重新选择");
+        }
+        return id;
     }
 
     private JSONObject handleRequest(String id, String op, JSONObject args) throws Exception {
@@ -778,18 +787,13 @@ public final class PhoneBridge implements AutoCloseable {
             String number = args.getString("number").trim();
             String body = args.getString("body");
             if (body.trim().isEmpty()) throw new IllegalArgumentException("短信内容不能为空");
-            int subId = args.has("subscriptionId") && !args.isNull("subscriptionId")
-                ? args.getInt("subscriptionId")
-                : SubscriptionManager.getDefaultSmsSubscriptionId();
+            int subId = requireActiveSubscription(args);
             SmsManager smsManager;
             if (Build.VERSION.SDK_INT >= 31) {
-                smsManager = platform.context.getSystemService(SmsManager.class);
-                if (subId > 0) smsManager = smsManager.createForSubscriptionId(subId);
+                smsManager = platform.context.getSystemService(SmsManager.class).createForSubscriptionId(subId);
             } else {
                 @SuppressWarnings("deprecation")
-                SmsManager legacy = subId > 0
-                    ? SmsManager.getSmsManagerForSubscriptionId(subId)
-                    : SmsManager.getDefault();
+                SmsManager legacy = SmsManager.getSmsManagerForSubscriptionId(subId);
                 smsManager = legacy;
             }
             ArrayList<String> parts = smsManager.divideMessage(body);
@@ -800,7 +804,7 @@ public final class PhoneBridge implements AutoCloseable {
                 delivered.add(smsReceipt(deliveredAction, id, i, parts.size()));
             }
             smsManager.sendMultipartTextMessage(number, null, parts, sent, delivered);
-            return json("accepted", true, "requestId", id, "parts", parts.size(), "subscriptionId", subId > 0 ? subId : null, "mode", "direct");
+            return json("accepted", true, "requestId", id, "parts", parts.size(), "subscriptionId", subId, "mode", "direct");
         }
 
         if (op.equals("dial")) {
@@ -808,21 +812,19 @@ public final class PhoneBridge implements AutoCloseable {
             syncPreciseListeners();
             String number = args.getString("number").trim();
             Bundle extras = new Bundle();
-            int subId = args.has("subscriptionId") && !args.isNull("subscriptionId") ? args.getInt("subscriptionId") : -1;
-            if (subId > 0) {
-                PhoneAccountHandle handle = mapPhoneAccounts().get(subId);
-                if (handle == null) {
-                    throw new IllegalStateException("未找到 subId=" + subId + " 对应的通话账号，禁止回退到其他 SIM 卡拨号");
-                }
-                extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle);
+            int subId = requireActiveSubscription(args);
+            PhoneAccountHandle handle = mapPhoneAccounts().get(subId);
+            if (handle == null) {
+                throw new IllegalStateException("未找到 subId=" + subId + " 对应的通话账号，禁止回退到其他 SIM 卡拨号");
             }
+            extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle);
             synchronized (signals) {
                 signals.number = number;
-                if (subId > 0) signals.subscriptionId = subId;
+                signals.subscriptionId = subId;
                 call = callSnapshot();
             }
             telecom.placeCall(Uri.fromParts("tel", number, null), extras);
-            return json("accepted", true, "subscriptionId", subId > 0 ? subId : null);
+            return json("accepted", true, "subscriptionId", subId);
         }
 
         if (op.equals("answer")) {

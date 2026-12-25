@@ -89,6 +89,7 @@ export interface PhoneStatus {
   batteryTemperatureC?: number | null;
   call: PhoneCallState;
   sims: SimCardInfo[];
+  simsUnavailable?: boolean;
   defaultVoiceSubId: number | null;
   defaultSmsSubId: number | null;
   bridgeMode?: "live" | "adb";
