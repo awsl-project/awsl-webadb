@@ -1011,10 +1011,14 @@ impl WatcherLimiter {
     fn allow_removed(&mut self, instance: &str, now: std::time::Instant) -> bool {
         // Ignore removals for unknown instances so spoofed Goodbye frames cannot drain the
         // shared global rate budget and starve legitimate peer discovery.
-        if self.instances.remove(instance).is_none() {
+        if !self.instances.contains_key(instance) {
             return false;
         }
-        self.take_rate_slot(now)
+        if !self.take_rate_slot(now) {
+            return false;
+        }
+        self.instances.remove(instance);
+        true
     }
 
     fn clear(&mut self) {

@@ -248,8 +248,20 @@ export function HyperConnectScreenWindow({
       if (rect.width <= 0 || rect.height <= 0) return null;
       const vw = video.videoWidth || screen.width || 1080;
       const vh = video.videoHeight || screen.height || 2400;
-      const rx = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-      const ry = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
+      // Account for object-contain letterboxing inside the video element box
+      const scale = Math.min(rect.width / vw, rect.height / vh);
+      const renderedW = vw * scale;
+      const renderedH = vh * scale;
+      const offsetX = (rect.width - renderedW) / 2;
+      const offsetY = (rect.height - renderedH) / 2;
+      const rx = Math.max(
+        0,
+        Math.min(1, (event.clientX - rect.left - offsetX) / renderedW),
+      );
+      const ry = Math.max(
+        0,
+        Math.min(1, (event.clientY - rect.top - offsetY) / renderedH),
+      );
       return {
         x: Math.round(rx * vw),
         y: Math.round(ry * vh),

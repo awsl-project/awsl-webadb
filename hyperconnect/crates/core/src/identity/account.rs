@@ -1221,24 +1221,32 @@ impl AccountStore {
             index.accounts.iter().any(|r| r.id == id),
             "account record not found: {id}"
         );
-        // Remove credential directory BEFORE updating `index.json` so a failed
-        // directory deletion leaves the record retryable (M-20).
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).context("failed to remove account directory")?;
-        }
+        // Move credential directory aside, commit `index.json`, then delete the staged directory.
+        // If saving `index.json` fails, restore the directory so the account remains intact.
+        let staged = dir.with_file_name(format!(".removing-{id}-{}", uuid::Uuid::new_v4()));
+        let moved = if dir.exists() {
+            std::fs::rename(&dir, &staged).context("failed to stage account directory removal")?;
+            true
+        } else {
+            false
+        };
         index.accounts.retain(|r| r.id != id);
         ensure!(
             index.accounts.len() < before,
             "account record not found: {id}"
         );
         if index.active_id.as_deref() == Some(id) {
-            // Logging out must not silently switch to another stored
-            // account; stay logged out until the user signs in again.
-            // Only this account's directory is removed above — the shared
-            // `install-id` (stable device ID, #21) is left untouched.
             index.active_id = None;
         }
-        self.save_index(&index)?;
+        if let Err(err) = self.save_index(&index) {
+            if moved {
+                let _ = std::fs::rename(&staged, &dir);
+            }
+            return Err(err);
+        }
+        if moved {
+            let _ = std::fs::remove_dir_all(&staged);
+        }
         Ok(())
     }
 }

@@ -212,6 +212,8 @@ export function installHyperConnectRoutes(
       const apps = await bridge.request<HyperConnectRecentApp[]>(
         "GET",
         `/devices/${deviceId}/apps/recent`,
+        undefined,
+        requestOwner(req),
       );
       res.set("Cache-Control", "no-store").json(apps);
     } catch (error) {
@@ -229,6 +231,7 @@ export function installHyperConnectRoutes(
           "POST",
           `/devices/${deviceId}/screens`,
           req.body ?? {},
+          requestOwner(req),
         );
         res.json(screen);
       } catch (error) {
@@ -248,6 +251,7 @@ export function installHyperConnectRoutes(
           "POST",
           `/devices/${deviceId}/screens/${streamId}/resize`,
           req.body ?? {},
+          requestOwner(req),
         );
         res.json({ ok: true });
       } catch (error) {
@@ -267,6 +271,7 @@ export function installHyperConnectRoutes(
           "POST",
           `/devices/${deviceId}/screens/${streamId}/input/mouse`,
           req.body ?? {},
+          requestOwner(req),
         );
         res.json({ ok: true });
       } catch (error) {
@@ -286,6 +291,7 @@ export function installHyperConnectRoutes(
           "POST",
           `/devices/${deviceId}/screens/${streamId}/input/key`,
           req.body ?? {},
+          requestOwner(req),
         );
         res.json({ ok: true });
       } catch (error) {
@@ -305,6 +311,7 @@ export function installHyperConnectRoutes(
           "POST",
           `/devices/${deviceId}/screens/${streamId}/input/text`,
           req.body ?? {},
+          requestOwner(req),
         );
         res.json({ ok: true });
       } catch (error) {
@@ -322,6 +329,8 @@ export function installHyperConnectRoutes(
         await bridge.request(
           "POST",
           `/devices/${deviceId}/screens/${streamId}/keyframe`,
+          undefined,
+          requestOwner(req),
         );
         res.json({ ok: true });
       } catch (error) {
@@ -397,6 +406,8 @@ export function installHyperConnectRoutes(
         await bridge.request(
           "DELETE",
           `/devices/${deviceId}/screens/${streamId}`,
+          undefined,
+          requestOwner(req),
         );
         res.json({ ok: true });
       } catch (error) {
@@ -411,6 +422,8 @@ export function installHyperConnectRoutes(
       const dto = await bridge.request<HyperConnectClipboard>(
         "GET",
         `/devices/${deviceId}/clipboard`,
+        undefined,
+        requestOwner(req),
       );
       res.set("Cache-Control", "no-store").json(dto);
     } catch (error) {
@@ -425,7 +438,12 @@ export function installHyperConnectRoutes(
       try {
         const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
         const text = typeof req.body?.text === "string" ? req.body.text : "";
-        await bridge.request("POST", `/devices/${deviceId}/clipboard`, { text });
+        await bridge.request(
+          "POST",
+          `/devices/${deviceId}/clipboard`,
+          { text },
+          requestOwner(req),
+        );
         res.json({ ok: true });
       } catch (error) {
         sendError(res, error);
@@ -443,6 +461,7 @@ export function installHyperConnectRoutes(
           "POST",
           `/devices/${deviceId}/mishare/send`,
           req.body ?? {},
+          requestOwner(req),
         );
         res.json(result);
       } catch (error) {
@@ -459,6 +478,8 @@ export function installHyperConnectRoutes(
         const files = await bridge.request<string[]>(
           "GET",
           `/devices/${deviceId}/mishare/received`,
+          undefined,
+          requestOwner(req),
         );
         res.set("Cache-Control", "no-store").json(files);
       } catch (error) {
@@ -478,6 +499,7 @@ export function installHyperConnectRoutes(
           "POST",
           `/devices/${deviceId}/screens/${streamId}/drop`,
           req.body ?? {},
+          requestOwner(req),
         );
         res.json(result);
       } catch (error) {
@@ -532,7 +554,7 @@ export function installHyperConnectRoutes(
     }
   });
 
-  app.get("/api/hyperconnect/events", async (req, res) => {
+  app.get("/api/hyperconnect/events", async (_req, res) => {
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Connection", "keep-alive");
@@ -549,7 +571,7 @@ export function installHyperConnectRoutes(
       if (ws && ws.readyState === ws.OPEN) ws.close();
       ws = null;
     };
-    req.on("close", cleanup);
+    res.on("close", cleanup);
 
     try {
       ws = await bridge.openWebSocket("/ws/events");

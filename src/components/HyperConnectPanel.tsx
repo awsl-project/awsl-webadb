@@ -62,6 +62,8 @@ export function HyperConnectPanel({
     kind: "mirror" | "attach";
   } | null>(null);
   const [openScreens, setOpenScreens] = useState<HyperConnectScreen[]>([]);
+  const openScreensRef = useRef<HyperConnectScreen[]>([]);
+  openScreensRef.current = openScreens;
   const [activeStreamId, setActiveStreamId] = useState("");
   const zCounterRef = useRef(80);
   const [zMap, setZMap] = useState<Record<string, number>>({});
@@ -75,6 +77,17 @@ export function HyperConnectPanel({
       pollTimerRef.current = null;
     }
   }, []);
+
+  // Clean up any open bridge screen sessions when the panel unmounts
+  useEffect(() => {
+    return () => {
+      for (const screen of openScreensRef.current) {
+        void client
+          .closeScreen(screen.deviceId, screen.streamId)
+          .catch(() => undefined);
+      }
+    };
+  }, [client]);
 
   const refresh = useCallback(async () => {
     setError("");
@@ -157,6 +170,39 @@ export function HyperConnectPanel({
     };
   }, [active, nodeId, onMessage, refresh, stopPolling]);
 
+  // Resume QR polling if panel becomes active again while login is still pending
+  useEffect(() => {
+    if (!active || qrState?.status !== "pending" || !qrState.loginId) {
+      stopPolling();
+      return;
+    }
+    if (pollTimerRef.current !== null) return;
+    const loginId = qrState.loginId;
+    pollTimerRef.current = window.setInterval(() => {
+      void client
+        .pollQrLogin(loginId)
+        .then((next) => {
+          setQrState((prev) => ({
+            ...next,
+            qrPngBase64: next.qrPngBase64 ?? prev?.qrPngBase64,
+          }));
+          if (next.status === "success") {
+            stopPolling();
+            onMessage?.(
+              `小米账号 ${next.account?.displayName ?? ""} 登录成功`,
+            );
+            setQrState(null);
+            void refresh();
+          } else if (next.status === "error") {
+            stopPolling();
+            setError(next.error || "扫码登录失败");
+          }
+        })
+        .catch(() => undefined);
+    }, 2000);
+    return stopPolling;
+  }, [active, client, onMessage, qrState?.loginId, qrState?.status, refresh, stopPolling]);
+
   const startQr = async () => {
     stopPolling();
     setBusy(true);
@@ -164,28 +210,6 @@ export function HyperConnectPanel({
     try {
       const started = await client.startQrLogin(region, "pc");
       setQrState(started);
-      pollTimerRef.current = window.setInterval(() => {
-        void client
-          .pollQrLogin(started.loginId)
-          .then((next) => {
-            setQrState((prev) => ({
-              ...next,
-              qrPngBase64: next.qrPngBase64 ?? prev?.qrPngBase64,
-            }));
-            if (next.status === "success") {
-              stopPolling();
-              onMessage?.(
-                `小米账号 ${next.account?.displayName ?? ""} 登录成功`,
-              );
-              setQrState(null);
-              void refresh();
-            } else if (next.status === "error") {
-              stopPolling();
-              setError(next.error || "扫码登录失败");
-            }
-          })
-          .catch(() => undefined);
-      }, 2000);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
