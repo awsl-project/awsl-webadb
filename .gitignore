@@ -10,3 +10,4 @@ bin/
 .cloudflare/
 .wrangler/
 worker/.env.local
+hyperconnect/target/

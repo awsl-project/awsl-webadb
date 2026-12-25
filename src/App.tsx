@@ -72,6 +72,7 @@ import { FilesView } from "./components/FilesView";
 import { ControlsView } from "./components/ControlsView";
 import { AppsView } from "./components/AppsView";
 import { ConnectView } from "./components/ConnectView";
+import { HyperConnectPanel } from "./components/HyperConnectPanel";
 import { FileCameraPanel, type CameraPreferences } from "./components/FileCameraPanel";
 import { PhoneLinkPanel } from "./components/PhoneLinkPanel";
 
@@ -320,6 +321,11 @@ export default function App() {
   const nodesHook = useNodes(showMessage);
   const devicesHook = useDevices(showMessage, nodesHook.nodes);
   const selectedNodeId = devicesHook.selectedNodeId;
+  const isHyperConnectSelected =
+    devicesHook.selectedDevice?.protocol === "hyperconnect";
+  const adbTransportId = isHyperConnectSelected
+    ? ""
+    : devicesHook.selectedTransportId;
   const selectedNodeRelayed = isMeshNodeRelayed(selectedNodeId);
   const connectionError = devicesHook.connectionError;
   const [connectionNoticeDismissed, setConnectionNoticeDismissed] = useState(false);
@@ -331,7 +337,7 @@ export default function App() {
     ? Infinity
     : mirrorVisible ? mirrorWindow.zIndex : 0;
   const frontWindow = filesLayer > mirrorLayer ? "files" : mirrorVisible ? "mirror" : undefined;
-  const deviceKey = devicesHook.selectedTransportId ? `${selectedNodeId}:${devicesHook.selectedTransportId}` : "";
+  const deviceKey = adbTransportId ? `${selectedNodeId}:${adbTransportId}` : "";
   const selectedRawSerial = devicesHook.selectedDevice?.serial ?? "";
   const desktopDeviceId = scopedDeviceKey(selectedNodeId, selectedRawSerial);
   const [sessions] = useState(() => new Map<string, DeviceSession>());
@@ -345,7 +351,7 @@ export default function App() {
   const overwrite = useConfirmation(deviceKey);
   const files = useFiles(deviceKey, devicesHook.withDevice, showMessage, overwrite.ask, session.files.path);
   const apps = useApps(
-    devicesHook.selectedTransportId,
+    adbTransportId,
     devicesHook.withDevice,
     showMessage,
     selectedNodeId,
@@ -356,8 +362,8 @@ export default function App() {
     showMessage,
   );
   const appWindows = useAppWindows(
-    devicesHook.selectedTransportId,
-    devicesHook.selectedDevice?.serial ?? "",
+    adbTransportId,
+    isHyperConnectSelected ? "" : (devicesHook.selectedDevice?.serial ?? ""),
     isMobileLayout,
     nextZIndex,
     showMessage,
@@ -368,7 +374,7 @@ export default function App() {
     selectedNodeId,
   );
   const mirror = useMirror(
-    devicesHook.selectedTransportId,
+    adbTransportId,
     isCompactViewport,
     showMessage,
     activePanel || appWindows.activeId ? "" : frontWindow ?? "",
@@ -554,8 +560,9 @@ export default function App() {
     [appWindows.closePackage, apps.stopApp],
   );
 
-  const selectedDeviceName =
-    devicesHook.selectedDevice?.model || devicesHook.selectedDevice?.serial;
+  const selectedDeviceName = devicesHook.selectedDevice
+    ? `${devicesHook.selectedDevice.model || devicesHook.selectedDevice.serial}${isHyperConnectSelected ? " · 澎湃互联" : ""}`
+    : undefined;
   const defaultDesktopApps = useMemo(
     () => getDefaultDesktopApps(apps.apps),
     [apps.apps],
@@ -581,6 +588,14 @@ export default function App() {
 
   const mirrorContent = !devicesHook.selectedDevice ? (
     <DevicePrompt description="连接后可查看手机画面，使用鼠标和键盘操控手机。" onConnect={() => focusWindow("connect")} />
+  ) : isHyperConnectSelected ? (
+    <div className="p-4">
+      <HyperConnectPanel
+        nodeId={selectedNodeId}
+        active={true}
+        onMessage={showMessage}
+      />
+    </div>
   ) : (
     <div className="mirror-window-layout">
       <aside className="screen-sidebar">

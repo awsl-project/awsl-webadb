@@ -729,3 +729,88 @@ export async function receiveCamera(
     throw error;
   }
 }
+
+/**
+ * Streams an external H.264 Annex-B source (such as Xiaomi HyperConnect WFD MPEG-TS demuxed units)
+ * over WebRTC using the same low-latency H264Packetizer + FrameSender pipeline as ADB displays.
+ */
+export async function sendExternalH264Stream(
+  offer: string,
+  startSource: (
+    push: (unit: { key: boolean; pts: bigint; bytes: Buffer }) => void,
+    signal: AbortSignal,
+  ) => void | Promise<void>,
+  onRequestKey: () => void,
+  latency?: unknown,
+): Promise<RtcSession> {
+  const resendMs = resendWindow(latency);
+  const pc = createPeer(undefined, resendMs);
+  const abort = new AbortController();
+  const session = watch(pc, () => abort.abort());
+  try {
+    const finish = await answer(pc, offer);
+    const track = new MediaStreamTrack({ kind: "video" });
+    const transceiver = pc.getTransceivers()[0]!;
+    transceiver.setDirection("sendonly");
+    await transceiver.sender.replaceTrack(track);
+    const { sender } = transceiver;
+
+    let keyAt = -Infinity;
+    const requestKey = () => {
+      const now = performance.now();
+      if (now - keyAt < 300) return;
+      keyAt = now;
+      onRequestKey();
+    };
+    sender.onKeyFrameRequest.subscribe(requestKey);
+
+    const missing = new MissingPackets(resendMs);
+    sender.onGenericNack.subscribe((nack) => {
+      if (missing.report(nack.lost)) requestKey();
+    });
+
+    const packetizer = new H264Packetizer({
+      maxPayloadSize: 1150,
+      inputFormat: "annexb",
+    });
+    const frames = new FrameSender(
+      (unit) =>
+        packetizer.packetize(
+          unit.bytes,
+          Number(((unit.pts * 9n) / 100n) & 0xffffffffn),
+          { isKeyframe: unit.key },
+        ),
+      (packet) => {
+        const playout = transceiver.headerExtensions.find(
+          ({ uri }) => uri === PLAYOUT_DELAY_URI,
+        );
+        if (playout) {
+          packet.header.extension = true;
+          packet.header.extensions.push({
+            id: playout.id,
+            payload: NO_PLAYOUT_DELAY,
+          });
+        }
+        return sender.sendRtp(packet);
+      },
+      requestKey,
+    );
+    frames.near = typeof latency === "number" && latency < NEAR_MS;
+
+    pc.connectionStateChange.subscribe((state) => {
+      if (state === "connected") {
+        frames.start();
+        requestKey();
+      }
+    });
+
+    void Promise.resolve(
+      startSource((unit) => frames.push(unit), abort.signal),
+    ).catch(() => session.close());
+
+    return { answer: await finish(), ...session };
+  } catch (error) {
+    session.close();
+    throw error;
+  }
+}

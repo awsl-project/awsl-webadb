@@ -1,7 +1,8 @@
 import { Activity, useMemo, useState } from "react";
-import { ChevronDown, Monitor, Plus, ShieldCheck, Wifi } from "lucide-react";
+import { ChevronDown, Monitor, Plus, ShieldCheck, Smartphone, Wifi } from "lucide-react";
 import { Icon } from "@/components/Icon";
 import { AddNodeForm } from "./AddNodeForm";
+import { HyperConnectPanel } from "./HyperConnectPanel";
 import { NetworkSettings } from "./NetworkSettings";
 import { Loading } from "./ui/loading";
 import { Button } from "@/components/ui/button";
@@ -124,6 +125,7 @@ export function ConnectView({
 }: ConnectViewProps) {
   const [view, setView] = useState<SubView>("overview");
   const [wirelessNodeId, setWirelessNodeId] = useState<string | null>(null);
+  const [hyperConnectNodeId, setHyperConnectNodeId] = useState<string | null>(null);
   const [networkError, setNetworkError] = useState("");
   const [forgetting, setForgetting] = useState(false);
   const busy = Boolean(pendingAction || mirrorPending || nodesBusy || forgetting);
@@ -289,6 +291,7 @@ export function ConnectView({
             {nodes.map((node) => {
               const nodeDevices = devicesByNode.get(node.id) ?? [];
               const isWirelessOpen = wirelessNodeId === node.id;
+              const isHyperConnectOpen = hyperConnectNodeId === node.id;
               const nodeMissingRemembered =
                 node.id === activeNodeId
                   ? remembered.filter(
@@ -316,10 +319,22 @@ export function ConnectView({
                       </p>
                     </div>
                     {node.status === "online" && (
-                      <Button size="sm" variant={isWirelessOpen ? "default" : "outline"}
-                        disabled={busy} onClick={() => setWirelessNodeId(isWirelessOpen ? null : node.id)} aria-expanded={isWirelessOpen}>
-                        <Wifi aria-hidden="true" />无线连接
-                      </Button>
+                      <div className="flex items-center gap-1.5">
+                        <Button size="sm" variant={isWirelessOpen ? "default" : "outline"}
+                          disabled={busy} onClick={() => {
+                            setHyperConnectNodeId(null);
+                            setWirelessNodeId(isWirelessOpen ? null : node.id);
+                          }} aria-expanded={isWirelessOpen}>
+                          <Wifi aria-hidden="true" />ADB 无线
+                        </Button>
+                        <Button size="sm" variant={isHyperConnectOpen ? "default" : "outline"}
+                          disabled={busy} onClick={() => {
+                            setWirelessNodeId(null);
+                            setHyperConnectNodeId(isHyperConnectOpen ? null : node.id);
+                          }} aria-expanded={isHyperConnectOpen}>
+                          <Smartphone aria-hidden="true" />澎湃互联
+                        </Button>
+                      </div>
                     )}
                   </div>
                   <details className="node-settings">
@@ -535,6 +550,13 @@ export function ConnectView({
                       onConnect={onConnect}
                       onPair={onPair}
                       onClose={() => setWirelessNodeId(null)}
+                    />
+                  )}
+
+                  {isHyperConnectOpen && (
+                    <HyperConnectPanel
+                      nodeId={node.id}
+                      active={isHyperConnectOpen}
                     />
                   )}
 

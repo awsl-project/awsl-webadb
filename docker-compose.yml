@@ -5,10 +5,15 @@ services:
       dockerfile: Dockerfile
     ports:
       - "127.0.0.1:3000:3000"
+    # 如需在 Docker 中使用小米澎湃互联的局域网 mDNS 自动发现与 WFD 投屏，
+    # 请注释上方 ports 并启用 network_mode: host：
+    # network_mode: host
     environment:
       HOST: 0.0.0.0
       PORT: 3000
       WEBADB_MCP_TOKEN: ${WEBADB_MCP_TOKEN:-}
+      # 可选：自定义小米澎湃互联凭证加密主密钥（未设置时自动生成并保存在数据卷）
+      WEBADB_SECRET_KEY: ${WEBADB_SECRET_KEY:-}
       ADB_SERVER_HOST: 127.0.0.1
       ADB_SERVER_PORT: 5037
     volumes:

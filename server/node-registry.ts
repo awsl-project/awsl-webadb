@@ -730,6 +730,55 @@ export function createNodeRegistry(options: {
     });
   }
 
+  async function proxyHyperConnectMediaWebSocket(
+    nodeId: string,
+    streamId: string,
+    search: string,
+    clientWs: WebSocket,
+  ) {
+    const node = await getRemoteNode(nodeId);
+    if (clientWs.readyState !== WebSocket.OPEN) return;
+    if (!node) {
+      clientWs.close(1008, "Node not found");
+      return;
+    }
+
+    const upstreamUrl = toUpstreamWsUrl(
+      node.url,
+      `/ws/hyperconnect/media/${encodeURIComponent(streamId)}`,
+      search,
+    );
+    const upstreamWs = new WebSocket(upstreamUrl, {
+      headers: buildUpstreamHeaders(node),
+      perMessageDeflate: false,
+      maxPayload: MAX_WS_BUFFERED_BYTES,
+      handshakeTimeout: 10_000,
+    });
+
+    let closed = false;
+    function closeBoth(code: number, reason: string) {
+      if (closed) return;
+      closed = true;
+      if (clientWs.readyState === WebSocket.OPEN) clientWs.close(code, reason);
+      if (
+        upstreamWs.readyState === WebSocket.OPEN ||
+        upstreamWs.readyState === WebSocket.CONNECTING
+      ) {
+        upstreamWs.close();
+      }
+    }
+
+    upstreamWs.on("message", (data, isBinary) => {
+      if (clientWs.readyState === WebSocket.OPEN) {
+        clientWs.send(data, { binary: isBinary });
+      }
+    });
+    upstreamWs.on("close", () => closeBoth(1000, "Upstream closed"));
+    upstreamWs.on("error", () => closeBoth(1011, "Upstream error"));
+    clientWs.on("close", () => closeBoth(1000, "Client closed"));
+    clientWs.on("error", () => closeBoth(1011, "Client error"));
+  }
+
   return {
     listNodes,
     addNode,
@@ -742,5 +791,6 @@ export function createNodeRegistry(options: {
       proxyUpstreamWebSocket(nodeId, "/ws/microphone", search, clientWs),
     proxyPhoneWebSocket: (nodeId: string, search: string, clientWs: WebSocket) =>
       proxyUpstreamWebSocket(nodeId, "/ws/phone", search, clientWs),
+    proxyHyperConnectMediaWebSocket,
   };
 }
