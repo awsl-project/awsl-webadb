@@ -177,9 +177,9 @@ const DIAL_KEYS: ReadonlyArray<{ k: string; sub: string }> = [
   { k: "7", sub: "PQRS" },
   { k: "8", sub: "TUV" },
   { k: "9", sub: "WXYZ" },
-  { k: "+", sub: "*" },
-  { k: "0", sub: "#" },
-  { k: "del", sub: "" },
+  { k: "*", sub: "" },
+  { k: "0", sub: "+" },
+  { k: "#", sub: "" },
 ];
 
 const POLL_OPTIONS = [
@@ -1733,22 +1733,26 @@ export function PhoneLinkPanel({
                     key={item.k}
                     type="button"
                     className="pl-dialpad__key"
-                    aria-label={item.k === "del" ? "退格" : item.k}
+                    aria-label={item.k}
                     onClick={() => handleDialKey(item.k)}
                   >
-                    {item.k === "del" ? (
-                      <Delete size={20} />
-                    ) : (
-                      <>
-                        <span className="pl-dialpad__num">{item.k}</span>
-                        {item.sub && <span className="pl-dialpad__sub">{item.sub}</span>}
-                      </>
-                    )}
+                    <span className="pl-dialpad__num">{item.k}</span>
+                    {item.sub && <span className="pl-dialpad__sub">{item.sub}</span>}
                   </button>
                 ))}
               </div>
 
-              <div className="pl-dial-cta">
+              <div className="pl-dial-cta" style={{ alignItems: "center", gap: 12 }}>
+                <button
+                  type="button"
+                  className="pl-btn pl-btn--ghost"
+                  style={{ width: 46, height: 46, padding: 0, fontSize: 20 }}
+                  aria-label="输入加号 +"
+                  title="输入国际区号 +"
+                  onClick={() => handleDialKey("+")}
+                >
+                  +
+                </button>
                 <button
                   type="button"
                   className={`pl-btn pl-dial-cta__btn ${dialConfirm ? "pl-btn--pending" : "pl-btn--ok"}`}
@@ -1757,6 +1761,17 @@ export function PhoneLinkPanel({
                 >
                   <Phone size={18} />
                   {dialConfirm ? "再次点击确认呼叫" : "呼叫"}
+                </button>
+                <button
+                  type="button"
+                  className="pl-btn pl-btn--ghost"
+                  style={{ width: 46, height: 46, padding: 0 }}
+                  aria-label="退格"
+                  title="退格"
+                  disabled={!dialNumber}
+                  onClick={() => handleDialKey("del")}
+                >
+                  <Delete size={18} />
                 </button>
               </div>
             </div>
