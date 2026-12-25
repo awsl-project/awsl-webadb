@@ -170,15 +170,17 @@ export function HyperConnectScreenWindow({
     };
   }, [client, screen.deviceId, screen.streamId]);
 
-  // Optional AAC audio over local media WebSocket when unmuted (local node)
+  // Optional AAC audio over media WebSocket when unmuted (local & remote LAN nodes)
   useEffect(() => {
-    if (audioMuted || nodeId !== LOCAL_NODE_ID || typeof AudioDecoder === "undefined") {
+    if (audioMuted || typeof AudioDecoder === "undefined") {
       return;
     }
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(
-      `${proto}//${window.location.host}/ws/hyperconnect/media/${encodeURIComponent(screen.streamId)}`,
-    );
+    const mediaPath =
+      nodeId === LOCAL_NODE_ID
+        ? `/ws/hyperconnect/media/${encodeURIComponent(screen.streamId)}`
+        : `/ws/nodes/${encodeURIComponent(nodeId)}/hyperconnect-media/${encodeURIComponent(screen.streamId)}`;
+    const ws = new WebSocket(`${proto}//${window.location.host}${mediaPath}`);
     ws.binaryType = "arraybuffer";
     const ctx = new AudioContext({ sampleRate: 48000 });
     let nextTime = ctx.currentTime;
@@ -385,21 +387,36 @@ export function HyperConnectScreenWindow({
     setDragOver(false);
     const files = Array.from(event.dataTransfer.files);
     if (files.length === 0) return;
+    const pt = toPhoneCoords(event) ?? {
+      x: Math.round((screen.width || 1080) / 2),
+      y: Math.round((screen.height || 2400) / 2),
+    };
     void (async () => {
       for (const file of files) {
         try {
-          setDropNotice(`正在发送 ${file.name}…`);
+          setDropNotice(`正在投递 ${file.name}…`);
           const bytes = new Uint8Array(await file.arrayBuffer());
           let binary = "";
           for (let i = 0; i < bytes.length; i += 0x8000) {
             binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
           }
-          await client.sendMiShareFile(
-            screen.deviceId,
-            file.name,
-            btoa(binary),
-          );
-          setDropNotice(`已发送 ${file.name}`);
+          const contentBase64 = btoa(binary);
+          try {
+            await client.dropFileToScreen(screen.deviceId, screen.streamId, {
+              fileName: file.name,
+              contentBase64,
+              x: pt.x,
+              y: pt.y,
+            });
+            setDropNotice(`已原生拖放投递 ${file.name}`);
+          } catch {
+            await client.sendMiShareFile(
+              screen.deviceId,
+              file.name,
+              contentBase64,
+            );
+            setDropNotice(`已通过 MiShare 发送 ${file.name}`);
+          }
         } catch (err) {
           setDropNotice(
             err instanceof Error ? err.message : `发送 ${file.name} 失败`,
@@ -431,7 +448,7 @@ export function HyperConnectScreenWindow({
       }
       onResize={handleResize}
       onClose={onClose}
-      audioAvailable={nodeId === LOCAL_NODE_ID && typeof AudioDecoder !== "undefined"}
+      audioAvailable={typeof AudioDecoder !== "undefined"}
       audioMuted={audioMuted}
       onToggleAudio={() => setAudioMuted((prev) => !prev)}
     >

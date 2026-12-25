@@ -921,6 +921,52 @@ impl BridgeState {
         Ok(())
     }
 
+    pub async fn drop_file_to_screen(
+        &self,
+        stream_id: &str,
+        file_name: &str,
+        bytes: Vec<u8>,
+        x: i32,
+        y: i32,
+    ) -> Result<MiShareResultDto> {
+        let open = self
+            .get_screen(stream_id)
+            .await
+            .ok_or_else(|| anyhow!("screen not found: {stream_id}"))?;
+        let out_dir = paths::data_dir()
+            .join("drop-out")
+            .join(Uuid::new_v4().to_string());
+        tokio::fs::create_dir_all(&out_dir).await?;
+        let safe_name = std::path::Path::new(file_name)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("file.bin");
+        let file_path = out_dir.join(safe_name);
+        tokio::fs::write(&file_path, &bytes).await?;
+        let receipt = open.screen.drop_files(vec![file_path], x, y).await;
+        let _ = tokio::fs::remove_dir_all(&out_dir).await;
+        let receipt = receipt?;
+        Ok(MiShareResultDto {
+            bytes: receipt.bytes_sent,
+            files: vec![safe_name.to_string()],
+        })
+    }
+
+    pub async fn read_received_file(&self, sub_dir: &str, file_name: &str) -> Result<(String, Vec<u8>)> {
+        let safe = std::path::Path::new(file_name)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty() && !s.contains(".."))
+            .ok_or_else(|| anyhow!("invalid file name"))?;
+        let root = paths::data_dir().join(sub_dir);
+        let target = root.join(safe);
+        let bytes = tokio::fs::read(&target)
+            .await
+            .with_context(|| format!("file not found: {safe}"))?;
+        Ok((safe.to_string(), bytes))
+    }
+
     pub async fn get_clipboard(&self, device_id: &str) -> Result<ClipboardDto> {
         let dev = self
             .devices

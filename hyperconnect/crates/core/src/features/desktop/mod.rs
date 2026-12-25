@@ -4,9 +4,12 @@ use std::net::Ipv4Addr;
 use serde::{Deserialize, Serialize};
 
 pub mod audio;
+mod drop;
 mod input;
+mod resource;
 mod screen;
 
+pub use drop::DropReceipt;
 pub use screen::{MouseAction, Screen};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

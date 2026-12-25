@@ -1125,6 +1125,33 @@ server.on("upgrade", (request, socket, head) => {
     return;
   }
 
+  const remoteHcMediaMatch =
+    /^\/ws\/nodes\/([^/]+)\/hyperconnect-media\/([a-zA-Z0-9_-]{1,80})$/.exec(
+      url.pathname,
+    );
+  if (remoteHcMediaMatch) {
+    let nodeId: string;
+    try {
+      nodeId = decodeURIComponent(remoteHcMediaMatch[1]!);
+    } catch {
+      socket.destroy();
+      return;
+    }
+    if (!isValidNodeId(nodeId)) {
+      socket.destroy();
+      return;
+    }
+    const streamId = remoteHcMediaMatch[2]!;
+    hyperConnectMediaWs.handleUpgrade(request, socket, head, (webSocket) => {
+      void nodeRegistry.proxyHyperConnectMediaWebSocket(
+        nodeId,
+        streamId,
+        webSocket,
+      );
+    });
+    return;
+  }
+
   const remoteMatch = /^\/ws\/nodes\/([^/]+)\/(adb|microphone)$/.exec(url.pathname);
   if (remoteMatch) {
     let nodeId: string;

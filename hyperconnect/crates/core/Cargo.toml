@@ -41,6 +41,9 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 x509-cert.workspace = true
 zeroize.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+rustls-pki-types.workspace = true
 
 [build-dependencies]
 cc = "1"

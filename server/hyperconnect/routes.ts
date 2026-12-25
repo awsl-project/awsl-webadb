@@ -451,6 +451,58 @@ export function installHyperConnectRoutes(
     },
   );
 
+  app.post(
+    "/api/hyperconnect/devices/:deviceId/screens/:streamId/drop",
+    express.json({ limit: "64mb" }),
+    async (req, res) => {
+      try {
+        const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));
+        const streamId = encodeURIComponent(String(req.params.streamId ?? ""));
+        const result = await bridge.request<HyperConnectMiShareResult>(
+          "POST",
+          `/devices/${deviceId}/screens/${streamId}/drop`,
+          req.body ?? {},
+        );
+        res.json(result);
+      } catch (error) {
+        sendError(res, error);
+      }
+    },
+  );
+
+  const proxyBridgeDownload =
+    (bridgePath: string) => async (req: Request, res: Response) => {
+      try {
+        const name = String(req.query.name ?? "").trim();
+        if (!name || name.includes("/") || name.includes("\\") || name.includes("..")) {
+          throw new Error("无效的文件名");
+        }
+        const info = await bridge.ensureRunning();
+        const upstream = await fetch(
+          `http://127.0.0.1:${info.port}${bridgePath}?name=${encodeURIComponent(name)}`,
+          { headers: { Authorization: `Bearer ${info.token}` } },
+        );
+        if (!upstream.ok) {
+          res.status(upstream.status).json({ message: "文件不存在" });
+          return;
+        }
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        res
+          .setHeader("Cache-Control", "no-store")
+          .setHeader(
+            "Content-Disposition",
+            `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+          )
+          .type("application/octet-stream")
+          .send(buf);
+      } catch (error) {
+        sendError(res, error);
+      }
+    };
+
+  app.get("/api/hyperconnect/mishare/download", proxyBridgeDownload("/mishare/download"));
+  app.get("/api/hyperconnect/clipboard/file", proxyBridgeDownload("/clipboard/file"));
+
   app.get("/api/hyperconnect/devices/:deviceId/relay", async (req, res) => {
     try {
       const deviceId = encodeURIComponent(String(req.params.deviceId ?? ""));

@@ -70,6 +70,9 @@ export function createHyperConnectBridge(): HyperConnectBridge {
         HYPERCONNECT_PORT: "0",
         HYPERCONNECT_TOKEN: nextToken,
         HYPERCONNECT_DATA_DIR: dataDir,
+        ...(process.env.WEBADB_SECRET_KEY
+          ? { HYPERCONNECT_SECRET_KEY: process.env.WEBADB_SECRET_KEY }
+          : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],
     });

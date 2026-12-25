@@ -221,6 +221,25 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
           body: JSON.stringify({ fileName, contentBase64 }),
         },
       ),
+    dropFileToScreen: (
+      deviceId: string,
+      streamId: string,
+      payload: {
+        fileName: string;
+        contentBase64: string;
+        x: number;
+        y: number;
+      },
+    ) =>
+      hcRequest<HyperConnectMiShareResult>(
+        nodeId,
+        `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}/drop`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+      ),
     listReceivedMiShare: (deviceId: string) =>
       hcRequest<string[]>(
         nodeId,

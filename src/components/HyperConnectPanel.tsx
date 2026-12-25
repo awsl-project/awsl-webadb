@@ -48,6 +48,9 @@ export function HyperConnectPanel({
   const [manualAddress, setManualAddress] = useState("");
   const [customPkg, setCustomPkg] = useState("");
   const [clipboardText, setClipboardText] = useState("");
+  const [receivedByDevice, setReceivedByDevice] = useState<
+    Record<string, string[]>
+  >({});
   const [recentByDevice, setRecentByDevice] = useState<
     Record<string, HyperConnectRecentApp[]>
   >({});
@@ -133,6 +136,15 @@ export function HyperConnectPanel({
         } else if (msg.type === "phone_cast_requested" && msg.device_id && msg.kind) {
           setPhoneCastPrompt({ deviceId: msg.device_id, kind: msg.kind });
         } else if (msg.type === "mi_share_received" && msg.result?.files?.length) {
+          if (msg.device_id) {
+            const names = msg.result.files.map((p) => p.split(/[\\/]/).pop() || p);
+            setReceivedByDevice((prev) => ({
+              ...prev,
+              [msg.device_id!]: [
+                ...new Set([...(prev[msg.device_id!] ?? []), ...names]),
+              ],
+            }));
+          }
           onMessage?.(`收到 MiShare 文件：${msg.result.files.join(", ")}`);
         }
       } catch {
@@ -730,6 +742,25 @@ export function HyperConnectPanel({
                         />
                       </label>
                     ) : null}
+                  </div>
+                ) : null}
+
+                {(receivedByDevice[dev.id]?.length ?? 0) > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] text-muted-foreground">
+                    <span>已接收：</span>
+                    {receivedByDevice[dev.id]!.map((fname) => (
+                      <a
+                        key={fname}
+                        href={nodeApiPath(
+                          nodeId,
+                          `/api/hyperconnect/mishare/download?name=${encodeURIComponent(fname)}`,
+                        )}
+                        download={fname}
+                        className="underline hover:text-foreground"
+                      >
+                        {fname}
+                      </a>
+                    ))}
                   </div>
                 ) : null}
               </div>

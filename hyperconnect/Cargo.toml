@@ -52,6 +52,9 @@ zeroize = "1"
 axum = { version = "0.8", features = ["ws", "json"] }
 futures-util = "0.3"
 socket2 = { version = "0.6", features = ["all"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-pki-types = "1"
 
 [profile.release]
 lto = "thin"

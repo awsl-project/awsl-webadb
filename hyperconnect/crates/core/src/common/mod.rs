@@ -889,9 +889,84 @@ mod dpapi {
     }
 }
 
-/// Writes a secret file, DPAPI-encrypting it on Windows (`DPAPI_MAGIC || ciphertext`) while
+#[cfg(not(target_os = "windows"))]
+const UNIX_ENC_MAGIC: &[u8; 8] = b"MIHCENC1";
+
+#[cfg(not(target_os = "windows"))]
+fn unix_secret_key() -> Result<[u8; 32]> {
+    use rand::RngCore;
+    use sha2::{Digest, Sha256};
+
+    if let Some(env_key) = std::env::var_os("HYPERCONNECT_SECRET_KEY")
+        .or_else(|| std::env::var_os("WEBADB_SECRET_KEY"))
+        .filter(|v| !v.is_empty())
+    {
+        let mut hasher = Sha256::new();
+        hasher.update(b"webadb-hyperconnect-secret-v1:");
+        hasher.update(env_key.as_encoded_bytes());
+        return Ok(hasher.finalize().into());
+    }
+
+    let key_path = crate::paths::data_dir().join(".master.key");
+    if let Ok(existing) = std::fs::read(&key_path)
+        && existing.len() == 32
+    {
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&existing);
+        return Ok(key);
+    }
+    let mut key = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut key);
+    if let Some(parent) = key_path.parent() {
+        ensure_private_dir_sync(parent)?;
+    }
+    write_private_file_sync(&key_path, &key)?;
+    Ok(key)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn unix_encrypt_secret(plaintext: &[u8]) -> Result<Vec<u8>> {
+    use aes_gcm::{
+        Aes256Gcm, Nonce,
+        aead::{Aead, KeyInit},
+    };
+    use rand::RngCore;
+
+    let key = unix_secret_key()?;
+    let cipher = Aes256Gcm::new_from_slice(&key)
+        .map_err(|_| anyhow::anyhow!("invalid AES-256-GCM key length"))?;
+    let mut nonce_bytes = [0u8; 12];
+    rand::rngs::OsRng.fill_bytes(&mut nonce_bytes);
+    let ciphertext = cipher
+        .encrypt(Nonce::from_slice(&nonce_bytes), plaintext)
+        .map_err(|_| anyhow::anyhow!("AES-256-GCM secret encryption failed"))?;
+    let mut framed = Vec::with_capacity(UNIX_ENC_MAGIC.len() + 12 + ciphertext.len());
+    framed.extend_from_slice(UNIX_ENC_MAGIC);
+    framed.extend_from_slice(&nonce_bytes);
+    framed.extend_from_slice(&ciphertext);
+    Ok(framed)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn unix_decrypt_secret(blob: &[u8]) -> Result<Vec<u8>> {
+    use aes_gcm::{
+        Aes256Gcm, Nonce,
+        aead::{Aead, KeyInit},
+    };
+
+    anyhow::ensure!(blob.len() >= 12 + 16, "truncated encrypted secret file");
+    let key = unix_secret_key()?;
+    let cipher = Aes256Gcm::new_from_slice(&key)
+        .map_err(|_| anyhow::anyhow!("invalid AES-256-GCM key length"))?;
+    let (nonce_bytes, ciphertext) = blob.split_at(12);
+    cipher
+        .decrypt(Nonce::from_slice(nonce_bytes), ciphertext)
+        .map_err(|_| anyhow::anyhow!("AES-256-GCM secret decryption failed (wrong key or corrupted file)"))
+}
+
+/// Writes a secret file, DPAPI-encrypting it on Windows (`DPAPI_MAGIC || ciphertext`) and
+/// AES-256-GCM-encrypting it on Unix (`UNIX_ENC_MAGIC || nonce12 || ciphertext`) while
 /// keeping [`write_private_file_sync`]'s atomic rename and ACL/permission tightening.
-/// Non-Windows platforms store the plaintext under the same private-file protections.
 pub(crate) fn write_secret_file_sync(path: &Path, plaintext: &[u8]) -> Result<()> {
     #[cfg(target_os = "windows")]
     {
@@ -903,14 +978,13 @@ pub(crate) fn write_secret_file_sync(path: &Path, plaintext: &[u8]) -> Result<()
     }
     #[cfg(not(target_os = "windows"))]
     {
-        write_private_file_sync(path, plaintext)
+        let framed = unix_encrypt_secret(plaintext)?;
+        write_private_file_sync(path, &framed)
     }
 }
 
-/// Reads a secret file written by [`write_secret_file_sync`]. On Windows, a file without the
-/// `DPAPI_MAGIC` header is treated as legacy plaintext: it is returned as-is and migrated in
-/// place to DPAPI ciphertext (a failed migration only warns and never blocks the read).
-/// Non-Windows platforms read the plaintext directly.
+/// Reads a secret file written by [`write_secret_file_sync`]. Legacy plaintext files without the
+/// encryption header are transparently read and migrated in place to encrypted form.
 pub(crate) fn read_secret_file_sync(path: &Path) -> Result<Vec<u8>> {
     #[cfg(target_os = "windows")]
     {
@@ -933,7 +1007,22 @@ pub(crate) fn read_secret_file_sync(path: &Path) -> Result<Vec<u8>> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        Ok(std::fs::read(path)?)
+        let raw = std::fs::read(path)?;
+        if let Some(blob) = raw.strip_prefix(UNIX_ENC_MAGIC.as_slice()) {
+            unix_decrypt_secret(blob)
+        } else {
+            tracing::info!(
+                "migrating legacy plaintext secret file {} to AES-256-GCM encryption",
+                path.display()
+            );
+            if let Err(err) = write_secret_file_sync(path, &raw) {
+                tracing::warn!(
+                    "could not migrate legacy plaintext secret file {} to AES-256-GCM: {err}",
+                    path.display()
+                );
+            }
+            Ok(raw)
+        }
     }
 }
 
@@ -1095,6 +1184,31 @@ mod tests {
         );
         // A second load now goes through the decrypt path and still returns the original.
         assert_eq!(load_secret(&path).await.unwrap(), legacy);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    async fn unix_secret_round_trip_and_legacy_migration() {
+        let dir = std::env::temp_dir().join(format!("mhc-unix-enc-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // SAFETY: isolated test key scoped to this unit test binary.
+        unsafe { std::env::set_var("HYPERCONNECT_SECRET_KEY", "test-master-secret-key") };
+        let path = dir.join("credentials.json");
+        let secret = br#"{"sid":"miconnect","serviceToken":"super-secret-token"}"#;
+        save_secret(&path, secret).await.unwrap();
+        let on_disk = std::fs::read(&path).unwrap();
+        assert!(on_disk.starts_with(UNIX_ENC_MAGIC.as_slice()));
+        assert!(!on_disk.windows(b"super-secret-token".len()).any(|w| w == b"super-secret-token"));
+        assert_eq!(load_secret(&path).await.unwrap(), secret);
+
+        // Legacy plaintext migration
+        let legacy_path = dir.join("legacy.json");
+        std::fs::write(&legacy_path, secret).unwrap();
+        assert_eq!(load_secret(&legacy_path).await.unwrap(), secret);
+        let migrated = std::fs::read(&legacy_path).unwrap();
+        assert!(migrated.starts_with(UNIX_ENC_MAGIC.as_slice()));
+        assert_eq!(load_secret(&legacy_path).await.unwrap(), secret);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

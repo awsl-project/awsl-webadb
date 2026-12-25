@@ -505,6 +505,96 @@ async fn list_received_mishare(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DropFileBody {
+    file_name: String,
+    content_base64: String,
+    x: i32,
+    y: i32,
+}
+
+async fn drop_file_screen(
+    State(app): State<AppState>,
+    headers: HeaderMap,
+    Path((_device_id, stream_id)): Path<(String, String)>,
+    Json(body): Json<DropFileBody>,
+) -> impl IntoResponse {
+    if !authorized(&headers, None, &app.token) {
+        return err_response(StatusCode::UNAUTHORIZED, "unauthorized");
+    }
+    let Ok(bytes) = B64.decode(body.content_base64.as_bytes()) else {
+        return err_response(StatusCode::BAD_REQUEST, "invalid base64 file content");
+    };
+    match app
+        .bridge
+        .drop_file_to_screen(&stream_id, &body.file_name, bytes, body.x, body.y)
+        .await
+    {
+        Ok(res) => (StatusCode::OK, Json(serde_json::json!(res))),
+        Err(err) => err_response(StatusCode::BAD_REQUEST, format!("{err:#}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct FileNameQuery {
+    name: String,
+}
+
+async fn download_mishare(
+    State(app): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<FileNameQuery>,
+) -> impl IntoResponse {
+    if !authorized(&headers, None, &app.token) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match app.bridge.read_received_file("mishare-received", &q.name).await {
+        Ok((name, bytes)) => (
+            StatusCode::OK,
+            [
+                ("content-type", "application/octet-stream".to_string()),
+                (
+                    "content-disposition",
+                    format!("attachment; filename=\"{name}\""),
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn download_clipboard_file(
+    State(app): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<FileNameQuery>,
+) -> impl IntoResponse {
+    if !authorized(&headers, None, &app.token) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match app
+        .bridge
+        .read_received_file("clipboard-cache/files", &q.name)
+        .await
+    {
+        Ok((name, bytes)) => (
+            StatusCode::OK,
+            [
+                ("content-type", "application/octet-stream".to_string()),
+                (
+                    "content-disposition",
+                    format!("attachment; filename=\"{name}\""),
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn get_relay(
     State(app): State<AppState>,
     headers: HeaderMap,
@@ -642,6 +732,10 @@ async fn main() -> anyhow::Result<()> {
             post(request_keyframe),
         )
         .route(
+            "/devices/{device_id}/screens/{stream_id}/drop",
+            post(drop_file_screen).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
+        .route(
             "/devices/{device_id}/screens/{stream_id}",
             delete(close_screen),
         )
@@ -649,6 +743,7 @@ async fn main() -> anyhow::Result<()> {
             "/devices/{device_id}/clipboard",
             get(get_clipboard).post(set_clipboard),
         )
+        .route("/clipboard/file", get(download_clipboard_file))
         .route(
             "/devices/{device_id}/mishare/send",
             post(send_mishare).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
@@ -657,6 +752,7 @@ async fn main() -> anyhow::Result<()> {
             "/devices/{device_id}/mishare/received",
             get(list_received_mishare),
         )
+        .route("/mishare/download", get(download_mishare))
         .route("/devices/{device_id}/relay", get(get_relay))
         .route("/ws/events", get(ws_events))
         .route("/ws/media/{stream_id}", get(ws_media))
