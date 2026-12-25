@@ -810,8 +810,12 @@ export function PhoneLinkPanel({
           } else if (nextCall.phase === "waiting" || nextCall.foreground === "active") {
             // Late precise callback revealed an active foreground call A -> require holding confirmation
             pendingAudio.mode = "waiting";
-          } else if (nextCall.precise && nextCall.foreground === "idle") {
-            // Late precise callback explicitly confirmed no active foreground call A
+          } else if (
+            nextCall.precise &&
+            nextCall.ringing === "incoming" &&
+            nextCall.foreground === "idle"
+          ) {
+            // Precise callback confirmed THIS ringing call is a normal incoming call (not idle from another SIM)
             pendingAudio.mode = "normal";
           }
         } else if (nextCall.state === "offhook") {
@@ -1542,8 +1546,9 @@ export function PhoneLinkPanel({
             cur.foreground === "active" ||
             observedPreRingStateRef.current === "offhook";
           const curConfirmedNoActiveCall =
-            Boolean(cur.precise && cur.foreground === "idle") ||
-            observedPreRingStateRef.current === "idle";
+            Boolean(
+              cur.precise && cur.ringing === "incoming" && cur.foreground === "idle",
+            ) || observedPreRingStateRef.current === "idle";
           const needsForegroundConfirm = curIsWaiting || !curConfirmedNoActiveCall;
           if (!cur.precise && needsForegroundConfirm) {
             cancelPreparedAudio(preparedAudio.engine);
