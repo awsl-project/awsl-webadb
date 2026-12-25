@@ -343,6 +343,9 @@ export function PhoneLinkPanel({
   const busyOpIdRef = useRef(0);
   const statusEpochRef = useRef(0);
   const statusLoadIdRef = useRef(0);
+  const transportEpochRef = useRef(0);
+  const smsLoadIdRef = useRef(0);
+  const callsLoadIdRef = useRef(0);
 
   useEffect(() => {
     audioMutedRef.current = audioMuted;
@@ -354,15 +357,53 @@ export function PhoneLinkPanel({
     busyOpIdRef.current += 1;
     statusEpochRef.current += 1;
     statusLoadIdRef.current += 1;
+    transportEpochRef.current += 1;
+    smsLoadIdRef.current += 1;
+    callsLoadIdRef.current += 1;
+    lastSmsIdRef.current = 0;
+    lastCallStateRef.current = "idle";
+    smsLoadedRef.current = false;
+    callsLoadedRef.current = false;
+    replyDraftVersionsRef.current = {};
+    composeDraftVersionRef.current += 1;
+    composeOpenRef.current = false;
+    receiptsByRequestIdRef.current.clear();
     setDialBusy(false);
+    setStatus(null);
     setStatusLoading(false);
+    setStatusError("");
     setCallSnapshotSource("stale");
+    setAudioDiag(null);
+    setAlert(null);
+    setSmsList([]);
+    setSmsNextId(0);
+    setSmsLoading(false);
+    setSmsError("");
+    setSmsSimFilter(null);
+    setActiveThread(null);
+    setComposeOpen(false);
+    setComposeSending(false);
+    setComposeFeedback("");
+    setComposeConfirmKey("");
+    setReplyDrafts({});
+    setReplySending(false);
+    setReplyFeedback("");
+    setReplyConfirmKey("");
+    setReceiptsByThread({});
+    setCalls([]);
+    setCallsNextId(0);
+    setCallsLoading(false);
+    setCallsError("");
+    setCallsSimFilter(null);
     return () => {
       mountedRef.current = false;
       opTokenRef.current += 1;
       busyOpIdRef.current += 1;
       statusEpochRef.current += 1;
       statusLoadIdRef.current += 1;
+      transportEpochRef.current += 1;
+      smsLoadIdRef.current += 1;
+      callsLoadIdRef.current += 1;
     };
   }, [transportId, nodeId]);
 
@@ -697,6 +738,8 @@ export function PhoneLinkPanel({
   const loadSms = useCallback(
     async ({ beforeId = 0, silent = false, mergeOnly = false } = {}) => {
       if (!transportId) return;
+      const reqTransportEpoch = transportEpochRef.current;
+      const loadId = !silent ? ++smsLoadIdRef.current : 0;
       if (!silent) setSmsLoading(true);
       setSmsError("");
       try {
@@ -705,6 +748,7 @@ export function PhoneLinkPanel({
         const res = await apiRequest<{ messages: SmsMessageItem[]; nextId: number }>(
           `/api/device/phone/sms?${params.toString()}`,
         );
+        if (!mountedRef.current || transportEpochRef.current !== reqTransportEpoch) return;
         setSmsList((prev) => {
           const merged =
             beforeId > 0 || mergeOnly ? [...prev, ...res.messages] : res.messages;
@@ -731,9 +775,13 @@ export function PhoneLinkPanel({
           lastSmsIdRef.current = Math.max(lastSmsIdRef.current, newest.id);
         }
       } catch (error) {
-        setSmsError(formatError(error));
+        if (mountedRef.current && transportEpochRef.current === reqTransportEpoch) {
+          setSmsError(formatError(error));
+        }
       } finally {
-        if (!silent) setSmsLoading(false);
+        if (!silent && mountedRef.current && smsLoadIdRef.current === loadId) {
+          setSmsLoading(false);
+        }
       }
     },
     [transportId, apiRequest],
@@ -742,6 +790,8 @@ export function PhoneLinkPanel({
   const loadCalls = useCallback(
     async ({ beforeId = 0, silent = false, mergeOnly = false } = {}) => {
       if (!transportId) return;
+      const reqTransportEpoch = transportEpochRef.current;
+      const loadId = !silent ? ++callsLoadIdRef.current : 0;
       if (!silent) setCallsLoading(true);
       setCallsError("");
       try {
@@ -750,6 +800,7 @@ export function PhoneLinkPanel({
         const res = await apiRequest<{ calls: CallLogItem[]; nextId: number }>(
           `/api/device/phone/calls?${params.toString()}`,
         );
+        if (!mountedRef.current || transportEpochRef.current !== reqTransportEpoch) return;
         setCalls((prev) => {
           const merged =
             beforeId > 0 || mergeOnly ? [...prev, ...res.calls] : res.calls;
@@ -762,9 +813,13 @@ export function PhoneLinkPanel({
         }
         callsLoadedRef.current = true;
       } catch (error) {
-        setCallsError(formatError(error));
+        if (mountedRef.current && transportEpochRef.current === reqTransportEpoch) {
+          setCallsError(formatError(error));
+        }
       } finally {
-        if (!silent) setCallsLoading(false);
+        if (!silent && mountedRef.current && callsLoadIdRef.current === loadId) {
+          setCallsLoading(false);
+        }
       }
     },
     [transportId, apiRequest],
@@ -1330,6 +1385,7 @@ export function PhoneLinkPanel({
       onSuccess: () => void;
     },
   ) => {
+    const reqTransportEpoch = transportEpochRef.current;
     callbacks.setSending(true);
     callbacks.setFeedback("");
     const normalizedTarget = normalizePhoneNumber(targetNumber);
@@ -1345,6 +1401,7 @@ export function PhoneLinkPanel({
           mode,
         }),
       });
+      if (!mountedRef.current || transportEpochRef.current !== reqTransportEpoch) return;
       if (res.requestId && normalizedTarget) {
         const reqId = res.requestId;
         const parts = res.parts ?? 1;
@@ -1368,13 +1425,20 @@ export function PhoneLinkPanel({
       callbacks.setFeedback(res.message || "短信已发送");
       onNotify?.(res.message || "短信已发送", res.mode === "direct" ? "success" : "info");
       callbacks.onSuccess();
-      window.setTimeout(() => void loadSms({ silent: true, mergeOnly: true }), 1200);
+      window.setTimeout(() => {
+        if (mountedRef.current && transportEpochRef.current === reqTransportEpoch) {
+          void loadSms({ silent: true, mergeOnly: true });
+        }
+      }, 1200);
     } catch (error) {
+      if (!mountedRef.current || transportEpochRef.current !== reqTransportEpoch) return;
       const msg = formatError(error);
       callbacks.setFeedback(msg);
       onNotify?.(msg, "error");
     } finally {
-      callbacks.setSending(false);
+      if (mountedRef.current && transportEpochRef.current === reqTransportEpoch) {
+        callbacks.setSending(false);
+      }
     }
   };
 
