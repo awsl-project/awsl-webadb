@@ -37,8 +37,8 @@ export async function checkWorkspace(url) {
       }), dock), "Home icons must clear the dock");
       const click = name => page.getByRole("button", { name, exact: true }).click();
       assert.equal(await tiles.count(), 16);
-      assert.deepEqual(await tiles.locator(".phone-app-label").allTextContents().then(names => names.slice(0, 6)),
-        ["设备连接", "手机镜像", "文件管理", "设备控制", "推流", "WebADB 设置"]);
+      assert.deepEqual(await tiles.locator(".phone-app-label").allTextContents().then(names => names.slice(0, 7)),
+        ["设备连接", "手机镜像", "文件管理", "设备控制", "推流", "电话短信", "WebADB 设置"]);
       const trigger = page.locator(".phone-dock button");
       assert.equal(await trigger.count(), 1);
       assert.equal(await trigger.innerText(), "");
@@ -68,7 +68,7 @@ export async function checkWorkspace(url) {
         }, number);
       };
       await goToPage(2);
-      assert.equal(await tiles.count(), 2);
+      assert.equal(await tiles.count(), 3);
       assert.equal(await home.locator(".phone-clock-hero, .home-search").count(), 0);
       await goToPage(1);
       await click("整理");

@@ -1,278 +1,169 @@
 # WebADB Desk
 
-**[English](README.en.md) · [简体中文](README.md)**
+[简体中文](README.md) · [Install](#install-and-connect) · [Desktop tools](#desktop-tools) · [CLI and MCP](#cli-and-mcp) · [Releases](https://github.com/awsl-project/awsl-webadb/releases/latest)
 
-[MCP](#mcp) · [CLI app control](#control-apps-from-the-cli) · [CLI streaming](#stream-to-the-camera-from-the-cli) · [Install](#install-and-run) · [Features](#features)
+Control Android from a browser. Mirror the phone’s screen or open several apps in separate windows. The web UI, CLI and MCP clients can control the same windows and share a virtual camera.
 
-Control Android apps from your browser, MCP client or CLI, and feed images, videos or live streams into their virtual cameras. **One binary serves as both server and client. No root required.**
+One `awsl-webadb` executable runs the server and the CLI. ADB runs on the host connected to the phone. The browser only needs access to the server. Normal use requires no root access.
 
-![WebADB desktop home](docs/images/desktop.webp)
+![WebADB desktop with seven built-in tools and demo apps](docs/images/desktop.webp)
 
-<details>
-<summary>More screenshots: mobile, virtual camera, CLI</summary>
+## Install and connect
 
-<table>
-<tr><th>Mobile home</th><th>Image → virtual camera</th></tr>
-<tr><td align="center"><img src="docs/images/mobile.webp" alt="Mobile portrait layout" width="230"></td><td><img src="docs/images/camera-image.webp" alt="Background image streaming with the original aspect ratio" width="640"></td></tr>
-<tr><th>Looping video → virtual camera</th><th>Media URL → virtual camera</th></tr>
-<tr><td><img src="docs/images/camera-video.webp" alt="Looping video with 3:4 output" width="640"></td><td><img src="docs/images/camera-link.webp" alt="Explicit live-stream type with 16:9 output" width="640"></td></tr>
-<tr><th>CLI app control</th><th>CLI background streaming</th></tr>
-<tr><td><img src="docs/images/cli-app.webp" alt="Demo CLI output: open an app, read XML and click an element" width="640"></td><td><img src="docs/images/cli-camera.webp" alt="Demo CLI output: start, inspect and pause background streaming" width="640"></td></tr>
-</table>
+### Homebrew and USB
 
-</details>
-
-## MCP
-
-Start the WebADB server and add `http://127.0.0.1:3000/mcp` to a **Streamable HTTP** MCP client. The client needs no WebADB CLI, ADB installation or local subprocess. Clients using `mcpServers` can use this configuration.
-
-```json
-{
-  "mcpServers": {
-    "webadb": { "type": "http", "url": "http://127.0.0.1:3000/mcp" }
-  }
-}
-```
-
-Try asking “List devices, open Settings, take a screenshot and describe the available options.” Use `devices` to get a `transportId`, then pass the `id` returned by `open` as `session` to `elements`, `screenshot` or `click`. Sessions and cameras are shared with the web interface. Screenshots return images. File uploads and downloads use Base64 with an 11 MiB decoded limit.
-
-**Access** is local by default. For remote clients, proxies or host access to a container, set `WEBADB_MCP_TOKEN` on the server and send `Authorization: Bearer <token>` from every client, including local ones. This protects only `/mcp`. Host and network tools are limited to queries and diagnostics. Only authorize trusted clients since device tools can run Android shell commands and overwrite files. Use HTTPS and protect the other WebADB endpoints for remote access.
-
-## Control apps from the CLI
-
-The CLI works without a browser. App sessions, actions, focus, minimize and close state stay synchronized with the web interface.
+On macOS, enable USB debugging in Developer options and connect your phone with a data cable. The formula installs FFmpeg. Install Android Platform Tools separately. On Linux, install ADB with your distribution’s package manager and skip the cask command.
 
 ```bash
-awsl-webadb devices
-awsl-webadb open com.android.chrome --device 1
-awsl-webadb sessions
-
-# Replace SESSION with the id returned by open
-awsl-webadb screenshot SESSION --output app.jpg
-awsl-webadb xml SESSION --output app.xml
-awsl-webadb elements SESSION
-
-# Select by text, resource ID, accessibility description or latest node ID
-awsl-webadb click SESSION --text "OK"
-awsl-webadb click SESSION --resource-id com.example:id/button
-awsl-webadb click SESSION --description "Search"
-awsl-webadb click SESSION --node NODE_ID
-awsl-webadb text SESSION "hello" --resource-id com.example:id/input
-
-# Screenshot coordinates work on pages without accessibility elements
-awsl-webadb tap SESSION 100 200
-awsl-webadb swipe SESSION 100 800 100 200 --duration 300
-awsl-webadb key SESSION BACK
-awsl-webadb close SESSION
+brew tap awsl-project/webadb https://github.com/awsl-project/awsl-webadb.git
+brew install awsl-project/webadb/awsl-webadb
+brew install --cask android-platform-tools
+adb start-server
+adb devices
 ```
 
-`SESSION` is the ID returned by `open`. `--device` takes a device transport ID and is optional for a single device. Set display dimensions with `open --width 1080 --height 1920`; reopening an app for the same Android user reuses its session.
-
-Set the server with Cloned apps are distinguished by Android user. The web interface lists each copy separately, with independent windows, running state and favorites. Select a user with `--user` (default `0`):
+Unlock the phone and approve the debugging prompt. Run `adb devices` again and look for `device` in the state column. Start the server in the foreground.
 
 ```bash
-awsl-webadb users
-awsl-webadb apps --user 999
-awsl-webadb open com.tencent.mm --user 0
-awsl-webadb open com.tencent.mm --user 999
+awsl-webadb serve
 ```
 
-Each `open` returns a separate `SESSION`; use that ID for screenshots, elements and actions. Use IDs reported by `users`. Locked or policy-restricted profiles report errors; the service does not unlock them or change their permissions.
+Open the **[local desktop](http://127.0.0.1:3000)**, select the phone in **设备连接** (Devices) and choose **手机镜像** (Mirror). Leave the server running. In a second terminal, run `awsl-webadb devices -f table` or `awsl-webadb doctor` to check the connection.
 
-`--url` or `WEBADB_URL`; the default is `http://127.0.0.1:3000`. Control commands return JSON; `xml` emits XML directly without `--output`.
+### Standalone binary
 
-Screenshots and coordinates use the app's original resolution. XML / JSON comes from the accessibility tree; read node IDs again after the page changes. Without a selector, `text` writes to the focused input. The web page and element inspector offers the same controls.
+Download the matching file and `SHA256SUMS` from the [same release](https://github.com/awsl-project/awsl-webadb/releases/latest). Install [ADB](https://developer.android.com/tools/releases/platform-tools) separately. File and URL camera sources also require [FFmpeg](https://ffmpeg.org/download.html) on the server.
 
-## Stream to the camera from the CLI
-
-Use a file or direct media URL as the virtual-camera source for **apps running in WebADB's independent app windows**.
-
-```bash
-# Images repeat continuously; local videos loop
-awsl-webadb camera start ./image.png
-awsl-webadb camera start ./video.mp4 --aspect original
-awsl-webadb camera start ./video.mp4 --aspect 9:16
-
-# URLs require an explicit type: image, video or stream
-awsl-webadb camera start https://media.example.com/image.png --kind image
-awsl-webadb camera start https://media.example.com/video.mp4 --kind video
-awsl-webadb camera start rtsp://camera.example.com/live --kind stream
-awsl-webadb camera start https://media.example.com/live.m3u8 --kind stream
-
-awsl-webadb camera status
-awsl-webadb camera pause
-awsl-webadb camera resume
-awsl-webadb camera stop
-```
-
-Supports direct HTTP(S) images / videos and HLS, RTSP and RTMP streams, **not ordinary webpage URLs**. URLs require `--kind image|video|stream`; select a device with `--device`.
-
-`camera start` returns while the server keeps streaming. **Closing the CLI, browser or app window does not stop streaming.** Web and CLI clients can inspect, switch, pause or stop the source.
-
-Images repeat and videos loop. Pausing a live stream freezes the frame; resuming reads the latest frames. Local files are uploaded only to the backend and removed on stop or replacement, without being saved to phone storage.
-
-## Install and run
-
-### 1. Standalone binary
-
-Download the ahead-of-time (AOT) binary for your platform from [GitHub Releases](https://github.com/awsl-project/awsl-webadb/releases/latest) and verify it against the accompanying `SHA256SUMS`.
-
-| System | Architecture | Asset |
+| Host | x86-64 | ARM64 |
 | --- | --- | --- |
-| Linux | x64 | `awsl-webadb-linux-amd64` |
-| Linux | arm64 | `awsl-webadb-linux-arm64` |
-| macOS | Intel | `awsl-webadb-macos-amd64` |
-| macOS | Apple Silicon | `awsl-webadb-macos-arm64` |
+| Linux | `awsl-webadb-linux-amd64` | `awsl-webadb-linux-arm64` |
+| macOS | `awsl-webadb-macos-amd64` | `awsl-webadb-macos-arm64` |
 
-For example, on macOS Apple Silicon, run from your download directory:
+In the download directory, set `file` to the name above. On Linux you can replace `shasum -a 256 -c -` with `sha256sum -c -`. Continue only after the check reports `OK`.
 
 ```bash
-chmod +x awsl-webadb-macos-arm64
-mkdir -p ~/.local/bin
-mv awsl-webadb-macos-arm64 ~/.local/bin/awsl-webadb
+file=awsl-webadb-macos-arm64
+grep "  $file$" SHA256SUMS | shasum -a 256 -c -
+```
+
+```bash
+mkdir -p "$HOME/.local/bin"
+install -m 755 "$file" "$HOME/.local/bin/awsl-webadb"
 export PATH="$HOME/.local/bin:$PATH"
 adb start-server
 awsl-webadb serve
 ```
 
-Open **http://127.0.0.1:3000** and use another terminal for CLI commands. The web interface and Android service components are embedded; Bun and Node.js are not required.
-
-The server needs [ADB](https://developer.android.com/tools/releases/platform-tools), with USB debugging enabled and authorized on the phone. File and URL streaming also requires [FFmpeg](https://ffmpeg.org/download.html); set its path with `--ffmpeg PATH`. On macOS, use `brew install --cask android-platform-tools` and `brew install ffmpeg`; on Linux, use your distribution package manager.
-
-### 2. Homebrew
+### Docker and wireless debugging
 
 ```bash
-brew tap awsl-project/webadb https://github.com/awsl-project/awsl-webadb.git
-brew install awsl-project/webadb/awsl-webadb
-# macOS; on Linux, install adb through your distribution
-brew install --cask android-platform-tools
-adb start-server
-awsl-webadb serve
-# Or let Homebrew run the service in the background:
-# brew services start awsl-project/webadb/awsl-webadb
-```
-
-FFmpeg is installed automatically; install ADB separately. Upgrade with `brew update && brew upgrade awsl-project/webadb/awsl-webadb`.
-
-### 3. Docker
-
-```bash
-docker run --rm \
+docker run --rm --name webadb \
   -p 127.0.0.1:3000:3000 \
   -v awsl-webadb-data:/var/lib/awsl-webadb \
   ghcr.io/awsl-project/awsl-webadb:latest
 ```
 
-Supports Linux amd64 / arm64 with ADB and FFmpeg included. **Wi-Fi devices only; USB passthrough is unsupported.** The volume stores authorization, pairing, favorites and cache. Run the CLI in the container with `docker exec CONTAINER /app/awsl-webadb devices`.
+The container runs its own ADB server and FFmpeg. The command keeps pairing keys in a named volume and does not pass through USB. Enable Wireless debugging on the phone. In **设备连接 → ADB 无线**, use the pairing dialog’s address and code first, then connect to the address on the main Wireless debugging screen. The two ports usually differ. Verify with `docker exec webadb /app/awsl-webadb devices -f table`.
 
-Only the web service is published by default. To connect a host ADB client directly to the container, add `-e WEBADB_EXPOSE_ADB=1 -p 127.0.0.1:5037:5037`.
-
-### 4. Run from source
-
-Use Bun 1.5.0 and ADB. File and URL streaming requires FFmpeg.
+### From source
 
 ```bash
 git clone https://github.com/awsl-project/awsl-webadb.git
 cd awsl-webadb
-bun install
+bun install --frozen-lockfile
 adb start-server
 bun run dev
 ```
 
-The development UI runs at http://127.0.0.1:5173 and the backend at http://127.0.0.1:3000. Use `bun run cli …` for CLI commands. See the [development guide](docs/development.md) for builds and configuration.
+Use the Bun version in [package.json](package.json). Open the [development UI](http://127.0.0.1:5173). The API and MCP endpoint stay on port 3000. Run `bun run cli --help` for the source CLI.
 
-Run `bun run build:binary` to build the native AOT executable at `bin/awsl-webadb`. If you encounter a compatibility issue, run `bun run build:binary:compat` in the source directory to build the bytecode fallback at `bin/awsl-webadb-compat`.
+**Remote access gives control of the phone, including files and messages.** Keep the server bound to loopback. Put an authenticated HTTPS proxy in front of the entire site, forward WebSockets and allow streaming responses. Set `ALLOWED_ORIGINS` to the full public origin. Origin checks alone cannot authenticate users. `WEBADB_MCP_TOKEN` only protects `/mcp`.
 
-### Automatic wireless reconnection
+## Desktop tools
 
-In the connection panel, select **记住并自动重连** for an authorized wireless device. The backend stores addresses under `connections/` in its data directory. Recreating the container with the same volume restores connections without a browser. Each device retries independently at intervals up to two minutes. Disconnect pauses retries until a manual reconnect. Forget removes the saved address. If authorization expires, approve debugging or pair again. If the wireless debugging port changes, connect to and remember the new address, then forget the old one.
+| Task | Where to start |
+| --- | --- |
+| Control the physical screen | **手机镜像** uses scrcpy. **设备控制** opens navigation, volume, power and screenshot controls. |
+| Run apps side by side | Search for an app and select the correct Android user or work profile. The ROM must allow the ADB shell to create a virtual device. Some apps restrict capture or secondary displays. |
+| Transfer files | **文件管理** browses, uploads and downloads files within Android’s access restrictions. |
+| Call or text | **电话短信** includes a dialer, SMS threads, call history and SIM status. Check the SIM and recipient before sending. The phone-side composer requires a final tap on the phone. Browser call audio and eSIM switching depend on device and SIM support. |
+| Provide camera input | **推流** accepts an image, a looping video, a direct media URL or the browser camera. This requires Android 16 VirtualCamera support and applies to WebADB app windows only. |
+| Connect compatible Xiaomi devices | **设备连接 → 澎湃互联** uses a separate LAN bridge. Sign in with the same Xiaomi account and enable cross-device features on the phone. |
+| Install the PWA | Use the browser’s install menu or Safari’s Add to Home Screen over HTTPS or localhost. Device actions require a live server. |
+
+<table>
+<tr><th>Mobile desktop</th><th>Dual SIM dialer</th><th>SMS thread</th></tr>
+<tr><td><img src="docs/images/mobile.webp" alt="Dark mobile desktop" width="240"></td><td><img src="docs/images/phone.webp" alt="SIM selector and dial pad" width="240"></td><td><img src="docs/images/sms.webp" alt="SMS reply options" width="240"></td></tr>
+</table>
+
+Screenshots show the current UI with simulated devices and fictional data.
+
+<details>
+<summary>Xiaomi bridge and camera examples</summary>
+
+**Docker from source** — Run `docker compose up --build` in the repository. The build includes `hyperconnect-bridge`.
+
+**Published Docker image** — Place an executable Linux build of `hyperconnect-bridge` matching the container architecture in the current directory. Stop the previous container before starting this one. The command mounts the file read-only and sets its path inside the container.
 
 ```bash
-awsl-webadb connect 192.168.1.88:37123
-awsl-webadb remember 192.168.1.88:37123
-awsl-webadb remembered
-awsl-webadb disconnect 192.168.1.88:37123
-awsl-webadb forget 192.168.1.88:37123
+docker run --rm --name webadb \
+  -p 127.0.0.1:3000:3000 \
+  -v awsl-webadb-data:/var/lib/awsl-webadb \
+  --mount "type=bind,src=$PWD/hyperconnect-bridge,dst=/app/hyperconnect-bridge,readonly" \
+  -e HYPERCONNECT_BRIDGE_BIN=/app/hyperconnect-bridge \
+  ghcr.io/awsl-project/awsl-webadb:latest
 ```
 
-### Install as a PWA
+**Standalone or Homebrew** — With Rust 1.92 or later and `protoc` installed, run these commands in the repository. Start the server from the same shell or set the variable in its service configuration.
 
-On desktop, use the install entry in Chrome / Edge's address bar, or Safari's **Add to Dock**. On Android, use **Install app** in the browser menu; on iPhone / iPad, use Safari's **Share → Add to Home Screen**. Remote access requires HTTPS; `localhost` and `127.0.0.1` work locally. The PWA uses the running backend; only the interface is available offline.
-
-On iOS 27, if the status bar still blurs the toolbar after a server upgrade, remove the old Home Screen icon, open the updated site in Safari, and add it again. iOS can retain the status bar style set when the icon was added.
-
-## Features
-
-| Capability | Details |
-| --- | --- |
-| Web desktop | Multiple windows on desktop, touch and full-screen apps on mobile; One Half light / dark themes, system theme, PWA installation and update prompts |
-| Connections | USB / Wi-Fi, debugging authorization state, wireless pairing and connection, device switching; all through the backend ADB server |
-| Status and control | Device details, battery and charging status; navigation, volume, media, power / wake / sleep, notifications, quick settings and device PNG screenshots |
-| App windows | Android users / cloned apps, independent favorites and running state, app catalog, independent displays, orientation and resolution changes, touch / drag / wheel / keyboard input |
-| Window layout | Drag a proportionally maximized window along the available space. Resizable apps can also fill the workspace and return to their original size. |
-| Video | Skip unchanged frames, pack scattered changes into a single tiled JPEG, use a single rectangle for local updates and switch to H.264 for sustained traffic when supported. Video prefers direct WebRTC (UDP) and falls back to ADB. App windows automatically adjust bitrate and resolution over WebRTC and compatible ADB connections. Turn on video diagnostics in the top-right device menu or an app window’s bottom bar to see each window’s codec, transport, frame resolution, latency, receive rate and FPS, including fullscreen mirroring. |
-| Page inspection | Per-app JPEG screenshots, XML / JSON accessibility elements, element selection and clicks, coordinate input; shared web / CLI sessions |
-| Screen mirroring | View and control the phone's main screen with scrcpy 4.1; quality controls, in-page fullscreen, and proportional portrait / landscape fitting; fullscreen hides the titlebar and sidebar, keeping only an exit button |
-| File management | Directory navigation, search, sorting, upload / download progress and overwrite confirmation; streaming downloads in supported browsers |
-| Virtual camera | Images, looping videos, media URLs and the browser’s local camera, with status shared across web and CLI clients |
-| Aspect ratios | Original, 3:4, 4:3, 9:16, 16:9 and 1:1; preview and Android virtual camera share output dimensions |
-| Audio | Play phone audio output and send the local microphone to an independent app window (experimental) |
-| Server storage | App names and icons cached for 7 days; per-device favorites persist without expiration |
-| Deployment | One binary as server or client; two architectures each for Linux / macOS, plus a dual-architecture container |
-
-## Camera and sessions
-
-Focus a field in the Android app, then tap the pencil in the bottom bar to enter text. Tap Send or press Enter to submit. The keyboard button shows the current input mode. By default, touch devices use the remote Android keyboard and computers use their local keyboard. Use the menu to override this choice for one window or select Auto to follow the device again.
-
-To stream the camera of the computer or phone running the browser, open WebADB over HTTPS or localhost and select the target device. Open **Camera → Local camera** (本机摄像头), choose an aspect ratio, start streaming and grant camera access. You can close the panel while using an app. Closing the capture page ends the stream. Both the web UI and CLI can inspect or stop it.
-
-Virtual-camera input requires the **Android 16 VirtualCamera API**. Independent windows require ROM support for VirtualDevice with ADB shell access. Camera input applies only to WebADB app windows, leaving the main-screen camera unchanged. Front and rear cameras share one source, and the phone screen can stay off. Apps may restrict multiple displays, screenshots or audio capture.
-
-Start streaming manually. Streams have no audio track; system privacy switches and app camera permissions remain in effect.
-
-Click the speaker in an app window to listen on your computer. On Android 13 and later, WebADB prefers playback capture so supported apps can be heard while the phone is silent. Apps can block capture. App windows share one audio switch and output meter.
-
-Use the microphone button in an independent app window and allow browser microphone access to send local audio to Android. Open WebADB over HTTPS or localhost, and grant recording permission to the Android app when prompted. Each device accepts one microphone stream at a time. Closing or minimizing the window stops the stream. ROM support for virtual audio and the ADB shell audio routing permission are required.
-
-| Aspect ratio | Output dimensions |
-| --- | --- |
-| `original` (default) | Preserves source ratio, longest edge ≤ 1280, no upscaling; even dimensions |
-| `3:4` | 960 × 1280 |
-| `4:3` | 1280 × 960 |
-| `9:16` | 720 × 1280 |
-| `16:9` | 1280 × 720 |
-| `1:1` | 1280 × 1280 |
-
-Fixed ratios fit the source proportionally with centered black padding, without cropping or stretching. `--aspect` or the web ratio selection applies on the next start / switch. Starting, stopping or resizing the camera keeps open app windows on the same displays. A size change recreates the virtual cameras, so apps may need to reopen the camera. Restart streaming if a live source changes dimensions.
-
-Outputs taller than 1080 pixels also expose a proportional compatibility preview size for legacy camera APIs, including WeChat's scanner. Background frames and the original output dimensions stay unchanged; apps choose their preview size.
-
-App sessions expire after 15 minutes without reads or actions; closing a window or using `close` releases them immediately. Camera streaming runs independently until stopped, the device disconnects or the server exits.
-
-## Multiple hosts and Mesh
-
-Open the device manager to register a LAN host with its HTTP(S) URL and token. For Mesh, join a network using its invitation. The browser starts with an encrypted Relay connection and attempts a WebRTC upgrade. If a direct connection fails, inspect the channel status and ICE candidates with `p2p-debug`.
-
-```sh
-awsl-webadb join "$INVITE"
-awsl-webadb serve --host 127.0.0.1 --port 3000
-# In another terminal
-awsl-webadb nodes -f table
-awsl-webadb devices --host-node "$NODE" -f table
-awsl-webadb p2p-debug --host-node "$NODE"
+```bash
+(cd hyperconnect && cargo build --release -p hyperconnect-bridge)
+export HYPERCONNECT_BRIDGE_BIN="$PWD/hyperconnect/target/release/hyperconnect-bridge"
 ```
 
-CLI processes sharing a data directory reuse one identity per network. Hiding a Mesh host lasts until reload. Forgetting a saved network clears the browser copy. Unbinding the console account creates a fresh network on the next sync and leaves existing hosts on the old network.
+LAN discovery requires mDNS to reach the host. Container networking can restrict discovery and casting.
 
-Mesh HTTP requests and responses each have an 11 MiB body limit. Use a local or direct HTTP host for large CLI transfers and live microphone input. The browser's ADB stream uses a separate channel. To upgrade a standalone binary, use the original installation method. Source updates require Bun and build in a staging directory.
+| Xiaomi account and discovery | Image input |
+| --- | --- |
+| ![Xiaomi connection panel](docs/images/connect.webp) | ![Image preview](docs/images/camera-image.webp) |
+| **Looping video** | **Direct stream** |
+| ![Portrait video](docs/images/camera-video.webp) | ![Stream URL](docs/images/camera-link.webp) |
 
-## Configuration and documentation
+</details>
 
-The server listens locally by default. `serve` accepts `--host`, `--port`, `--adb-host`, `--adb-port`, `--ffmpeg`, `--static-dir` and `--data-dir`, plus corresponding environment variables. The default data directory is `~/.local/share/awsl-webadb`: `metadata/` is disposable cache; `favorites/` stores permanent favorites.
+## CLI and MCP
 
-For trusted LAN access, explicitly set `--host 0.0.0.0`. For remote access, use an authenticated HTTPS proxy and configure allowed full origins through `ALLOWED_ORIGINS`. The PWA's offline shell only serves the interface; device operations need the backend online.
+With one compatible phone connected, open Settings, inspect clickable elements and save the window. Use `screen-capture` for the physical display.
 
-- [Development, builds, configuration and Homebrew integration](docs/development.md) (Chinese)
-- [Physical-device and media verification log](docs/verification.md) (Chinese)
-- [Third-party notices](THIRD_PARTY_NOTICES.md)
-- `awsl-webadb --help` / `awsl-webadb --version`
+```bash
+session=$(awsl-webadb open com.android.settings -q)
+awsl-webadb elements "$session" --clickable -f table
+awsl-webadb screenshot "$session" -o settings.jpg
+awsl-webadb close "$session"
+awsl-webadb screen-capture -o phone.png
+```
+
+With multiple devices, pass `-d` the transport ID from `devices`. Use `users` and `--user` for profiles. Window commands accept the session ID, a unique prefix, a package name or `@last`. Prefer the full ID for concurrent scripts.
+
+![CLI output from a simulated app session](docs/images/cli-app.webp)
+
+File and URL sources keep running on the server after the terminal or browser closes. Explicitly stop them when finished. URLs require `--kind image`, `--kind video` or `--kind stream`. Browser camera input needs HTTPS or localhost and an open capture page.
+
+```bash
+awsl-webadb camera start ./clip.mp4 --aspect 3:4
+awsl-webadb camera status
+awsl-webadb camera stop
+```
+
+For MCP, point a Streamable HTTP client at `http://127.0.0.1:3000/mcp`. A local Codex configuration looks like this.
+
+```toml
+[mcp_servers.webadb]
+url = "http://127.0.0.1:3000/mcp"
+```
+
+Call `sessions`, then pass a window’s `id` as `session` to `elements` or `screenshot`. For remote use, configure the same `WEBADB_MCP_TOKEN` on the server and client, change the URL to HTTPS and add `bearer_token_env_var = "WEBADB_MCP_TOKEN"` to the same section. Without a token the server accepts only direct local MCP access.
+
+## Further reading
+
+[User guide (中文)](docs/guide.md) · [CLI and MCP (中文)](docs/automation.md) · [Hosting and troubleshooting (中文)](docs/deployment.md) · [Development (中文)](docs/development.md) · [Verification (中文)](docs/verification.md) · [Changelog](CHANGELOG.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
