@@ -317,6 +317,7 @@ export function PhoneLinkPanel({
   const audioEngineRef = useRef<PhoneAudioEngine | null>(null);
   const mountedRef = useRef(true);
   const opTokenRef = useRef(0);
+  const busyOpIdRef = useRef(0);
 
   useEffect(() => {
     audioMutedRef.current = audioMuted;
@@ -325,9 +326,12 @@ export function PhoneLinkPanel({
   useEffect(() => {
     mountedRef.current = true;
     opTokenRef.current += 1;
+    busyOpIdRef.current += 1;
+    setDialBusy(false);
     return () => {
       mountedRef.current = false;
       opTokenRef.current += 1;
+      busyOpIdRef.current += 1;
     };
   }, [transportId, nodeId]);
 
@@ -973,6 +977,7 @@ export function PhoneLinkPanel({
       return;
     }
     const opToken = opTokenRef.current;
+    const busyId = ++busyOpIdRef.current;
     setDialConfirm(false);
     setDialBusy(true);
     setDialFeedback("");
@@ -1002,20 +1007,20 @@ export function PhoneLinkPanel({
           slot: selectedSim?.slot,
         }),
       });
-      if (!mountedRef.current || opTokenRef.current !== opToken) return;
+      if (!mountedRef.current || busyOpIdRef.current !== busyId) return;
       setDialFeedback("已发起呼叫");
       onNotify?.(`正在呼叫 ${dialNumber.trim()}`, "success");
       window.setTimeout(() => {
-        if (mountedRef.current && opTokenRef.current === opToken) void loadStatus(true);
+        if (mountedRef.current) void loadStatus(true);
       }, 700);
     } catch (error) {
       stopCallAudio();
-      if (!mountedRef.current || opTokenRef.current !== opToken) return;
+      if (!mountedRef.current || busyOpIdRef.current !== busyId) return;
       const msg = formatError(error);
       setDialFeedback(msg);
       onNotify?.(msg, "error");
     } finally {
-      if (mountedRef.current && opTokenRef.current === opToken) setDialBusy(false);
+      if (mountedRef.current && busyOpIdRef.current === busyId) setDialBusy(false);
     }
   };
 
@@ -1025,6 +1030,7 @@ export function PhoneLinkPanel({
       opTokenRef.current += 1;
     }
     const opToken = opTokenRef.current;
+    const busyId = ++busyOpIdRef.current;
     const targetRingNumber = call.number;
     const targetRingAt = call.at;
     setDialBusy(true);
@@ -1063,22 +1069,22 @@ export function PhoneLinkPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ transportId }),
       });
-      if (!mountedRef.current || opTokenRef.current !== opToken) return;
+      if (!mountedRef.current || busyOpIdRef.current !== busyId) return;
       onNotify?.(action === "answer" ? "已接听来电" : "已挂断通话", "info");
       window.setTimeout(() => {
-        if (!mountedRef.current || opTokenRef.current !== opToken) return;
+        if (!mountedRef.current) return;
         void loadStatus(true);
         if (action === "hangup") void loadCalls({ silent: true, mergeOnly: true });
       }, 600);
     } catch (error) {
       if (action === "answer") stopCallAudio();
-      if (!mountedRef.current || opTokenRef.current !== opToken) return;
+      if (!mountedRef.current || busyOpIdRef.current !== busyId) return;
       const msg = formatError(error);
       setDialFeedback(msg);
       onNotify?.(msg, "error");
       if (action === "hangup") void loadStatus(true);
     } finally {
-      if (mountedRef.current && opTokenRef.current === opToken) setDialBusy(false);
+      if (mountedRef.current && busyOpIdRef.current === busyId) setDialBusy(false);
     }
   };
 
