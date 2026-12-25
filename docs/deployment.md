@@ -66,7 +66,18 @@ docker exec webadb /app/awsl-webadb doctor
 
 ## 小米澎湃互联
 
-桥接程序部署在要连接小米设备的物理机上。可在仓库根目录执行 `docker compose up --build` 使用[源码镜像](../Dockerfile)。[发布镜像](../Dockerfile.release)需要另行提供与容器系统和架构匹配的程序，例如把 Linux 可执行文件只读挂载到 `/app/hyperconnect-bridge`。
+桥接程序部署在要连接小米设备的物理机上。可在仓库根目录执行 `docker compose up --build` 使用[源码镜像](../Dockerfile)。
+
+使用[发布镜像](../Dockerfile.release)时，先把与容器架构匹配、具有执行权限的 Linux 版 `hyperconnect-bridge` 放在当前目录，停止旧容器。以下命令将文件只读挂载到容器，并在容器内指定程序路径。
+
+```bash
+docker run --rm --name webadb \
+  -p 127.0.0.1:3000:3000 \
+  -v awsl-webadb-data:/var/lib/awsl-webadb \
+  --mount "type=bind,src=$PWD/hyperconnect-bridge,dst=/app/hyperconnect-bridge,readonly" \
+  -e HYPERCONNECT_BRIDGE_BIN=/app/hyperconnect-bridge \
+  ghcr.io/awsl-project/awsl-webadb:latest
+```
 
 本机服务可安装 Rust 1.92 或更新版本及 `protoc`，然后在仓库根目录执行以下命令。
 

@@ -101,14 +101,27 @@ Screenshots show the current UI with simulated devices and fictional data.
 <details>
 <summary>Xiaomi bridge and camera examples</summary>
 
-The source Docker build (`docker compose up --build`) includes `hyperconnect-bridge`. Release binaries, Homebrew and the published container image require a separate bridge. With Rust and `protoc` installed, build it in the repository and set the server’s executable path.
+**Docker from source** — Run `docker compose up --build` in the repository. The build includes `hyperconnect-bridge`.
+
+**Published Docker image** — Place an executable Linux build of `hyperconnect-bridge` matching the container architecture in the current directory. Stop the previous container before starting this one. The command mounts the file read-only and sets its path inside the container.
+
+```bash
+docker run --rm --name webadb \
+  -p 127.0.0.1:3000:3000 \
+  -v awsl-webadb-data:/var/lib/awsl-webadb \
+  --mount "type=bind,src=$PWD/hyperconnect-bridge,dst=/app/hyperconnect-bridge,readonly" \
+  -e HYPERCONNECT_BRIDGE_BIN=/app/hyperconnect-bridge \
+  ghcr.io/awsl-project/awsl-webadb:latest
+```
+
+**Standalone or Homebrew** — With Rust 1.92 or later and `protoc` installed, run these commands in the repository. Start the server from the same shell or set the variable in its service configuration.
 
 ```bash
 (cd hyperconnect && cargo build --release -p hyperconnect-bridge)
 export HYPERCONNECT_BRIDGE_BIN="$PWD/hyperconnect/target/release/hyperconnect-bridge"
 ```
 
-Restart the server with this environment. LAN discovery requires mDNS to reach the host. Container networking can restrict discovery and casting.
+LAN discovery requires mDNS to reach the host. Container networking can restrict discovery and casting.
 
 | Xiaomi account and discovery | Image input |
 | --- | --- |
