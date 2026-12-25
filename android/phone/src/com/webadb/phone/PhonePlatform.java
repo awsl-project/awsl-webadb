@@ -516,14 +516,6 @@ final class PhonePlatform {
     void setAirplaneMode(boolean enabled) throws Exception {
         android.net.wifi.WifiManager wm = context.getSystemService(android.net.wifi.WifiManager.class);
         boolean wifiWasEnabled = wm != null && wm.isWifiEnabled();
-        if (!enabled) {
-            try {
-                TelephonyManager tm = context.getSystemService(TelephonyManager.class);
-                if (tm != null) {
-                    tm.getClass().getMethod("setDataEnabled", boolean.class).invoke(tm, false);
-                }
-            } catch (Throwable ignored) {}
-        }
         android.net.ConnectivityManager cm = context.getSystemService(android.net.ConnectivityManager.class);
         if (cm == null) throw new IllegalStateException("ConnectivityManager unavailable");
         cm.getClass().getMethod("setAirplaneMode", boolean.class).invoke(cm, enabled);

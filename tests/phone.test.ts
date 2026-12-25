@@ -17,24 +17,20 @@ describe("shared/phone parsers", () => {
   test("parseContentQueryRows preserves commas, equals signs, and multiline SMS bodies", () => {
     const output = [
       "Row: 0 _id=101, thread_id=5, address=10086, body=【测试】您好，您的验证码=482910，有效期5分钟。",
-      "请勿泄露给他人，如有疑问请致电10086。, date=1735100000000, type=1, sub_id=2, read=1",
+      "附注, date=999, type=2 请勿泄露给他人，如有疑问请致电10086。, date=1735100000000, type=1, sub_id=2, read=1",
       "Row: 1 _id=100, thread_id=5, address=+8613800138000, body=NULL, date=1735090000000, type=2, sub_id=1, read=1",
     ].join("\n");
 
-    const rows = parseContentQueryRows(output, [
-      "_id",
-      "thread_id",
-      "address",
+    const rows = parseContentQueryRows(
+      output,
+      ["_id", "thread_id", "address", "body", "date", "type", "sub_id", "read"],
       "body",
-      "date",
-      "type",
-      "sub_id",
-      "read",
-    ]);
+    );
     expect(rows).toHaveLength(2);
     expect(rows[0]!._id).toBe("101");
     expect(rows[0]!.body).toContain("验证码=482910");
-    expect(rows[0]!.body).toContain("\n请勿泄露");
+    expect(rows[0]!.body).toContain("date=999, type=2");
+    expect(rows[0]!.date).toBe("1735100000000");
     expect(rows[1]!.body).toBe("");
 
     const sms = parseSmsMessages(output);

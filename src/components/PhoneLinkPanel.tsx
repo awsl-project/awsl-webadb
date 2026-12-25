@@ -982,6 +982,9 @@ export function PhoneLinkPanel({
 
   const threadMessages = useMemo(() => {
     if (!activeThread) return [];
+    if (activeThread.startsWith("#")) {
+      return smsList.filter((m) => `#${m.id}` === activeThread);
+    }
     const normalized = normalizePhoneNumber(activeThread);
     return smsList
       .filter(
@@ -991,6 +994,7 @@ export function PhoneLinkPanel({
       )
       .sort((a, b) => a.date - b.date || a.id - b.id);
   }, [activeThread, smsList]);
+  const activeThreadHasAddress = Boolean(activeThread && !activeThread.startsWith("#"));
 
   useEffect(() => {
     if (!activeThread) return;
@@ -1506,21 +1510,25 @@ export function PhoneLinkPanel({
                 >
                   <ArrowLeft size={18} />
                 </button>
-                <span className="pl-mono truncate">{activeThread}</span>
+                <span className="pl-mono truncate">
+                  {activeThreadHasAddress ? activeThread : "未知发件人"}
+                </span>
               </div>
               <div className="pl-toolbar__actions">
-                <button
-                  type="button"
-                  className="pl-icon-btn"
-                  title="拨打此号码"
-                  aria-label="拨打此号码"
-                  onClick={() => {
-                    setDialNumber(activeThread);
-                    setTab("dialer");
-                  }}
-                >
-                  <Phone size={16} />
-                </button>
+                {activeThreadHasAddress && (
+                  <button
+                    type="button"
+                    className="pl-icon-btn"
+                    title="拨打此号码"
+                    aria-label="拨打此号码"
+                    onClick={() => {
+                      setDialNumber(activeThread);
+                      setTab("dialer");
+                    }}
+                  >
+                    <Phone size={16} />
+                  </button>
+                )}
                 <button
                   type="button"
                   className="pl-icon-btn"
@@ -1575,7 +1583,8 @@ export function PhoneLinkPanel({
               <div ref={threadEndRef} />
             </div>
 
-            <div className="pl-reply-bar">
+            {activeThreadHasAddress && (
+              <div className="pl-reply-bar">
               {activeSims.length > 1 && (
                 <div className="pl-chip-strip">
                   {activeSims.map((sim) => (
@@ -1644,6 +1653,7 @@ export function PhoneLinkPanel({
                 </button>
               </div>
             </div>
+            )}
           </div>
         )}
 

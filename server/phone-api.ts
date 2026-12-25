@@ -755,6 +755,7 @@ export function installPhoneApi(
         }
 
         activeSwitches.add(key);
+        lastSwitchAt.set(key, Date.now());
         try {
           const raw = await session.request(
             "switch_profile",
@@ -766,7 +767,6 @@ export function installPhoneApi(
             },
             safeTimeout + 15_000,
           );
-          lastSwitchAt.set(key, Date.now());
           const result: SwitchSimResult = {
             ok: Boolean(raw.accepted),
             matched: Boolean(raw.matched),
@@ -778,6 +778,7 @@ export function installPhoneApi(
           };
           res.json(result);
         } finally {
+          lastSwitchAt.set(key, Date.now());
           activeSwitches.delete(key);
         }
       } catch (error) {

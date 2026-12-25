@@ -189,35 +189,67 @@ export function isValidSmsNumber(raw: string): boolean {
 
 /**
  * Parses `adb shell content query` output safely even when text columns (like SMS body)
- * contain commas, equals signs, or newlines.
+ * contain commas, equals signs, newlines, or substrings that resemble later column names.
+ * When `freeTextKey` is provided, columns before it are located left-to-right and columns
+ * after it are located right-to-left via `lastIndexOf`, preventing false boundary splits.
  */
 export function parseContentQueryRows(
   output: string,
   keys: readonly string[],
+  freeTextKey?: string,
 ): Record<string, string>[] {
   const trimmed = output.trim();
   if (!trimmed || /^No result found\.?$/i.test(trimmed)) return [];
 
   const chunks = trimmed.split(/(?:^|\r?\n)Row:\s*\d+\s+/).filter(Boolean);
   const rows: Record<string, string>[] = [];
+  const freeIndex = freeTextKey ? keys.indexOf(freeTextKey) : -1;
 
   for (const chunk of chunks) {
     const record: Record<string, string> = {};
-    // Locate each known key in order: first key is at index 0 (`key=`),
-    // subsequent keys are preceded by `, key=`.
     const positions: Array<{ key: string; start: number; valueStart: number }> = [];
-    let cursor = 0;
 
-    for (const key of keys) {
-      const prefix = positions.length === 0 ? `${key}=` : `, ${key}=`;
-      const idx =
-        positions.length === 0 && chunk.startsWith(prefix)
-          ? 0
-          : chunk.indexOf(prefix, cursor);
-      if (idx === -1) continue;
-      const valueStart = idx + prefix.length;
-      positions.push({ key, start: idx, valueStart });
-      cursor = valueStart;
+    if (freeIndex >= 0) {
+      // Left-to-right up to and including freeTextKey
+      let cursor = 0;
+      for (let i = 0; i <= freeIndex; i++) {
+        const key = keys[i]!;
+        const prefix = positions.length === 0 ? `${key}=` : `, ${key}=`;
+        const idx =
+          positions.length === 0 && chunk.startsWith(prefix)
+            ? 0
+            : chunk.indexOf(prefix, cursor);
+        if (idx === -1) continue;
+        const valueStart = idx + prefix.length;
+        positions.push({ key, start: idx, valueStart });
+        cursor = valueStart;
+      }
+
+      // Right-to-left for columns after freeTextKey so `, date=` inside body never splits early
+      const trailing: Array<{ key: string; start: number; valueStart: number }> = [];
+      let rightBound = chunk.length;
+      for (let i = keys.length - 1; i > freeIndex; i--) {
+        const key = keys[i]!;
+        const prefix = `, ${key}=`;
+        const idx = chunk.lastIndexOf(prefix, rightBound - 1);
+        if (idx === -1 || idx < cursor) continue;
+        trailing.unshift({ key, start: idx, valueStart: idx + prefix.length });
+        rightBound = idx;
+      }
+      positions.push(...trailing);
+    } else {
+      let cursor = 0;
+      for (const key of keys) {
+        const prefix = positions.length === 0 ? `${key}=` : `, ${key}=`;
+        const idx =
+          positions.length === 0 && chunk.startsWith(prefix)
+            ? 0
+            : chunk.indexOf(prefix, cursor);
+        if (idx === -1) continue;
+        const valueStart = idx + prefix.length;
+        positions.push({ key, start: idx, valueStart });
+        cursor = valueStart;
+      }
     }
 
     for (let i = 0; i < positions.length; i++) {
@@ -251,7 +283,7 @@ export const SMS_QUERY_KEYS = [
 ] as const;
 
 export function parseSmsMessages(output: string): SmsMessageItem[] {
-  const rows = parseContentQueryRows(output, SMS_QUERY_KEYS);
+  const rows = parseContentQueryRows(output, SMS_QUERY_KEYS, "body");
   const items: SmsMessageItem[] = [];
   for (const row of rows) {
     const id = Number.parseInt(row._id ?? "", 10);
@@ -416,11 +448,13 @@ export function parseTelephonyRegistry(
 }
 
 function readAttr(block: string, key: string): string {
-  // Matches key=value up to next ` key=` or `}` or newline
-  const re = new RegExp(`\\b${key}=([^}\\r\\n]*?)(?=\\s+[a-zA-Z_][a-zA-Z0-9_]*=|\\s*}|$)`);
+  // Matches key=value up to next `, key=` / ` key=` / `}` / newline
+  const re = new RegExp(
+    `\\b${key}=([^}\\r\\n]*?)(?=,\\s*[a-zA-Z_][a-zA-Z0-9_]*=|\\s+[a-zA-Z_][a-zA-Z0-9_]*=|\\s*}|$)`,
+  );
   const m = block.match(re);
   if (!m) return "";
-  const val = m[1]!.trim().replace(/^"(.*)"$/, "$1");
+  const val = m[1]!.trim().replace(/,\s*$/, "").replace(/^"(.*)"$/, "$1");
   return val === "null" ? "" : val;
 }
 
