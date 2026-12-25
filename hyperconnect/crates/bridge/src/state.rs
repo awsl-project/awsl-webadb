@@ -1109,6 +1109,49 @@ impl BridgeState {
         Ok(dev.last_relay.read().await.clone())
     }
 
+    pub async fn event_visible_to_owner(&self, ev: &BridgeEvent, owner: &str) -> bool {
+        match ev {
+            BridgeEvent::DiscoveryUpdated { .. } => true,
+            BridgeEvent::AccountsUpdated { accounts } => {
+                let owners = self.account_owners.read().await;
+                accounts.iter().all(|a| {
+                    owners
+                        .get(&a.id)
+                        .map(|o| o.as_str())
+                        .unwrap_or("default")
+                        == owner
+                })
+            }
+            BridgeEvent::DeviceUpdated { device } => {
+                let owners = self.account_owners.read().await;
+                owners
+                    .get(&device.account_id)
+                    .map(|o| o.as_str())
+                    .unwrap_or("default")
+                    == owner
+            }
+            BridgeEvent::DeviceRemoved { device_id }
+            | BridgeEvent::ScreenClosed { device_id, .. }
+            | BridgeEvent::ClipboardUpdated { device_id, .. }
+            | BridgeEvent::MiShareReceived { device_id, .. }
+            | BridgeEvent::RelayUpdated { device_id, .. }
+            | BridgeEvent::PhoneCastRequested { device_id, .. } => self
+                .devices
+                .read()
+                .await
+                .get(device_id)
+                .map(|d| d.owner_id == owner)
+                .unwrap_or(true),
+            BridgeEvent::ScreenUpdated { screen } => self
+                .devices
+                .read()
+                .await
+                .get(&screen.device_id)
+                .map(|d| d.owner_id == owner)
+                .unwrap_or(false),
+        }
+    }
+
     async fn remember_device(&self, entry: RememberedDevice) {
         let mut list = self.remembered.write().await;
         if let Some(existing) = list

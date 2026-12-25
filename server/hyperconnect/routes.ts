@@ -558,7 +558,8 @@ export function installHyperConnectRoutes(
     }
   });
 
-  app.get("/api/hyperconnect/events", async (_req, res) => {
+  app.get("/api/hyperconnect/events", async (req, res) => {
+    const owner = requestOwner(req);
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Connection", "keep-alive");
@@ -572,13 +573,17 @@ export function installHyperConnectRoutes(
 
     const cleanup = () => {
       clearInterval(heartbeat);
-      if (ws && ws.readyState === ws.OPEN) ws.close();
+      if (ws && (ws.readyState === ws.OPEN || ws.readyState === ws.CONNECTING)) {
+        ws.close();
+      }
       ws = null;
     };
     res.on("close", cleanup);
 
     try {
-      ws = await bridge.openWebSocket("/ws/events");
+      ws = await bridge.openWebSocket(
+        `/ws/events?owner=${encodeURIComponent(owner)}`,
+      );
       if (res.destroyed) {
         cleanup();
         return;

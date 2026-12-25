@@ -33,6 +33,7 @@ struct AppState {
 #[derive(Deserialize)]
 struct TokenQuery {
     token: Option<String>,
+    owner: Option<String>,
 }
 
 fn authorized(headers: &HeaderMap, query: Option<&TokenQuery>, expected: &str) -> bool {
@@ -641,12 +642,27 @@ async fn ws_events(
     if !authorized(&headers, Some(&query), &app.token) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    ws.on_upgrade(move |socket| handle_events_ws(socket, app.bridge))
+    let owner = query
+        .owner
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+        .map(str::to_string)
+        .unwrap_or_else(|| owner_from_headers(&headers));
+    ws.on_upgrade(move |socket| handle_events_ws(socket, app.bridge, owner))
 }
 
-async fn handle_events_ws(mut socket: WebSocket, bridge: Arc<BridgeState>) {
+async fn handle_events_ws(mut socket: WebSocket, bridge: Arc<BridgeState>, owner: String) {
     let mut rx = bridge.events.subscribe();
     while let Ok(ev) = rx.recv().await {
+        if !bridge.event_visible_to_owner(&ev, &owner).await {
+            continue;
+        }
         let Ok(text) = serde_json::to_string(&ev) else {
             continue;
         };
