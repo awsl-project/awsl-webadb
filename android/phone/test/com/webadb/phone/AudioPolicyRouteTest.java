@@ -130,6 +130,45 @@ public final class AudioPolicyRouteTest {
         assertTrue(delayedIdle.callId.isEmpty(), "B's own precise(IDLE) must clear B's callId");
         assertTrue(delayedIdle.number.isEmpty(), "B's own precise(IDLE) must clear B's number");
 
+        // 9. Same-SIM consecutive call-waiting: B's precise() before coarse(), and B with hidden number
+        CallState cwNum = new CallState();
+        cwNum.precise(1, active);
+        cwNum.coarse(2, "");
+        cwNum.precise(1, waiting);
+        cwNum.coarse(1, "11111");
+        String cwIdA = cwNum.callId;
+        assertTrue(!cwIdA.isEmpty() && "11111".equals(cwNum.number), "Waiting call A must have idA and 11111");
+        // Waiting call A ends while foreground stays active
+        cwNum.precise(1, active);
+        assertTrue(cwNum.callId.isEmpty() && cwNum.number.isEmpty(), "Ending waiting call A must clear both callId and waiting number");
+        cwNum.coarse(2, "");
+        // Waiting call B's precise() arrives before B's coarse()
+        cwNum.precise(1, waiting);
+        String cwIdB = cwNum.callId;
+        assertTrue(!cwIdB.isEmpty() && !cwIdA.equals(cwIdB), "Waiting call B must get new callId");
+        assertTrue(cwNum.number.isEmpty(), "Waiting call B must NOT inherit call A's number before B's coarse arrives");
+        // Hidden number B: coarse(1, "") must keep number empty and reuse idB
+        cwNum.coarse(1, "");
+        assertTrue(cwIdB.equals(cwNum.callId) && cwNum.number.isEmpty(), "Hidden-number waiting call B must keep idB and empty number");
+        // Now waiting call B ends and waiting call C arrives with coarse(1, "22222") before precise()
+        cwNum.precise(1, active);
+        cwNum.coarse(2, "");
+        cwNum.coarse(1, "22222");
+        String cwIdC = cwNum.callId;
+        assertTrue(!cwIdC.isEmpty() && !cwIdB.equals(cwIdC) && "22222".equals(cwNum.number), "Coarse-first waiting call C must have idC and 22222");
+        cwNum.precise(1, waiting);
+        assertTrue(cwIdC.equals(cwNum.callId) && "22222".equals(cwNum.number), "Precise after coarse-first waiting call C must preserve idC and 22222");
+
+        // 10. Active incoming call A answered, then waiting call B arrives (must not display A's number for B)
+        CallState activeThenWait = new CallState();
+        activeThenWait.precise(1, new int[]{5, 0, 0, -1, -1});
+        activeThenWait.coarse(1, "10086");
+        activeThenWait.precise(1, active);
+        activeThenWait.coarse(2, "");
+        assertTrue("10086".equals(activeThenWait.number), "Answered call A should retain its number while active");
+        activeThenWait.precise(1, waiting);
+        assertTrue(!activeThenWait.callId.isEmpty() && activeThenWait.number.isEmpty(), "New waiting call B must NOT show active call A's number");
+
         System.out.println("AudioPolicyRouteTest PASSED");
     }
 }

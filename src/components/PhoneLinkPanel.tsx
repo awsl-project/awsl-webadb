@@ -346,6 +346,8 @@ export function PhoneLinkPanel({
   const transportEpochRef = useRef(0);
   const smsLoadIdRef = useRef(0);
   const callsLoadIdRef = useRef(0);
+  const liveSmsSeqRef = useRef(0);
+  const recentLiveSmsRef = useRef<Array<{ seq: number; item: SmsMessageItem }>>([]);
 
   useEffect(() => {
     audioMutedRef.current = audioMuted;
@@ -368,6 +370,8 @@ export function PhoneLinkPanel({
     composeDraftVersionRef.current += 1;
     composeOpenRef.current = false;
     receiptsByRequestIdRef.current.clear();
+    liveSmsSeqRef.current = 0;
+    recentLiveSmsRef.current = [];
     setDialBusy(false);
     setStatus(null);
     setStatusLoading(false);
@@ -717,7 +721,7 @@ export function PhoneLinkPanel({
             id: `call-${Date.now()}`,
             kind: "call",
             title: "收到来电",
-            body: next.call.number || "未知号码",
+            body: next.call.number || "未知来电",
             number: next.call.number,
           });
         }
@@ -739,6 +743,7 @@ export function PhoneLinkPanel({
     async ({ beforeId = 0, silent = false, mergeOnly = false } = {}) => {
       if (!transportId) return;
       const reqTransportEpoch = transportEpochRef.current;
+      const reqLiveSmsSeq = liveSmsSeqRef.current;
       const loadId = !silent ? ++smsLoadIdRef.current : 0;
       if (!silent) setSmsLoading(true);
       setSmsError("");
@@ -749,9 +754,17 @@ export function PhoneLinkPanel({
           `/api/device/phone/sms?${params.toString()}`,
         );
         if (!mountedRef.current || transportEpochRef.current !== reqTransportEpoch) return;
+        const arrivedDuringFetch =
+          beforeId === 0 && !mergeOnly
+            ? recentLiveSmsRef.current
+                .filter((entry) => entry.seq > reqLiveSmsSeq)
+                .map((entry) => entry.item)
+            : [];
         setSmsList((prev) => {
           const merged =
-            beforeId > 0 || mergeOnly ? [...prev, ...res.messages] : res.messages;
+            beforeId > 0 || mergeOnly
+              ? [...prev, ...res.messages]
+              : [...arrivedDuringFetch, ...res.messages];
           return [...new Map(merged.map((m) => [m.id, m])).values()].sort(
             (a, b) => b.date - a.date || b.id - a.id,
           );
@@ -903,7 +916,7 @@ export function PhoneLinkPanel({
               id: `call-${Date.now()}`,
               kind: "call",
               title: "收到来电",
-              body: nextCall.number || "未知号码",
+              body: nextCall.number || "未知来电",
               number: nextCall.number,
             });
           }
@@ -918,6 +931,11 @@ export function PhoneLinkPanel({
         if (ev === "sms") {
           const item = data as unknown as SmsMessageItem;
           if (item && typeof item.id === "number") {
+            const seq = ++liveSmsSeqRef.current;
+            recentLiveSmsRef.current.push({ seq, item });
+            if (recentLiveSmsRef.current.length > 50) {
+              recentLiveSmsRef.current.splice(0, recentLiveSmsRef.current.length - 50);
+            }
             setSmsList((prev) =>
               [item, ...prev.filter((m) => m.id !== item.id)].sort(
                 (a, b) => b.date - a.date || b.id - a.id,
@@ -1616,7 +1634,11 @@ export function PhoneLinkPanel({
         >
           <span>
             {callPhaseLabel(call)}
-            {call.number ? ` · ${call.number}` : ""}
+            {call.number
+              ? ` · ${call.number}`
+              : call.state === "ringing"
+                ? " · 未知来电"
+                : ""}
             {isCallAnswered ? ` · ${formatTimer(callElapsedSec)}` : ""}
           </span>
           <button
@@ -1742,7 +1764,9 @@ export function PhoneLinkPanel({
                     )}
                   </div>
                   <div className="pl-call-stage__number pl-mono">
-                    {call.number || dialNumber || "通话中"}
+                    {call.state === "ringing"
+                      ? call.number || "未知来电"
+                      : call.number || dialNumber || "通话中"}
                   </div>
                   {call.subscriptionId && (
                     <span className="pl-muted">{formatSubTag(call.subscriptionId)}</span>

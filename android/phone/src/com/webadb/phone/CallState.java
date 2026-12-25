@@ -63,6 +63,8 @@ final class CallState {
                     ringingSubId = -1;
                     ringingObservedByPrecise = false;
                 }
+                number = "";
+                pendingCoarseNumber = false;
             }
             if (incoming != null && !incoming.isEmpty()) {
                 if (!incoming.equals(number)) {
@@ -78,6 +80,9 @@ final class CallState {
                 ringingSubId = -1;
                 pendingCoarseNumber = false;
                 ringingObservedByPrecise = false;
+                if (wasCoarseRinging && ringing == 6) {
+                    number = "";
+                }
             }
             if (value == 0 && (!observed || (foreground <= 0 && ringing <= 0 && background <= 0))) {
                 number = "";
@@ -89,6 +94,7 @@ final class CallState {
     void precise(int subId, int[] values) {
         boolean wasIdle = foreground <= 0 && ringing <= 0 && background <= 0;
         boolean wasPreciseRinging = ringing == 5 || ringing == 6;
+        boolean wasWaiting = ringing == 6;
         boolean wasCoarseRinging = coarse == 1;
         ringing = values[0];
         foreground = values[1];
@@ -104,7 +110,7 @@ final class CallState {
             boolean subChanged = subId > 0 && ringingSubId > 0 && subId != ringingSubId;
             if ((!wasPreciseRinging && !wasCoarseRinging) || callId.isEmpty() || subChanged) {
                 callId = UUID.randomUUID().toString();
-                if (subChanged && !pendingCoarseNumber) number = "";
+                if (!pendingCoarseNumber) number = "";
             }
             pendingCoarseNumber = false;
             ringingObservedByPrecise = true;
@@ -118,7 +124,7 @@ final class CallState {
                 ringingSubId = -1;
                 pendingCoarseNumber = false;
                 ringingObservedByPrecise = false;
-                if (nowIdle) {
+                if (nowIdle || wasWaiting) {
                     number = "";
                 }
             }
