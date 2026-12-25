@@ -63,8 +63,14 @@ function requireSubscriptionId(value: unknown) {
   return id;
 }
 
+function readSubscriptions(output: string) {
+  const simsUnavailable = !output.trim() ||
+    /Permission Denial|SecurityException|Can't find service:\s*isub\b|DUMP TIMEOUT/i.test(output);
+  return { ...parseSubscriptions(simsUnavailable ? "" : output), simsUnavailable };
+}
+
 function requireActiveSim(isub: string, subId: number | null) {
-  const sim = parseSubscriptions(isub).sims.find((s) => s.active && s.id === subId);
+  const sim = readSubscriptions(isub).sims.find((s) => s.active && s.id === subId);
   if (!sim) throw new Error("无法确认所选 SIM 卡，请刷新后重试");
   return sim;
 }
@@ -150,7 +156,7 @@ export function installPhoneApi(
         const batteryCharging = statusCode === "2" || statusCode === "5";
 
         const { call, signalBySlot } = parseTelephonyRegistry(registryOut);
-        const { sims, defaultVoiceSubId, defaultSmsSubId } = parseSubscriptions(isubOut);
+        const { sims, defaultVoiceSubId, defaultSmsSubId, simsUnavailable } = readSubscriptions(isubOut);
 
         for (const sim of sims) {
           if (sim.slot >= 0) {
@@ -184,7 +190,7 @@ export function installPhoneApi(
           batteryCharging,
           call,
           sims,
-          simsUnavailable: !isubOut.trim() || /Permission Denial|SecurityException/i.test(isubOut),
+          simsUnavailable,
           defaultVoiceSubId,
           defaultSmsSubId,
           bridgeMode: "adb",
