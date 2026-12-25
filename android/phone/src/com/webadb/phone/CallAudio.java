@@ -8,6 +8,7 @@ import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.AudioTrack;
 import android.media.MediaRecorder;
+import android.os.Build;
 import java.io.IOException;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -53,8 +54,7 @@ final class CallAudio {
         }
         if (tx == null) throw new IOException("未找到蜂窝通话音频输出设备 (TYPE_TELEPHONY)");
         try {
-            record = new AudioRecord.Builder()
-                .setContext(context)
+            AudioRecord.Builder recordBuilder = new AudioRecord.Builder()
                 .setAudioSource(MediaRecorder.AudioSource.VOICE_DOWNLINK)
                 .setAudioFormat(new AudioFormat.Builder()
                     .setSampleRate(16000)
@@ -62,8 +62,11 @@ final class CallAudio {
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .build())
                 .setBufferSizeInBytes(Math.max(4096,
-                    AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)))
-                .build();
+                    AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)));
+            if (Build.VERSION.SDK_INT >= 31) {
+                recordBuilder.setContext(context);
+            }
+            record = recordBuilder.build();
             preferredTx = tx;
             openedInCall = manager.getMode() == AudioManager.MODE_IN_CALL;
             track = openTrack(tx);

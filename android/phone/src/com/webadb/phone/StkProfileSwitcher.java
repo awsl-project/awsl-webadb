@@ -16,6 +16,8 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
+import java.util.regex.Pattern;
 
 /**
  * Guarded BeeSIM / STK UI profile switcher running inside PhoneBridge (app_process / shell uid).
@@ -29,12 +31,15 @@ final class StkProfileSwitcher {
         "com.android.settings"
     ));
 
-    private static final String[] DANGEROUS_KEYWORDS = {
+    private static final String[] DANGEROUS_ZH_KEYWORDS = {
         "删除", "移除", "卸载", "下载", "添加", "新增", "重置", "格式化", "覆盖", "清空",
-        "恢复出厂", "编辑", "重命名", "修改", "锁定", "关闭disable", "pin", "puk",
-        "delete", "remove", "erase", "download", "add", "install", "reset",
-        "format", "overwrite", "clear", "wipe", "edit", "rename", "lock", "disable"
+        "恢复出厂", "编辑", "重命名", "修改", "锁定", "关闭disable"
     };
+
+    private static final Pattern DANGEROUS_EN_PATTERN = Pattern.compile(
+        "\\b(?:pin|puk|delete|remove|erase|download|add|install|reset|format|overwrite|clear|wipe|edit|rename|lock|disable)\\b",
+        Pattern.CASE_INSENSITIVE
+    );
 
     private static final String[] UNRELATED_DIALOG_KEYWORDS = {
         "失败", "错误", "异常", "无法", "超时", "网络", "更新", "权限",
@@ -64,10 +69,10 @@ final class StkProfileSwitcher {
     static boolean containsDangerousKeyword(String text) {
         if (text == null || text.trim().isEmpty()) return false;
         String lower = text.toLowerCase(Locale.ROOT);
-        for (String kw : DANGEROUS_KEYWORDS) {
+        for (String kw : DANGEROUS_ZH_KEYWORDS) {
             if (lower.contains(kw)) return true;
         }
-        return false;
+        return DANGEROUS_EN_PATTERN.matcher(lower).find();
     }
 
     static boolean isRelatedSwitchConfirmation(String dialogText, String cleanTarget) {
@@ -92,7 +97,8 @@ final class StkProfileSwitcher {
         String expectedIccid,
         int slot,
         int currentSlotSubId,
-        long deadlineMs
+        long deadlineMs,
+        BooleanSupplier isCallIdle
     ) throws Exception {
         String cleanTarget = (targetLabel != null && !targetLabel.trim().isEmpty())
             ? targetLabel.trim()
@@ -144,6 +150,9 @@ final class StkProfileSwitcher {
                 }
                 if (platform.isDeviceLocked()) {
                     throw new IllegalStateException("切卡过程中设备锁屏，已中止操作");
+                }
+                if (isCallIdle != null && !isCallIdle.getAsBoolean()) {
+                    throw new IllegalStateException("切卡过程中检测到通话活动，已安全中止");
                 }
                 AccessibilityNodeInfo root = uia.getRootInActiveWindow();
                 if (root == null) {

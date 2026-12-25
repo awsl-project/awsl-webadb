@@ -254,20 +254,23 @@ public final class PhoneBridge implements AutoCloseable {
     private void prepareAudio() throws Exception {
         synchronized (audioLock) {
             if (audio != null && audio.running) return;
+            final CallAudio[] ref = new CallAudio[1];
             CallAudio stream = new CallAudio(
                 platform.context,
                 this::sendPcm,
                 reason -> {
-                    stopAudio();
-                    emitEvent("media", json("active", false, "error", reason));
+                    if (stopAudio(ref[0])) {
+                        emitEvent("media", json("active", false, "error", reason));
+                    }
                 },
                 signals::active
             );
+            ref[0] = stream;
             audio = stream;
             try {
                 stream.start();
             } catch (Exception error) {
-                stopAudio();
+                stopAudio(stream);
                 throw error;
             }
         }
@@ -275,15 +278,22 @@ public final class PhoneBridge implements AutoCloseable {
     }
 
     private void stopAudio() {
+        stopAudio(null);
+    }
+
+    private boolean stopAudio(CallAudio expected) {
         CallAudio stream;
         synchronized (audioLock) {
+            if (expected != null && audio != expected) return false;
             stream = audio;
             audio = null;
         }
         if (stream != null) {
             stream.stop();
             emitEvent("media", json("active", false));
+            return true;
         }
+        return false;
     }
 
     private void emitAudioDiagnostics() {
@@ -681,7 +691,13 @@ public final class PhoneBridge implements AutoCloseable {
                 }
 
                 String detail = StkProfileSwitcher.switchProfile(
-                    platform, targetLabel, expectedIccid, slot, currentSlotSubId, deadline
+                    platform,
+                    targetLabel,
+                    expectedIccid,
+                    slot,
+                    currentSlotSubId,
+                    deadline,
+                    () -> call.optString("state").equals("idle")
                 );
                 boolean matched = false;
                 int activeSubId = -1;
@@ -734,8 +750,17 @@ public final class PhoneBridge implements AutoCloseable {
             int subId = args.has("subscriptionId") && !args.isNull("subscriptionId")
                 ? args.getInt("subscriptionId")
                 : SubscriptionManager.getDefaultSmsSubscriptionId();
-            SmsManager smsManager = platform.context.getSystemService(SmsManager.class);
-            if (subId > 0) smsManager = smsManager.createForSubscriptionId(subId);
+            SmsManager smsManager;
+            if (Build.VERSION.SDK_INT >= 31) {
+                smsManager = platform.context.getSystemService(SmsManager.class);
+                if (subId > 0) smsManager = smsManager.createForSubscriptionId(subId);
+            } else {
+                @SuppressWarnings("deprecation")
+                SmsManager legacy = subId > 0
+                    ? SmsManager.getSmsManagerForSubscriptionId(subId)
+                    : SmsManager.getDefault();
+                smsManager = legacy;
+            }
             ArrayList<String> parts = smsManager.divideMessage(body);
             ArrayList<PendingIntent> sent = new ArrayList<>();
             ArrayList<PendingIntent> delivered = new ArrayList<>();

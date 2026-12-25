@@ -48,8 +48,11 @@ final class CallState {
 
     void coarse(int value, String incoming) {
         coarse = value;
-        if (incoming != null && !incoming.isEmpty()) number = incoming;
-        if (value == 0 && !observed) number = "";
+        if (value == 0) {
+            number = "";
+        } else if (incoming != null && !incoming.isEmpty()) {
+            number = incoming;
+        }
         at = System.currentTimeMillis();
     }
 
@@ -59,9 +62,13 @@ final class CallState {
         foreground = values[1];
         background = values[2];
         observed = true;
-        if (wasIdle && (ringing > 0 || foreground > 0 || background > 0)) {
+        boolean nowIdle = foreground <= 0 && ringing <= 0 && background <= 0;
+        if (wasIdle && !nowIdle) {
             disconnectCause = -1;
             preciseDisconnectCause = -1;
+        }
+        if (nowIdle) {
+            number = "";
         }
         if (values[3] >= 0) disconnectCause = values[3];
         if (values[4] >= 0) preciseDisconnectCause = values[4];

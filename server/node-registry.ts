@@ -707,7 +707,11 @@ export function createNodeRegistry(options: {
     });
     clientWs.on("message", (data, isBinary) => {
       if (upstreamWs.readyState !== WebSocket.OPEN) return;
-      if (upstreamWs.bufferedAmount > MAX_WS_BUFFERED_BYTES) return;
+      if (isBinary && upstreamWs.bufferedAmount > MAX_WS_BUFFERED_BYTES) return;
+      if (!isBinary && upstreamWs.bufferedAmount > MAX_WS_BUFFERED_BYTES * 2) {
+        closeBoth(1011, "Upstream backpressure exceeded");
+        return;
+      }
       upstreamWs.send(data, { binary: isBinary }, (error) => {
         if (error) closeBoth(1011, error.message || "Upstream send error");
       });
