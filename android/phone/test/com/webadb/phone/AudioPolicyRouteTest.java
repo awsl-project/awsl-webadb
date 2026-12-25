@@ -85,6 +85,25 @@ public final class AudioPolicyRouteTest {
         co.coarse(1, "22222");
         assertTrue(!co.callId.isEmpty() && !coA.equals(co.callId), "Second coarse ring must get new callId");
 
+        // 6. Lagging precise callback: coarse(2) ends A and coarse(1, B) arrives before precise() catches up
+        CallState lag = new CallState();
+        lag.precise(1, active);
+        lag.coarse(2, "");
+        lag.precise(1, waiting);
+        lag.coarse(1, "11111");
+        String lagIdA = lag.callId;
+        lag.coarse(2, "");
+        assertTrue(lag.callId.isEmpty(), "coarse(2) ending ring must immediately invalidate callId even if precise lags");
+        lag.coarse(1, "22222");
+        assertTrue(!lag.callId.isEmpty() && !lagIdA.equals(lag.callId), "coarse(1, 22222) after coarse(2) must immediately get new callId");
+
+        // 7. Dual-SIM switch must preserve newly received coarse number for SIM 2
+        CallState dualNum = new CallState();
+        dualNum.precise(1, new int[]{5, 0, 0, -1, -1});
+        dualNum.coarse(1, "22222");
+        dualNum.precise(2, new int[]{5, 0, 0, -1, -1});
+        assertTrue("22222".equals(dualNum.number), "subChanged must not wipe newly arrived coarse number");
+
         System.out.println("AudioPolicyRouteTest PASSED");
     }
 }

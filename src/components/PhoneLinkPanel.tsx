@@ -92,6 +92,29 @@ interface ThreadReceiptTracker {
   delivered: Record<number, number>; // part -> deliveryStatus (0 = OK, >=64 = failed)
 }
 
+function applyReceiptToTracker(
+  tracker: ThreadReceiptTracker,
+  receipt: SmsReceiptItem,
+): ThreadReceiptTracker {
+  const updated: ThreadReceiptTracker = {
+    ...tracker,
+    parts: Math.max(tracker.parts, receipt.parts || 1),
+    sent: { ...tracker.sent },
+    delivered: { ...tracker.delivered },
+  };
+  if (receipt.phase === "sent") {
+    updated.sent[receipt.part] = receipt.resultCode;
+  } else if (receipt.phase === "delivered") {
+    updated.delivered[receipt.part] =
+      typeof receipt.deliveryStatus === "number"
+        ? receipt.deliveryStatus
+        : receipt.resultCode === -1
+          ? 0
+          : 64;
+  }
+  return updated;
+}
+
 function summarizeThreadReceipt(tracker: ThreadReceiptTracker | undefined): {
   label: string;
   tone: "ok" | "danger" | "accent" | "muted";
@@ -402,7 +425,9 @@ export function PhoneLinkPanel({
   const [receiptsByThread, setReceiptsByThread] = useState<
     Record<string, ThreadReceiptTracker>
   >({});
-  const earlyReceiptsRef = useRef<Map<string, SmsReceiptItem[]>>(new Map());
+  const receiptsByRequestIdRef = useRef<Map<string, SmsReceiptItem[]>>(new Map());
+  const smsLoadedRef = useRef(false);
+  const callsLoadedRef = useRef(false);
   const replyThreadInitRef = useRef<string | null>(null);
   const latestCallRef = useRef<PhoneCallState | null>(null);
   const [copiedKey, setCopiedKey] = useState("");
@@ -426,7 +451,12 @@ export function PhoneLinkPanel({
   useEffect(() => {
     latestCallRef.current = status?.call ?? null;
     const c = status?.call;
-    const sig = c ? `${c.state}|${c.callId ?? ""}|${c.number}|${c.at}` : "";
+    // Use stable callId when present so same-call `at` timestamp updates never cancel mic auth
+    const sig = c
+      ? c.callId
+        ? `${c.state}|${c.callId}`
+        : `${c.state}|${c.number}|${c.at}`
+      : "";
     if (lastCallSigRef.current && sig !== lastCallSigRef.current) {
       // Invalidate any pending dial/answer waiting for mic permission when call state/instance changes
       opTokenRef.current += 1;
@@ -628,9 +658,10 @@ export function PhoneLinkPanel({
             (a, b) => b.date - a.date || b.id - a.id,
           );
         });
-        if (!mergeOnly || beforeId > 0) {
+        if (!mergeOnly || beforeId > 0 || !smsLoadedRef.current) {
           setSmsNextId(res.nextId || 0);
         }
+        smsLoadedRef.current = true;
         const newest = res.messages[0];
         if (newest && beforeId === 0) {
           if (lastSmsIdRef.current > 0 && newest.id > lastSmsIdRef.current && newest.type === 1) {
@@ -672,9 +703,10 @@ export function PhoneLinkPanel({
             (a, b) => b.date - a.date || b.id - a.id,
           );
         });
-        if (!mergeOnly || beforeId > 0) {
+        if (!mergeOnly || beforeId > 0 || !callsLoadedRef.current) {
           setCallsNextId(res.nextId || 0);
         }
+        callsLoadedRef.current = true;
       } catch (error) {
         setCallsError(formatError(error));
       } finally {
@@ -793,40 +825,24 @@ export function PhoneLinkPanel({
 
         if (ev === "sms_status") {
           const receipt = data as unknown as SmsReceiptItem;
+          // Record synchronously so HTTP send response always sees early receipts regardless of React batching
+          if (receipt.id) {
+            const map = receiptsByRequestIdRef.current;
+            const list = map.get(receipt.id) ?? [];
+            list.push(receipt);
+            map.set(receipt.id, list);
+            if (map.size > 50) {
+              const oldestKey = map.keys().next().value;
+              if (oldestKey) map.delete(oldestKey);
+            }
+          }
           setReceiptsByThread((prev) => {
             let matched = false;
             const next: Record<string, ThreadReceiptTracker> = { ...prev };
             for (const [threadKey, tracker] of Object.entries(prev)) {
               if (tracker.requestId !== receipt.id) continue;
               matched = true;
-              const updated: ThreadReceiptTracker = {
-                ...tracker,
-                parts: Math.max(tracker.parts, receipt.parts || 1),
-                sent: { ...tracker.sent },
-                delivered: { ...tracker.delivered },
-              };
-              if (receipt.phase === "sent") {
-                updated.sent[receipt.part] = receipt.resultCode;
-              } else if (receipt.phase === "delivered") {
-                updated.delivered[receipt.part] =
-                  typeof receipt.deliveryStatus === "number"
-                    ? receipt.deliveryStatus
-                    : receipt.resultCode === -1
-                      ? 0
-                      : 64;
-              }
-              next[threadKey] = updated;
-            }
-            if (!matched && receipt.id) {
-              // Buffer receipts that arrive over WS before the HTTP send response returns requestId
-              const map = earlyReceiptsRef.current;
-              const list = map.get(receipt.id) ?? [];
-              list.push(receipt);
-              map.set(receipt.id, list);
-              if (map.size > 50) {
-                const oldestKey = map.keys().next().value;
-                if (oldestKey) map.delete(oldestKey);
-              }
+              next[threadKey] = applyReceiptToTracker(tracker, receipt);
             }
             return matched ? next : prev;
           });
@@ -891,6 +907,8 @@ export function PhoneLinkPanel({
     if (!transportId) return;
     lastSmsIdRef.current = 0;
     lastCallStateRef.current = "idle";
+    smsLoadedRef.current = false;
+    callsLoadedRef.current = false;
     void loadStatus();
     void loadSms();
     void loadCalls();
@@ -1256,31 +1274,24 @@ export function PhoneLinkPanel({
         }),
       });
       if (res.requestId && normalizedTarget) {
-        const buffered = earlyReceiptsRef.current.get(res.requestId) ?? [];
-        earlyReceiptsRef.current.delete(res.requestId);
-        const tracker: ThreadReceiptTracker = {
-          requestId: res.requestId,
-          parts: res.parts ?? 1,
-          sent: {},
-          delivered: {},
-        };
-        for (const r of buffered) {
-          tracker.parts = Math.max(tracker.parts, r.parts || 1);
-          if (r.phase === "sent") {
-            tracker.sent[r.part] = r.resultCode;
-          } else if (r.phase === "delivered") {
-            tracker.delivered[r.part] =
-              typeof r.deliveryStatus === "number"
-                ? r.deliveryStatus
-                : r.resultCode === -1
-                  ? 0
-                  : 64;
+        const reqId = res.requestId;
+        const parts = res.parts ?? 1;
+        setReceiptsByThread((prev) => {
+          let tracker: ThreadReceiptTracker = {
+            requestId: reqId,
+            parts,
+            sent: {},
+            delivered: {},
+          };
+          const buffered = receiptsByRequestIdRef.current.get(reqId) ?? [];
+          for (const r of buffered) {
+            tracker = applyReceiptToTracker(tracker, r);
           }
-        }
-        setReceiptsByThread((prev) => ({
-          ...prev,
-          [normalizedTarget]: tracker,
-        }));
+          return {
+            ...prev,
+            [normalizedTarget]: tracker,
+          };
+        });
       }
       callbacks.setFeedback(res.message || "短信已发送");
       onNotify?.(res.message || "短信已发送", res.mode === "direct" ? "success" : "info");

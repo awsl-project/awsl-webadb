@@ -14,6 +14,7 @@ final class CallState {
     int ringingSubId = -1;
     boolean precise;
     boolean observed;
+    boolean pendingCoarseNumber;
     String number = "";
     String callId = "";
     long at = System.currentTimeMillis();
@@ -60,12 +61,18 @@ final class CallState {
                 if (!wasPreciseRinging) ringingSubId = -1;
             }
             if (incoming != null && !incoming.isEmpty()) {
+                if (!incoming.equals(number)) {
+                    pendingCoarseNumber = true;
+                }
                 number = incoming;
             }
         } else {
-            if (!wasPreciseRinging) {
+            // Whenever coarse explicitly observes ringing end (1 -> 0 or 1 -> 2),
+            // immediately invalidate the ringing callId even if precise() is lagging.
+            if (wasCoarseRinging || !wasPreciseRinging) {
                 callId = "";
                 ringingSubId = -1;
+                pendingCoarseNumber = false;
             }
             if (value == 0 && (!observed || (foreground <= 0 && ringing <= 0 && background <= 0))) {
                 number = "";
@@ -92,13 +99,14 @@ final class CallState {
             boolean subChanged = subId > 0 && ringingSubId > 0 && subId != ringingSubId;
             if ((!wasPreciseRinging && !wasCoarseRinging) || callId.isEmpty() || subChanged) {
                 callId = UUID.randomUUID().toString();
-                if (subChanged) number = "";
+                if (subChanged && !pendingCoarseNumber) number = "";
             }
+            pendingCoarseNumber = false;
             if (subId > 0) ringingSubId = subId;
         } else {
-            // Invalidate ringing callId as soon as ringing/waiting ends, even if a foreground call stays active
             callId = "";
             ringingSubId = -1;
+            pendingCoarseNumber = false;
             if (nowIdle) {
                 number = "";
             }
