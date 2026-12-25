@@ -92,6 +92,7 @@ export function createPhoneBridgeManager(
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     let closed = false;
+    let switchingProfile = false;
     let writeChain: Promise<void> = Promise.resolve();
 
     const pending = new Map<string, PendingRpc>();
@@ -290,14 +291,40 @@ export function createPhoneBridgeManager(
         timeoutMs = 15_000,
       ): Promise<Record<string, unknown>> => {
         if (closed) return Promise.reject(new Error("电话桥接已断开"));
+        if (
+          switchingProfile &&
+          op !== "ping" &&
+          op !== "status" &&
+          op !== "history" &&
+          op !== "calls"
+        ) {
+          return Promise.reject(new Error("当前设备正在切换 eSIM，请等待切卡完成后再操作"));
+        }
         const id = crypto.randomUUID();
+        const isSwitch = op === "switch_profile";
+        if (isSwitch) switchingProfile = true;
+        const wireArgs =
+          op === "send" || op === "dial" || op === "answer"
+            ? { ...args, expiresAt: Date.now() + timeoutMs }
+            : args;
         return new Promise((resolve, reject) => {
           const timer = setTimeout(() => {
             pending.delete(id);
+            if (isSwitch) switchingProfile = false;
             reject(new Error(`电话桥接请求超时 (${op})`));
           }, timeoutMs);
-          pending.set(id, { resolve, reject, timer });
-          enqueueWrite(encodeJsonFrame({ id, op, args }));
+          pending.set(id, {
+            resolve: (data) => {
+              if (isSwitch) switchingProfile = false;
+              resolve(data);
+            },
+            reject: (err) => {
+              if (isSwitch) switchingProfile = false;
+              reject(err);
+            },
+            timer,
+          });
+          enqueueWrite(encodeJsonFrame({ id, op, args: wireArgs }));
         });
       };
 

@@ -604,6 +604,10 @@ public final class PhoneBridge implements AutoCloseable {
 
     private JSONObject handleRequest(String id, String op, JSONObject args) throws Exception {
         if (op.equals("ping")) return json("pong", true);
+        long expiresAt = args.optLong("expiresAt", 0L);
+        if (expiresAt > 0 && System.currentTimeMillis() > expiresAt) {
+            throw new IllegalStateException("请求已过期，已取消执行");
+        }
 
         if (op.equals("status")) {
             syncPreciseListeners();
@@ -769,7 +773,7 @@ public final class PhoneBridge implements AutoCloseable {
                 delivered.add(smsReceipt(deliveredAction, id, i, parts.size()));
             }
             smsManager.sendMultipartTextMessage(number, null, parts, sent, delivered);
-            return json("accepted", true, "parts", parts.size(), "subscriptionId", subId > 0 ? subId : null, "mode", "direct");
+            return json("accepted", true, "requestId", id, "parts", parts.size(), "subscriptionId", subId > 0 ? subId : null, "mode", "direct");
         }
 
         if (op.equals("dial")) {

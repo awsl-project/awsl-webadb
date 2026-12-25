@@ -85,6 +85,45 @@ interface SmsThreadItem {
   count: number;
 }
 
+interface ThreadReceiptTracker {
+  requestId: string;
+  parts: number;
+  sent: Record<number, number>; // part -> resultCode (-1 = RESULT_OK)
+  delivered: Record<number, number>; // part -> deliveryStatus (0 = OK, >=64 = failed)
+}
+
+function summarizeThreadReceipt(tracker: ThreadReceiptTracker | undefined): {
+  label: string;
+  tone: "ok" | "danger" | "accent" | "muted";
+} | null {
+  if (!tracker) return null;
+  const total = Math.max(1, tracker.parts);
+  const sentCodes = Object.values(tracker.sent);
+  const deliveredStatuses = Object.values(tracker.delivered);
+
+  if (sentCodes.some((code) => code !== -1)) {
+    return { label: "发送失败", tone: "danger" };
+  }
+  if (deliveredStatuses.some((status) => status >= 64)) {
+    return { label: "送达失败", tone: "danger" };
+  }
+  const deliveredOk = deliveredStatuses.filter((status) => status === 0).length;
+  if (deliveredOk >= total) {
+    return { label: "已送达", tone: "ok" };
+  }
+  const sentOk = sentCodes.filter((code) => code === -1).length;
+  if (sentOk >= total) {
+    return {
+      label: deliveredStatuses.length > 0 ? "等待送达" : "已发送",
+      tone: "ok",
+    };
+  }
+  if (sentOk > 0) {
+    return { label: `发送中 (${sentOk}/${total})`, tone: "accent" };
+  }
+  return { label: "等待回执…", tone: "muted" };
+}
+
 interface PhoneAlert {
   id: string;
   kind: "call" | "sms";
@@ -356,7 +395,11 @@ export function PhoneLinkPanel({
   const replyConfirm = Boolean(replyConfirmKey && replyConfirmKey === currentReplySig);
   const currentComposeSig = `${normalizePhoneNumber(composeNumber)}|${composeSubId ?? ""}|${composeBody}`;
   const composeConfirm = Boolean(composeConfirmKey && composeConfirmKey === currentComposeSig);
-  const [latestReceipt, setLatestReceipt] = useState<SmsReceiptItem | null>(null);
+  const [receiptsByThread, setReceiptsByThread] = useState<
+    Record<string, ThreadReceiptTracker>
+  >({});
+  const replyThreadInitRef = useRef<string | null>(null);
+  const latestCallRef = useRef<PhoneCallState | null>(null);
   const [copiedKey, setCopiedKey] = useState("");
   const threadEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -372,7 +415,19 @@ export function PhoneLinkPanel({
   const [alert, setAlert] = useState<PhoneAlert | null>(null);
   const lastSmsIdRef = useRef<number>(0);
   const lastCallStateRef = useRef<string>("idle");
-  const confirmTimerRef = useRef<number | null>(null);
+  const lastCallSigRef = useRef<string>("");
+  const confirmTimersRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    latestCallRef.current = status?.call ?? null;
+    const c = status?.call;
+    const sig = c ? `${c.state}|${c.number}|${c.at}` : "";
+    if (lastCallSigRef.current && sig !== lastCallSigRef.current) {
+      // Invalidate any pending dial/answer waiting for mic permission when call state/instance changes
+      opTokenRef.current += 1;
+    }
+    lastCallSigRef.current = sig;
+  }, [status?.call]);
 
   useEffect(() => {
     setSimAliases(readSimAliases(deviceKey));
@@ -733,8 +788,33 @@ export function PhoneLinkPanel({
 
         if (ev === "sms_status") {
           const receipt = data as unknown as SmsReceiptItem;
-          setLatestReceipt(receipt);
-          if (receipt.phase === "sent") {
+          setReceiptsByThread((prev) => {
+            let changed = false;
+            const next: Record<string, ThreadReceiptTracker> = { ...prev };
+            for (const [threadKey, tracker] of Object.entries(prev)) {
+              if (tracker.requestId !== receipt.id) continue;
+              changed = true;
+              const updated: ThreadReceiptTracker = {
+                ...tracker,
+                parts: Math.max(tracker.parts, receipt.parts || 1),
+                sent: { ...tracker.sent },
+                delivered: { ...tracker.delivered },
+              };
+              if (receipt.phase === "sent") {
+                updated.sent[receipt.part] = receipt.resultCode;
+              } else if (receipt.phase === "delivered") {
+                updated.delivered[receipt.part] =
+                  typeof receipt.deliveryStatus === "number"
+                    ? receipt.deliveryStatus
+                    : receipt.resultCode === -1
+                      ? 0
+                      : 64;
+              }
+              next[threadKey] = updated;
+            }
+            return changed ? next : prev;
+          });
+          if (receipt.phase === "sent" && receipt.resultCode === -1) {
             void loadSms({ silent: true, mergeOnly: true });
           }
           return;
@@ -839,14 +919,21 @@ export function PhoneLinkPanel({
 
   useEffect(
     () => () => {
-      if (confirmTimerRef.current) window.clearTimeout(confirmTimerRef.current);
+      for (const timerId of Object.values(confirmTimersRef.current)) {
+        window.clearTimeout(timerId);
+      }
+      confirmTimersRef.current = {};
     },
     [],
   );
 
-  const scheduleConfirmReset = (reset: () => void) => {
-    if (confirmTimerRef.current) window.clearTimeout(confirmTimerRef.current);
-    confirmTimerRef.current = window.setTimeout(reset, 4000);
+  const scheduleConfirmReset = (slot: "dial" | "reply" | "compose" | "switch", reset: () => void) => {
+    const existing = confirmTimersRef.current[slot];
+    if (existing) window.clearTimeout(existing);
+    confirmTimersRef.current[slot] = window.setTimeout(() => {
+      delete confirmTimersRef.current[slot];
+      reset();
+    }, 4000);
   };
 
   // Call state & live call duration timer
@@ -882,7 +969,7 @@ export function PhoneLinkPanel({
     if (!isValidDialNumber(dialNumber) || dialBusy) return;
     if (!dialConfirm) {
       setDialConfirm(true);
-      scheduleConfirmReset(() => setDialConfirm(false));
+      scheduleConfirmReset("dial", () => setDialConfirm(false));
       return;
     }
     const opToken = opTokenRef.current;
@@ -933,7 +1020,13 @@ export function PhoneLinkPanel({
   };
 
   const handleCallAction = async (action: "answer" | "hangup") => {
+    if (action === "hangup") {
+      // Immediately invalidate any pending dial/answer waiting on mic authorization
+      opTokenRef.current += 1;
+    }
     const opToken = opTokenRef.current;
+    const targetRingNumber = call.number;
+    const targetRingAt = call.at;
     setDialBusy(true);
     setDialFeedback("");
     try {
@@ -951,6 +1044,19 @@ export function PhoneLinkPanel({
       if (!mountedRef.current || opTokenRef.current !== opToken) {
         if (action === "answer") stopCallAudio();
         return;
+      }
+      if (action === "answer") {
+        const cur = latestCallRef.current;
+        if (
+          !cur ||
+          cur.state !== "ringing" ||
+          cur.number !== targetRingNumber ||
+          cur.at !== targetRingAt
+        ) {
+          stopCallAudio();
+          setDialFeedback("原来电已结束，已取消接听");
+          return;
+        }
       }
       await apiRequest(`/api/device/phone/call/${action}`, {
         method: "POST",
@@ -1057,19 +1163,39 @@ export function PhoneLinkPanel({
   const activeThreadHasAddress = Boolean(activeThread && !activeThread.startsWith("#"));
 
   useEffect(() => {
-    if (!activeThread) return;
-    const latest = threadMessages[threadMessages.length - 1];
-    if (latest && latest.subscriptionId > 0 && activeSims.some((s) => s.id === latest.subscriptionId)) {
-      setReplySubId(latest.subscriptionId);
-    } else if (activeSims.length > 0) {
-      setReplySubId(
-        activeSims.find((s) => s.id === status?.defaultSmsSubId)?.id ?? activeSims[0]!.id,
-      );
+    if (!activeThread) {
+      replyThreadInitRef.current = null;
+      return;
     }
+    const threadChanged = replyThreadInitRef.current !== activeThread;
+    const currentStillValid =
+      replySubId !== null && activeSims.some((s) => s.id === replySubId);
+    if (threadChanged || !currentStillValid) {
+      replyThreadInitRef.current = activeThread;
+      const latest = threadMessages[threadMessages.length - 1];
+      if (
+        latest &&
+        latest.subscriptionId > 0 &&
+        activeSims.some((s) => s.id === latest.subscriptionId)
+      ) {
+        setReplySubId(latest.subscriptionId);
+      } else if (activeSims.length > 0) {
+        setReplySubId(
+          activeSims.find((s) => s.id === status?.defaultSmsSubId)?.id ??
+            activeSims[0]!.id,
+        );
+      } else {
+        setReplySubId(null);
+      }
+    }
+  }, [activeThread, activeSims, replySubId, status?.defaultSmsSubId, threadMessages]);
+
+  useEffect(() => {
+    if (!activeThread) return;
     window.setTimeout(() => {
       threadEndRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
     }, 30);
-  }, [activeThread, threadMessages.length, activeSims, status?.defaultSmsSubId]);
+  }, [activeThread, threadMessages.length]);
 
   const handleCopyCode = async (key: string, code: string) => {
     const ok = await copyText(code);
@@ -1095,19 +1221,30 @@ export function PhoneLinkPanel({
   ) => {
     callbacks.setSending(true);
     callbacks.setFeedback("");
-    setLatestReceipt(null);
+    const normalizedTarget = normalizePhoneNumber(targetNumber);
     try {
       const res = await apiRequest<SmsSendResult>("/api/device/phone/sms/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           transportId,
-          number: normalizePhoneNumber(targetNumber),
+          number: normalizedTarget,
           body: text,
           subscriptionId: subId ?? undefined,
           mode,
         }),
       });
+      if (res.requestId && normalizedTarget) {
+        setReceiptsByThread((prev) => ({
+          ...prev,
+          [normalizedTarget]: {
+            requestId: res.requestId!,
+            parts: res.parts ?? 1,
+            sent: {},
+            delivered: {},
+          },
+        }));
+      }
       callbacks.setFeedback(res.message || "短信已发送");
       onNotify?.(res.message || "短信已发送", res.mode === "direct" ? "success" : "info");
       callbacks.onSuccess();
@@ -1126,7 +1263,7 @@ export function PhoneLinkPanel({
     if (mode === "auto" && !replyConfirm) {
       const sig = currentReplySig;
       setReplyConfirmKey(sig);
-      scheduleConfirmReset(() => setReplyConfirmKey((curr) => (curr === sig ? "" : curr)));
+      scheduleConfirmReset("reply", () => setReplyConfirmKey((curr) => (curr === sig ? "" : curr)));
       return;
     }
     const targetThread = activeThread;
@@ -1148,7 +1285,7 @@ export function PhoneLinkPanel({
     if (mode === "auto" && !composeConfirm) {
       const sig = currentComposeSig;
       setComposeConfirmKey(sig);
-      scheduleConfirmReset(() => setComposeConfirmKey((curr) => (curr === sig ? "" : curr)));
+      scheduleConfirmReset("compose", () => setComposeConfirmKey((curr) => (curr === sig ? "" : curr)));
       return;
     }
     setComposeConfirmKey("");
@@ -1212,7 +1349,7 @@ export function PhoneLinkPanel({
     if (switchingIccid) return;
     if (switchConfirmIccid !== iccid) {
       setSwitchConfirmIccid(iccid);
-      scheduleConfirmReset(() => setSwitchConfirmIccid(""));
+      scheduleConfirmReset("switch", () => setSwitchConfirmIccid(""));
       return;
     }
     setSwitchConfirmIccid("");
@@ -1667,23 +1804,38 @@ export function PhoneLinkPanel({
                   ))}
                 </div>
               )}
-              {(replyFeedback || latestReceipt) && (
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  {replyFeedback && (
-                    <span className="pl-muted" role="status" style={{ fontSize: 12 }}>
-                      {replyFeedback}
-                    </span>
-                  )}
-                  {latestReceipt && (
-                    <span
-                      className={`pl-pill ${latestReceipt.resultCode === -1 ? "pl-pill--ok" : "pl-pill--warn"}`}
-                    >
-                      {latestReceipt.phase === "delivered" ? "已送达" : "已发送"}
-                      {latestReceipt.parts > 1 ? ` (${latestReceipt.part + 1}/${latestReceipt.parts})` : ""}
-                    </span>
-                  )}
-                </div>
-              )}
+              {(() => {
+                const receiptSummary = activeThreadHasAddress
+                  ? summarizeThreadReceipt(
+                      receiptsByThread[normalizePhoneNumber(activeThread!)],
+                    )
+                  : null;
+                if (!replyFeedback && !receiptSummary) return null;
+                return (
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    {replyFeedback && (
+                      <span className="pl-muted" role="status" style={{ fontSize: 12 }}>
+                        {replyFeedback}
+                      </span>
+                    )}
+                    {receiptSummary && (
+                      <span
+                        className={`pl-pill ${
+                          receiptSummary.tone === "ok"
+                            ? "pl-pill--ok"
+                            : receiptSummary.tone === "danger"
+                              ? "pl-pill--danger"
+                              : receiptSummary.tone === "accent"
+                                ? "pl-pill--accent"
+                                : ""
+                        }`}
+                      >
+                        {receiptSummary.label}
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
               <div className="pl-reply-row">
                 <textarea
                   className="pl-textarea"

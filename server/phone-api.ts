@@ -321,6 +321,8 @@ export function installPhoneApi(
               subscriptionId:
                 typeof raw.subscriptionId === "number" ? raw.subscriptionId : null,
               parts: typeof raw.parts === "number" ? raw.parts : 1,
+              requestId:
+                typeof raw.requestId === "string" ? raw.requestId : undefined,
               message: "已通过 SmsManager 提交发送",
             } satisfies SmsSendResult);
             return;

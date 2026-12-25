@@ -75,20 +75,15 @@ final class StkProfileSwitcher {
         return DANGEROUS_EN_PATTERN.matcher(lower).find();
     }
 
-    static boolean isRelatedSwitchConfirmation(String dialogText, String cleanTarget) {
+    static boolean isRelatedSwitchConfirmation(String dialogText) {
         if (dialogText == null || dialogText.trim().isEmpty()) return false;
         if (containsDangerousKeyword(dialogText)) return false;
         String lower = dialogText.toLowerCase(Locale.ROOT);
         for (String kw : UNRELATED_DIALOG_KEYWORDS) {
             if (lower.contains(kw)) return false;
         }
-        if (lower.contains("option done") && (lower.contains("enable") || lower.contains("启用"))) {
-            return true;
-        }
-        if (cleanTarget != null && !cleanTarget.isEmpty() && lower.contains(cleanTarget.toLowerCase(Locale.ROOT))) {
-            return true;
-        }
-        return false;
+        // Only match explicit BeeSIM enable-completion dialog ("启用Enable" + "Option Done!")
+        return lower.contains("option done") && (lower.contains("enable") || lower.contains("启用"));
     }
 
     static String switchProfile(
@@ -181,13 +176,14 @@ final class StkProfileSwitcher {
                     }
 
                     if ("com.android.stk".equals(pkg)) {
+                        if (containsDangerousKeyword(allText)) {
+                            throw new IllegalStateException("检测到危险 STK 界面/弹窗（" + lastScreen + "），已安全中止");
+                        }
                         if (allText.toLowerCase(Locale.ROOT).contains("failed")) {
-                            AccessibilityNodeInfo okBtn = findAnyExactSafeNode(root, new String[]{"确定", "确认", "OK", "取消"});
-                            if (okBtn != null) clickSafe(okBtn);
-                            throw new IllegalStateException("BeeSIM STK 返回失败（failed），请重试或检查卡槽状态");
+                            throw new IllegalStateException("BeeSIM STK 返回失败（failed），已安全中止");
                         }
 
-                        if (isRelatedSwitchConfirmation(allText, cleanTarget)) {
+                        if (targetSelected && enableClicked && isRelatedSwitchConfirmation(allText)) {
                             AccessibilityNodeInfo okBtn = findAnyExactSafeNode(root, new String[]{"确定", "确认", "OK"});
                             if (okBtn != null && clickSafe(okBtn)) {
                                 enabledTriggered = true;
