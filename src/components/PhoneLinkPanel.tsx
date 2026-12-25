@@ -391,8 +391,12 @@ export function PhoneLinkPanel({
     audioSendEnabledRef.current = false;
     observedPreRingStateRef.current = "unknown";
     pendingWaitingAudioRef.current = null;
-    setDialBusy(false);
+    setCallAction(null);
     setStatus(null);
+    setSelectedSubId(null);
+    setComposeSubId(null);
+    setReplySubId(null);
+    replyThreadInitRef.current = null;
     setStatusLoading(false);
     setStatusError("");
     setCallSnapshotSource("stale");
@@ -460,7 +464,8 @@ export function PhoneLinkPanel({
   const [dialNumber, setDialNumber] = useState("");
   const [selectedSubId, setSelectedSubId] = useState<number | null>(null);
   const [dialConfirm, setDialConfirm] = useState(false);
-  const [dialBusy, setDialBusy] = useState(false);
+  const [callAction, setCallAction] = useState<"dial" | "answer" | "hangup" | null>(null);
+  const dialBusy = callAction !== null;
   const [dialFeedback, setDialFeedback] = useState("");
   const [callElapsedSec, setCallElapsedSec] = useState(0);
   const callActiveSinceRef = useRef<number | null>(null);
@@ -738,7 +743,13 @@ export function PhoneLinkPanel({
   }, []);
 
   const sims = useMemo(() => status?.sims ?? [], [status?.sims]);
-  const activeSims = useMemo(() => sims.filter((s) => s.active), [sims]);
+  const activeSims = useMemo(
+    () => status?.simsUnavailable ? [] : sims.filter((s) => s.active && s.id > 0),
+    [sims, status?.simsUnavailable],
+  );
+  const dialSim = activeSims.find((s) => s.id === selectedSubId);
+  const canCompose = activeSims.some((s) => s.id === composeSubId);
+  const canReply = activeSims.some((s) => s.id === replySubId);
 
   const simDisplayLabel = useCallback(
     (sim: SimCardInfo) => {
@@ -767,24 +778,14 @@ export function PhoneLinkPanel({
     [sims, simDisplayLabel],
   );
 
-  // Keep selected SIM synced to active SIMs
+  const onlySimId = activeSims.length === 1 ? activeSims[0]!.id : null;
+  const voiceDefault = activeSims.find((s) => s.id === status?.defaultVoiceSubId)?.id ?? onlySimId;
+  const smsDefault = activeSims.find((s) => s.id === status?.defaultSmsSubId)?.id ?? onlySimId;
+
   useEffect(() => {
-    if (!activeSims.length) {
-      setSelectedSubId(null);
-      setComposeSubId(null);
-      return;
-    }
-    if (selectedSubId === null || !activeSims.some((s) => s.id === selectedSubId)) {
-      const preferred =
-        activeSims.find((s) => s.id === status?.defaultVoiceSubId) ?? activeSims[0]!;
-      setSelectedSubId(preferred.id);
-    }
-    if (composeSubId === null || !activeSims.some((s) => s.id === composeSubId)) {
-      const preferred =
-        activeSims.find((s) => s.id === status?.defaultSmsSubId) ?? activeSims[0]!;
-      setComposeSubId(preferred.id);
-    }
-  }, [activeSims, selectedSubId, composeSubId, status?.defaultVoiceSubId, status?.defaultSmsSubId]);
+    if (selectedSubId === null) setSelectedSubId(voiceDefault);
+    if (composeSubId === null) setComposeSubId(smsDefault);
+  }, [selectedSubId, composeSubId, voiceDefault, smsDefault]);
 
   const syncIncomingCallAlert = useCallback(
     (nextCall: PhoneCallState, isLive: boolean) => {
@@ -955,19 +956,20 @@ export function PhoneLinkPanel({
       const reqEpoch = ++statusEpochRef.current;
       const loadId = !silent ? ++statusLoadIdRef.current : 0;
       if (!silent) setStatusLoading(true);
-      setStatusError("");
       try {
         const params = new URLSearchParams({ transportId });
         const next = await apiRequest<PhoneStatus>(
           `/api/device/phone/status?${params.toString()}`,
         );
         if (!mountedRef.current || statusEpochRef.current !== reqEpoch) return;
+        setStatusError("");
         setStatus(next);
         setCallSnapshotSource(next.bridgeMode === "live" ? "live" : "adb");
         syncIncomingCallAlert(next.call, next.bridgeMode === "live");
       } catch (error) {
         if (mountedRef.current && statusEpochRef.current === reqEpoch) {
           setStatusError(formatError(error));
+          setStatus((prev) => prev && { ...prev, simsUnavailable: true });
           // Invalidate stale ADB snapshot on status query failure so user cannot answer an outdated ring
           setCallSnapshotSource((prev) => (prev === "adb" ? "stale" : prev));
         }
@@ -1153,6 +1155,7 @@ export function PhoneLinkPanel({
       if (msg.t === "status" && msg.data) {
         statusEpochRef.current += 1;
         const next = msg.data as PhoneStatus;
+        setStatusError("");
         setStatus(next);
         setCallSnapshotSource("live");
         syncIncomingCallAlert(next.call, true);
@@ -1346,7 +1349,13 @@ export function PhoneLinkPanel({
   // Clear two-tap confirmation timers
   useEffect(() => {
     setDialConfirm(false);
-  }, [dialNumber, selectedSubId]);
+    if (callAction === "dial" && !dialSim) opTokenRef.current += 1;
+  }, [dialNumber, dialSim?.id, callAction]);
+
+  useEffect(() => {
+    if (!canCompose) setComposeConfirmKey("");
+    if (!canReply) setReplyConfirmKey("");
+  }, [canCompose, canReply]);
 
   useEffect(
     () => () => {
@@ -1403,7 +1412,7 @@ export function PhoneLinkPanel({
   }, [isCallAnswered]);
 
   const handleDial = async () => {
-    if (!isValidDialNumber(dialNumber) || dialBusy) return;
+    if (!dialSim || !isValidDialNumber(dialNumber) || dialBusy) return;
     if (!dialConfirm) {
       setDialConfirm(true);
       scheduleConfirmReset("dial", () => setDialConfirm(false));
@@ -1412,9 +1421,10 @@ export function PhoneLinkPanel({
     const opToken = opTokenRef.current;
     const busyId = ++busyOpIdRef.current;
     setDialConfirm(false);
-    setDialBusy(true);
+    setCallAction("dial");
     setDialFeedback("");
     let preparedAudio: { engine: PhoneAudioEngine; ws: WebSocket } | null = null;
+    const cancelDialAudio = () => cancelPreparedAudio(preparedAudio?.engine ?? null);
     try {
       if (bridgeState === "live" && audioPhase === "idle") {
         setDialFeedback("正在建立双向语音通道…");
@@ -1427,22 +1437,21 @@ export function PhoneLinkPanel({
         }
       }
       if (!mountedRef.current || opTokenRef.current !== opToken) {
-        cancelPreparedAudio(preparedAudio?.engine ?? null);
+        cancelDialAudio();
         return;
       }
-      const selectedSim = activeSims.find((s) => s.id === selectedSubId);
       await apiRequest("/api/device/phone/call/dial", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           transportId,
           number: normalizePhoneNumber(dialNumber),
-          subscriptionId: selectedSim?.id,
-          slot: selectedSim?.slot,
+          subscriptionId: dialSim.id,
+          slot: dialSim.slot,
         }),
       });
       if (!mountedRef.current || busyOpIdRef.current !== busyId) {
-        cancelPreparedAudio(preparedAudio?.engine ?? null);
+        cancelDialAudio();
         return;
       }
       if (preparedAudio) {
@@ -1454,13 +1463,13 @@ export function PhoneLinkPanel({
         if (mountedRef.current) void loadStatus(true);
       }, 700);
     } catch (error) {
-      cancelPreparedAudio(preparedAudio?.engine ?? null);
+      cancelDialAudio();
       if (!mountedRef.current || busyOpIdRef.current !== busyId) return;
       const msg = formatError(error);
       setDialFeedback(msg);
       onNotify?.(msg, "error");
     } finally {
-      if (mountedRef.current && busyOpIdRef.current === busyId) setDialBusy(false);
+      if (mountedRef.current && busyOpIdRef.current === busyId) setCallAction(null);
     }
   };
 
@@ -1494,7 +1503,7 @@ export function PhoneLinkPanel({
       setDialFeedback("来电状态同步中，暂无法接听");
       return;
     }
-    setDialBusy(true);
+    setCallAction(action);
     setDialFeedback("");
     let preparedAudio: { engine: PhoneAudioEngine; ws: WebSocket } | null = null;
     let pendingWaitingEntry: {
@@ -1616,7 +1625,7 @@ export function PhoneLinkPanel({
       onNotify?.(msg, "error");
       if (action === "hangup") void loadStatus(true);
     } finally {
-      if (mountedRef.current && busyOpIdRef.current === busyId) setDialBusy(false);
+      if (mountedRef.current && busyOpIdRef.current === busyId) setCallAction(null);
     }
   };
 
@@ -1705,28 +1714,12 @@ export function PhoneLinkPanel({
       replyThreadInitRef.current = null;
       return;
     }
-    const threadChanged = replyThreadInitRef.current !== activeThread;
-    const currentStillValid =
-      replySubId !== null && activeSims.some((s) => s.id === replySubId);
-    if (threadChanged || !currentStillValid) {
-      replyThreadInitRef.current = activeThread;
-      const latest = threadMessages[threadMessages.length - 1];
-      if (
-        latest &&
-        latest.subscriptionId > 0 &&
-        activeSims.some((s) => s.id === latest.subscriptionId)
-      ) {
-        setReplySubId(latest.subscriptionId);
-      } else if (activeSims.length > 0) {
-        setReplySubId(
-          activeSims.find((s) => s.id === status?.defaultSmsSubId)?.id ??
-            activeSims[0]!.id,
-        );
-      } else {
-        setReplySubId(null);
-      }
-    }
-  }, [activeThread, activeSims, replySubId, status?.defaultSmsSubId, threadMessages]);
+    if (replyThreadInitRef.current === activeThread && replySubId !== null) return;
+    replyThreadInitRef.current = activeThread;
+    const latest = threadMessages.at(-1);
+    const previousSim = activeSims.find((s) => s.id === latest?.subscriptionId);
+    setReplySubId(previousSim?.id ?? smsDefault);
+  }, [activeThread, activeSims, replySubId, smsDefault, threadMessages]);
 
   useEffect(() => {
     if (!activeThread) return;
@@ -1815,6 +1808,7 @@ export function PhoneLinkPanel({
   };
 
   const handleSendReply = async (mode: "auto" | "composer" = "auto") => {
+    if (mode === "auto" && !canReply) return;
     if (!activeThread || !activeThreadHasAddress || !replyBody.trim() || replySending) return;
     if (mode === "auto" && !replyConfirm) {
       const sig = currentReplySig;
@@ -1825,7 +1819,7 @@ export function PhoneLinkPanel({
     const targetThread = activeThread;
     const submittedDraftVersion = replyDraftVersionsRef.current[targetThread] ?? 0;
     setReplyConfirmKey("");
-    await sendSms(targetThread, replyBody, replySubId, mode, {
+    await sendSms(targetThread, replyBody, canReply ? replySubId : null, mode, {
       setSending: setReplySending,
       setFeedback: setReplyFeedback,
       onSuccess: () => {
@@ -1842,6 +1836,7 @@ export function PhoneLinkPanel({
   };
 
   const handleSendCompose = async (mode: "auto" | "composer" = "auto") => {
+    if (mode === "auto" && !canCompose) return;
     if (!isValidSmsNumber(composeNumber) || !composeBody.trim() || composeSending) return;
     if (mode === "auto" && !composeConfirm) {
       const sig = currentComposeSig;
@@ -1852,7 +1847,7 @@ export function PhoneLinkPanel({
     const submittedDraftVersion = composeDraftVersionRef.current;
     const submittedTarget = normalizePhoneNumber(composeNumber);
     setComposeConfirmKey("");
-    await sendSms(composeNumber, composeBody, composeSubId, mode, {
+    await sendSms(composeNumber, composeBody, canCompose ? composeSubId : null, mode, {
       setSending: setComposeSending,
       setFeedback: setComposeFeedback,
       onSuccess: () => {
@@ -1951,7 +1946,7 @@ export function PhoneLinkPanel({
       setSwitchMessage(msg);
       onNotify?.(msg, res.matched ? "success" : "info");
       if (res.sims?.length) {
-        setStatus((prev) => (prev ? { ...prev, sims: res.sims, updatedAt: Date.now() } : prev));
+        setStatus((prev) => (prev ? { ...prev, sims: res.sims, simsUnavailable: false, updatedAt: Date.now() } : prev));
       } else {
         void loadStatus(true);
       }
@@ -1972,6 +1967,9 @@ export function PhoneLinkPanel({
       />
     );
   }
+
+  const needsSim = (tab === "dialer" && !dialSim) ||
+    (tab === "sms" && (composeOpen ? !canCompose : activeThreadHasAddress && !canReply));
 
   return (
     <div className="pl-root">
@@ -2041,6 +2039,13 @@ export function PhoneLinkPanel({
         </button>
       )}
 
+      {status && needsSim && (
+        <p className="pl-muted px-3 py-1" role="status">
+          {status.simsUnavailable
+            ? "暂时无法读取 SIM 卡，请在状态页刷新"
+            : activeSims.length ? "请选择可用的 SIM 卡" : "暂无可用的 SIM 卡"}
+        </p>
+      )}
       <div className="pl-main">
         {/* TAB 1: DIALER */}
         {tab === "dialer" && (
@@ -2090,6 +2095,7 @@ export function PhoneLinkPanel({
                         key={sim.id}
                         type="button"
                         role="radio"
+                        disabled={dialBusy}
                         aria-checked={selected}
                         className={`pl-sim-chip ${selected ? "pl-sim-chip--selected" : ""}`}
                         onClick={() => setSelectedSubId(sim.id)}
@@ -2275,7 +2281,7 @@ export function PhoneLinkPanel({
                 <button
                   type="button"
                   className={`pl-btn pl-dial-cta__btn ${dialConfirm ? "pl-btn--pending" : "pl-btn--ok"}`}
-                  disabled={dialBusy || !isValidDialNumber(dialNumber) || inCall}
+                  disabled={!dialSim || dialBusy || !isValidDialNumber(dialNumber) || inCall}
                   onClick={() => void handleDial()}
                 >
                   <Phone size={18} />
@@ -2389,7 +2395,7 @@ export function PhoneLinkPanel({
 
             {activeThreadHasAddress && (
               <div className="pl-reply-bar">
-              {activeSims.length > 1 && (
+              {activeSims.length > 0 && (
                 <div className="pl-chip-strip">
                   {activeSims.map((sim) => (
                     <button
@@ -2449,7 +2455,7 @@ export function PhoneLinkPanel({
                 <button
                   type="button"
                   className={`pl-btn ${replyConfirm ? "pl-btn--pending" : ""}`}
-                  disabled={replySending || !replyBody.trim()}
+                  disabled={!canReply || replySending || !replyBody.trim()}
                   onClick={() => void handleSendReply("auto")}
                   title={replyConfirm ? "再次点击确认发送" : "发送短信"}
                 >
@@ -2549,7 +2555,7 @@ export function PhoneLinkPanel({
                   className={`pl-btn ${composeConfirm ? "pl-btn--pending" : ""}`}
                   style={{ flex: 1 }}
                   disabled={
-                    composeSending || !isValidSmsNumber(composeNumber) || !composeBody.trim()
+                    !canCompose || composeSending || !isValidSmsNumber(composeNumber) || !composeBody.trim()
                   }
                   onClick={() => void handleSendCompose("auto")}
                 >
@@ -3116,7 +3122,9 @@ export function PhoneLinkPanel({
                   </div>
                 )}
 
-                {sims.length === 0 ? (
+                {status?.simsUnavailable ? (
+                  <p className="pl-muted">暂时无法读取 SIM 卡，请刷新后重试</p>
+                ) : sims.length === 0 ? (
                   <p className="pl-muted">未检测到 SIM 卡订阅信息</p>
                 ) : (
                   sims.map((sim) => {

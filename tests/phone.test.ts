@@ -140,6 +140,17 @@ Active sub info list:
     expect(sims[1]!.slot).toBe(1);
   });
 
+  test("parseSubscriptions reads bracketed Android subscriptions without mixing slots", () => {
+    const { sims } = parseSubscriptions(
+      "[SubscriptionInfoInternal: id=2 iccId=[hidden] simSlotIndex=1 displayName=SIM B] " +
+      "[SubscriptionInfo: id=3 displayName=Old simSlotIndex=-1]",
+    );
+    expect(sims.map(s => [s.id, s.slot, s.displayName, s.active])).toEqual([
+      [2, 1, "SIM B", true],
+      [3, -1, "Old", false],
+    ]);
+  });
+
   test("parseServiceCallParcelOk distinguishes success from binder errors", () => {
     expect(parseServiceCallParcelOk("Result: Parcel(00000000    '....')").ok).toBe(true);
     expect(

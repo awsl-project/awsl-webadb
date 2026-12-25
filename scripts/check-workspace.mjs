@@ -39,6 +39,32 @@ export async function checkWorkspace(url) {
       assert.equal(await tiles.count(), 16);
       assert.deepEqual(await tiles.locator(".phone-app-label").allTextContents().then(names => names.slice(0, 7)),
         ["设备连接", "手机镜像", "文件管理", "设备控制", "推流", "电话短信", "WebADB 设置"]);
+      if (width === 1360) {
+        const sims = [1, 2].map(id => ({ id, slot: id - 1, active: true, displayName: "SIM " + id }));
+        const status = { transportId: "1", serial: "demo", call: { state: "idle" }, sims, defaultSmsSubId: 1 };
+        let phone;
+        await page.routeWebSocket("**/ws/phone?*", ws => {
+          phone = ws;
+          ws.send(JSON.stringify({ t: "bridge", connected: true }));
+          ws.send(JSON.stringify({ t: "status", data: status }));
+        });
+        await page.route("**/api/device/phone/**", route =>
+          route.fulfill({ json: { ...status, messages: [], calls: [] } }));
+        await click("打开电话短信");
+        await page.locator("nav").getByText("短信", { exact: true }).click();
+        await click("写新短信");
+        await page.locator("#pl-compose-number").fill("2025550142");
+        await page.locator("#pl-compose-body").fill("test");
+        await click("SIM 2");
+        await click("发送短信");
+        phone.send(JSON.stringify({ t: "status", data: { ...status, sims: [], simsUnavailable: true } }));
+        await page.getByText(/暂时无法读取 SIM 卡/).waitFor();
+        assert(await page.getByRole("button", { name: "发送短信", exact: true }).isDisabled());
+        phone.send(JSON.stringify({ t: "status", data: status }));
+        await page.locator(".pl-sim-chip--selected").filter({ hasText: "SIM 2" }).waitFor();
+        await page.reload();
+        await tiles.nth(15).waitFor();
+      }
       const trigger = page.locator(".phone-dock button");
       assert.equal(await trigger.count(), 1);
       assert.equal(await trigger.innerText(), "");

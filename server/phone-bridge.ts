@@ -578,6 +578,7 @@ export function formatBridgeStatus(
         (rawCall.imsDisconnectCause as PhoneStatus["call"]["imsDisconnectCause"]) ?? null,
     },
     sims,
+    simsUnavailable: !Array.isArray(raw.sims),
     defaultVoiceSubId:
       typeof raw.defaultVoiceSubId === "number" ? raw.defaultVoiceSubId : null,
     defaultSmsSubId:
