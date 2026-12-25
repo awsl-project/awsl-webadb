@@ -1043,7 +1043,7 @@ export function PhoneLinkPanel({
         body: JSON.stringify({
           transportId,
           number: normalizePhoneNumber(targetNumber),
-          body: text.trim(),
+          body: text,
           subscriptionId: subId ?? undefined,
           mode,
         }),
