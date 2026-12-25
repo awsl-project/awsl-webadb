@@ -215,15 +215,14 @@ export function HyperConnectScreenWindow({
       const buf = new Uint8Array(event.data as ArrayBuffer);
       if (buf.length < 8 || buf[0] !== 0x02) return;
       const adts = buf.subarray(1);
-      // Strip 7-byte ADTS header to feed raw AAC frame
+      // Preserve ADTS framing because AudioDecoder is configured without an AudioSpecificConfig description.
       if (adts.length <= 7) return;
-      const payload = adts.subarray(7);
       try {
         decoder.decode(
           new EncodedAudioChunk({
             type: "key",
             timestamp: ts,
-            data: payload,
+            data: adts,
           }),
         );
         ts += 21333;

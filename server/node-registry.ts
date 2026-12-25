@@ -728,6 +728,7 @@ export function createNodeRegistry(options: {
   async function proxyHyperConnectMediaWebSocket(
     nodeId: string,
     streamId: string,
+    search: string,
     clientWs: WebSocket,
   ) {
     const node = await getRemoteNode(nodeId);
@@ -740,7 +741,7 @@ export function createNodeRegistry(options: {
     const upstreamUrl = toUpstreamWsUrl(
       node.url,
       `/ws/hyperconnect/media/${encodeURIComponent(streamId)}`,
-      "",
+      search,
     );
     const upstreamWs = new WebSocket(upstreamUrl, {
       headers: buildUpstreamHeaders(node),

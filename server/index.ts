@@ -1096,9 +1096,15 @@ server.on("upgrade", (request, socket, head) => {
   );
   if (hcMediaMatch) {
     const streamId = hcMediaMatch[1]!;
+    const rawOwner = String(
+      request.headers["x-webadb-owner"] ?? url.searchParams.get("owner") ?? "",
+    ).trim();
+    const owner = /^[a-zA-Z0-9_-]{1,64}$/.test(rawOwner) ? rawOwner : "default";
     hyperConnectMediaWs.handleUpgrade(request, socket, head, (clientWs) => {
       void hyperConnectBridge
-        .openWebSocket(`/ws/media/${encodeURIComponent(streamId)}`)
+        .openWebSocket(
+          `/ws/media/${encodeURIComponent(streamId)}?owner=${encodeURIComponent(owner)}`,
+        )
         .then((upstreamWs) => {
           if (clientWs.readyState !== clientWs.OPEN) {
             upstreamWs.close();
@@ -1146,10 +1152,15 @@ server.on("upgrade", (request, socket, head) => {
       return;
     }
     const streamId = remoteHcMediaMatch[2]!;
+    const rawOwner = String(
+      request.headers["x-webadb-owner"] ?? url.searchParams.get("owner") ?? "",
+    ).trim();
+    const owner = /^[a-zA-Z0-9_-]{1,64}$/.test(rawOwner) ? rawOwner : "default";
     hyperConnectMediaWs.handleUpgrade(request, socket, head, (webSocket) => {
       void nodeRegistry.proxyHyperConnectMediaWebSocket(
         nodeId,
         streamId,
+        `?owner=${encodeURIComponent(owner)}`,
         webSocket,
       );
     });
