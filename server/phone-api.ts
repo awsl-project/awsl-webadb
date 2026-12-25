@@ -222,10 +222,8 @@ export function installPhoneApi(
         }
         const page = messages.slice(0, limit);
         const nextId =
-          numberFilter || queryFilter || subFilter !== null
-            ? messages.length > limit && page.length > 0
-              ? page[page.length - 1]!.id
-              : 0
+          messages.length > limit && page.length > 0
+            ? page[page.length - 1]!.id
             : Number(raw.nextId ?? 0);
         res.setHeader("Cache-Control", "no-store");
         res.json({ messages: page, nextId });
@@ -495,10 +493,8 @@ export function installPhoneApi(
         }
         const page = calls.slice(0, limit);
         const nextId =
-          subFilter !== null
-            ? calls.length > limit && page.length > 0
-              ? page[page.length - 1]!.id
-              : 0
+          calls.length > limit && page.length > 0
+            ? page[page.length - 1]!.id
             : Number(raw.nextId ?? 0);
         res.setHeader("Cache-Control", "no-store");
         res.json({ calls: page, nextId });
