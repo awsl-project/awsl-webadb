@@ -660,8 +660,9 @@ export function createNodeRegistry(options: {
     });
   }
 
-  async function proxyMicrophoneWebSocket(
+  async function proxyUpstreamWebSocket(
     nodeId: string,
+    pathname: string,
     search: string,
     clientWs: WebSocket,
   ) {
@@ -671,7 +672,7 @@ export function createNodeRegistry(options: {
       return;
     }
 
-    const upstreamUrl = toUpstreamWsUrl(node.url, "/ws/microphone", search);
+    const upstreamUrl = toUpstreamWsUrl(node.url, pathname, search);
     const upstreamWs = new WebSocket(upstreamUrl, {
       headers: buildUpstreamHeaders(node),
       perMessageDeflate: false,
@@ -706,7 +707,11 @@ export function createNodeRegistry(options: {
     });
     clientWs.on("message", (data, isBinary) => {
       if (upstreamWs.readyState !== WebSocket.OPEN) return;
-      if (upstreamWs.bufferedAmount > MAX_WS_BUFFERED_BYTES) return;
+      if (isBinary && upstreamWs.bufferedAmount > MAX_WS_BUFFERED_BYTES) return;
+      if (!isBinary && upstreamWs.bufferedAmount > MAX_WS_BUFFERED_BYTES * 2) {
+        closeBoth(1011, "Upstream backpressure exceeded");
+        return;
+      }
       upstreamWs.send(data, { binary: isBinary }, (error) => {
         if (error) closeBoth(1011, error.message || "Upstream send error");
       });
@@ -782,7 +787,10 @@ export function createNodeRegistry(options: {
     getRemoteNode,
     proxyHttpRequest,
     proxyAdbWebSocket,
-    proxyMicrophoneWebSocket,
+    proxyMicrophoneWebSocket: (nodeId: string, search: string, clientWs: WebSocket) =>
+      proxyUpstreamWebSocket(nodeId, "/ws/microphone", search, clientWs),
+    proxyPhoneWebSocket: (nodeId: string, search: string, clientWs: WebSocket) =>
+      proxyUpstreamWebSocket(nodeId, "/ws/phone", search, clientWs),
     proxyHyperConnectMediaWebSocket,
   };
 }

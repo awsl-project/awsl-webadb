@@ -1,9 +1,9 @@
-import { Folder, Grid2X2, MonitorSmartphone, Radio, Settings, SlidersHorizontal, Smartphone } from "lucide-react";
+import { Folder, Grid2X2, MonitorSmartphone, Phone, Radio, Settings, SlidersHorizontal, Smartphone } from "lucide-react";
 import { appKey, appLabel } from "../../shared/apps";
 import type { InstalledApp, PanelView } from "../types";
 import { AppIcon } from "./AppIconImage";
 
-export type WorkspaceTool = PanelView | "camera";
+export type WorkspaceTool = PanelView | "camera" | "phone";
 export type Panel = Exclude<WorkspaceTool, "mirror" | "files">;
 export const tools = {
   apps: { title: "全部应用", icon: Grid2X2, color: "#526674" },
@@ -12,10 +12,11 @@ export const tools = {
   files: { title: "文件管理", icon: Folder, color: "#bf7506" },
   controls: { title: "设备控制", icon: SlidersHorizontal, color: "#625bc9" },
   camera: { title: "推流", icon: Radio, color: "#c94863" },
+  phone: { title: "电话短信", icon: Phone, color: "#16a34a" },
   settings: { title: "WebADB 设置", icon: Settings, color: "#53697a" },
 };
 
-const builtins = ["connect", "mirror", "files", "controls", "camera", "settings"] as const;
+const builtins = ["connect", "mirror", "files", "controls", "camera", "phone", "settings"] as const;
 export const internalApps = builtins.map(tool => ({
   tool, name: tools[tool].title, key: `webadb:${tool}`,
 }));
