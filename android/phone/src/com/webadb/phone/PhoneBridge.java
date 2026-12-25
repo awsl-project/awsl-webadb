@@ -141,11 +141,10 @@ public final class PhoneBridge implements AutoCloseable {
         int defVoice = SubscriptionManager.getDefaultVoiceSubscriptionId();
         if (activeIds.isEmpty() && defVoice > 0) activeIds.add(defVoice);
 
-        for (Iterator<Map.Entry<Integer, Object>> it = preciseListeners.entrySet().iterator(); it.hasNext(); ) {
-            Map.Entry<Integer, Object> entry = it.next();
-            if (!activeIds.contains(entry.getKey())) {
-                platform.unlistenPreciseForSub(entry.getKey(), entry.getValue());
-                it.remove();
+        for (Integer subId : new ArrayList<>(preciseListeners.keySet())) {
+            if (!activeIds.contains(subId)) {
+                Object removed = preciseListeners.remove(subId);
+                if (removed != null) platform.unlistenPreciseForSub(subId, removed);
             }
         }
 
@@ -730,7 +729,8 @@ public final class PhoneBridge implements AutoCloseable {
 
         if (op.equals("send")) {
             String number = args.getString("number").trim();
-            String body = args.getString("body").trim();
+            String body = args.getString("body");
+            if (body.trim().isEmpty()) throw new IllegalArgumentException("短信内容不能为空");
             int subId = args.has("subscriptionId") && !args.isNull("subscriptionId")
                 ? args.getInt("subscriptionId")
                 : SubscriptionManager.getDefaultSmsSubscriptionId();

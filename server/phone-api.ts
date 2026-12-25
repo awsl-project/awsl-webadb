@@ -293,14 +293,14 @@ export function installPhoneApi(
     async (req, res) => {
       try {
         const rawNumber = String(req.body?.number ?? "");
-        const body = String(req.body?.body ?? "").trim();
+        const body = String(req.body?.body ?? "");
         const mode = req.body?.mode === "composer" ? "composer" : "auto";
         const requestedSubId = Number.parseInt(String(req.body?.subscriptionId ?? ""), 10);
 
         if (!isValidSmsNumber(rawNumber)) {
           throw new Error("请输入有效的接收号码");
         }
-        if (!body || body.length > 2000) {
+        if (!body.trim() || body.length > 2000) {
           throw new Error("短信内容不能为空且不能超过 2000 字符");
         }
         const number = normalizePhoneNumber(rawNumber);

@@ -201,7 +201,11 @@ export function parseContentQueryRows(
   const trimmed = output.trim();
   if (!trimmed || /^No result found\.?$/i.test(trimmed)) return [];
 
-  const chunks = trimmed.split(/(?:^|\r?\n)Row:\s*\d+\s+/).filter(Boolean);
+  const firstKey = keys[0];
+  const rowSplitter = firstKey
+    ? new RegExp(`(?:^|\\r?\\n)Row:\\s*\\d+\\s+(?=${firstKey}=)`)
+    : /(?:^|\r?\n)Row:\s*\d+\s+/;
+  const chunks = trimmed.split(rowSplitter).filter(Boolean);
   const rows: Record<string, string>[] = [];
   const freeIndex = freeTextKey ? keys.indexOf(freeTextKey) : -1;
 
@@ -317,7 +321,7 @@ export const CALL_LOG_QUERY_KEYS = [
 ] as const;
 
 export function parseCallLog(output: string): CallLogItem[] {
-  const rows = parseContentQueryRows(output, CALL_LOG_QUERY_KEYS);
+  const rows = parseContentQueryRows(output, CALL_LOG_QUERY_KEYS, "name");
   const items: CallLogItem[] = [];
   for (const row of rows) {
     const id = Number.parseInt(row._id ?? "", 10);
