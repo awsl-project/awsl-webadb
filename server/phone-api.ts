@@ -613,6 +613,9 @@ export function installPhoneApi(
           res.json({ ok: true });
           return;
         }
+        if (callId) {
+          throw new Error("实时桥接已断开，无法校验目标来电标识，已取消接听");
+        }
         await withAdb(req.body?.transportId, async (adb) => {
           const output = await adb.subprocess.noneProtocol
             .spawn(["input", "keyevent", "5"])

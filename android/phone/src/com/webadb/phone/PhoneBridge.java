@@ -168,7 +168,7 @@ public final class PhoneBridge implements AutoCloseable {
                                 if (subLive || signals.subscriptionId <= 0 || signals.subscriptionId == listenSubId) {
                                     signals.subscriptionId = listenSubId;
                                 }
-                                signals.precise(values);
+                                signals.precise(listenSubId, values);
                                 call = callSnapshot();
                             }
                             emitEvent("call", call);

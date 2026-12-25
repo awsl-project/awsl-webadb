@@ -11,6 +11,7 @@ final class CallState {
     int disconnectCause = -1;
     int preciseDisconnectCause = -1;
     int subscriptionId = -1;
+    int ringingSubId = -1;
     boolean precise;
     boolean observed;
     String number = "";
@@ -50,15 +51,16 @@ final class CallState {
     }
 
     void coarse(int value, String incoming) {
-        int prevCoarse = coarse;
         coarse = value;
         if (value == 0) {
-            number = "";
-            callId = "";
+            if (!observed || (foreground <= 0 && ringing <= 0 && background <= 0)) {
+                number = "";
+                callId = "";
+                ringingSubId = -1;
+            }
         } else {
-            if (value == 1 && (prevCoarse != 1 || callId.isEmpty())) {
-                callId = UUID.randomUUID().toString();
-            } else if (callId.isEmpty()) {
+            // Reuse existing callId if precise() already created one for this call
+            if (callId.isEmpty()) {
                 callId = UUID.randomUUID().toString();
             }
             if (incoming != null && !incoming.isEmpty()) {
@@ -68,9 +70,9 @@ final class CallState {
         at = System.currentTimeMillis();
     }
 
-    void precise(int[] values) {
+    void precise(int subId, int[] values) {
         boolean wasIdle = foreground <= 0 && ringing <= 0 && background <= 0;
-        boolean wasRinging = ringing == 5 || ringing == 6;
+        boolean wasRinging = ringing == 5 || ringing == 6 || (coarse == 1 && !callId.isEmpty());
         ringing = values[0];
         foreground = values[1];
         background = values[2];
@@ -84,8 +86,14 @@ final class CallState {
         if (nowIdle) {
             number = "";
             callId = "";
-        } else if (nowRinging && !wasRinging) {
-            callId = UUID.randomUUID().toString();
+            ringingSubId = -1;
+        } else if (nowRinging) {
+            boolean subChanged = subId > 0 && ringingSubId > 0 && subId != ringingSubId;
+            if (callId.isEmpty() || !wasRinging || subChanged) {
+                callId = UUID.randomUUID().toString();
+                if (subChanged) number = "";
+            }
+            if (subId > 0) ringingSubId = subId;
         } else if (callId.isEmpty()) {
             callId = UUID.randomUUID().toString();
         }

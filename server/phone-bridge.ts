@@ -309,12 +309,15 @@ export function createPhoneBridgeManager(
         }
         const id = crypto.randomUUID();
         const isSwitch = op === "switch_profile";
+        const needsDeadline = op === "send" || op === "dial" || op === "answer";
+        if (needsDeadline && clockOffsetMs === null) {
+          return Promise.reject(new Error("设备时钟尚未完成校准，已取消请求"));
+        }
         if (isSwitch) switchingProfile = true;
         const sentAt = Date.now();
-        const wireArgs =
-          (op === "send" || op === "dial" || op === "answer") && clockOffsetMs !== null
-            ? { ...args, expiresAt: Math.round(sentAt + clockOffsetMs + timeoutMs) }
-            : args;
+        const wireArgs = needsDeadline
+          ? { ...args, expiresAt: Math.round(sentAt + clockOffsetMs! + timeoutMs) }
+          : args;
         return new Promise((resolve, reject) => {
           const timer = setTimeout(() => {
             pending.delete(id);
@@ -425,8 +428,8 @@ export function createPhoneBridgeManager(
         });
       };
 
-      // Sync initial device clock offset via ping so expiresAt is immune to host/device clock skew
-      void request("ping", {}, 5000).catch(() => undefined);
+      // Calibrate device clock offset before exposing the session so expiresAt is always populated
+      await request("ping", {}, 5000);
 
       heartbeat = setInterval(() => {
         // Pause ping heartbeats while any RPC (e.g. long-running switch_profile) is in flight,

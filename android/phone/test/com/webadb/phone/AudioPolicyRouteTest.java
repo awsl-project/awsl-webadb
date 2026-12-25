@@ -33,6 +33,29 @@ public final class AudioPolicyRouteTest {
         AudioPolicyRoute miss = AudioPolicyRoute.find(dumpV13, 100);
         assertTrue(!miss.injectable(), "Expected mismatched session not injectable");
 
+        // CallState callId stability & dual-SIM isolation tests
+        CallState cs = new CallState();
+        // 1. precise() then coarse(1) on same call must keep the same callId
+        cs.precise(1, new int[]{5, 0, 0, -1, -1});
+        String idA = cs.callId;
+        assertTrue(!idA.isEmpty(), "Expected callId on incoming precise");
+        cs.coarse(1, "+8613800138000");
+        assertTrue(idA.equals(cs.callId), "coarse(1) after precise() must reuse callId");
+
+        // 2. Interleaved SIM 2 ringing before SIM 1 idle must generate a new callId
+        cs.precise(2, new int[]{5, 0, 0, -1, -1});
+        String idB = cs.callId;
+        assertTrue(!idB.isEmpty() && !idB.equals(idA), "Different SIM ringing must generate new callId");
+
+        // 3. Returning to idle clears callId, then coarse(1) followed by precise() reuses callId
+        cs.precise(2, new int[]{0, 0, 0, -1, -1});
+        assertTrue(cs.callId.isEmpty(), "Idle must clear callId");
+        cs.coarse(1, "+8613900139000");
+        String idC = cs.callId;
+        assertTrue(!idC.isEmpty(), "coarse(1) must create callId when empty");
+        cs.precise(1, new int[]{5, 0, 0, -1, -1});
+        assertTrue(idC.equals(cs.callId), "precise() after coarse(1) on same call must reuse callId");
+
         System.out.println("AudioPolicyRouteTest PASSED");
     }
 }
