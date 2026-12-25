@@ -339,10 +339,14 @@ export function PhoneLinkPanel({
   const wsRef = useRef<WebSocket | null>(null);
   const audioEngineRef = useRef<PhoneAudioEngine | null>(null);
   const audioSendEnabledRef = useRef(false);
+  const hadActiveCallBeforeRingRef = useRef(false);
   const pendingWaitingAudioRef = useRef<{
     engine: PhoneAudioEngine;
     ws: WebSocket;
     targetCallId: string;
+    answerSucceeded: boolean;
+    confirmedForeground: boolean;
+    invalidated: boolean;
   } | null>(null);
   const mountedRef = useRef(true);
   const opTokenRef = useRef(0);
@@ -384,6 +388,7 @@ export function PhoneLinkPanel({
     liveSmsSeqRef.current = 0;
     recentLiveSmsRef.current = [];
     audioSendEnabledRef.current = false;
+    hadActiveCallBeforeRingRef.current = false;
     pendingWaitingAudioRef.current = null;
     setDialBusy(false);
     setStatus(null);
@@ -782,7 +787,15 @@ export function PhoneLinkPanel({
 
   const syncIncomingCallAlert = useCallback(
     (nextCall: PhoneCallState, isLive: boolean) => {
-      // Resolve any deferred waiting-call audio capture once B is confirmed foreground (or cancelled)
+      const prevState = lastCallStateRef.current;
+      // Track whether a call was already active before ringing started (covers coarse-only devices)
+      if (nextCall.state === "ringing" && prevState !== "ringing") {
+        hadActiveCallBeforeRingRef.current = prevState === "offhook";
+      } else if (nextCall.state === "idle") {
+        hadActiveCallBeforeRingRef.current = false;
+      }
+
+      // Resolve any deferred waiting-call audio capture once B is confirmed foreground (or invalidated)
       const pendingAudio = pendingWaitingAudioRef.current;
       if (pendingAudio) {
         if (nextCall.state === "ringing") {
@@ -791,28 +804,35 @@ export function PhoneLinkPanel({
             nextCall.callId &&
             nextCall.callId !== pendingAudio.targetCallId
           ) {
+            pendingAudio.invalidated = true;
             cancelPreparedAudio(pendingAudio.engine);
           }
         } else if (nextCall.state === "offhook") {
           if (
-            !nextCall.precise ||
-            (nextCall.foreground === "active" && nextCall.background === "holding")
+            nextCall.precise &&
+            nextCall.foreground === "active" &&
+            nextCall.background === "holding"
           ) {
-            pendingWaitingAudioRef.current = null;
-            commitAudioEngine(pendingAudio.engine, pendingAudio.ws);
+            if (pendingAudio.answerSucceeded) {
+              pendingWaitingAudioRef.current = null;
+              commitAudioEngine(pendingAudio.engine, pendingAudio.ws);
+            } else {
+              pendingAudio.confirmedForeground = true;
+            }
           } else if (
-            nextCall.ringing !== "waiting" &&
-            nextCall.ringing !== "incoming"
+            !nextCall.precise ||
+            (nextCall.ringing !== "waiting" && nextCall.ringing !== "incoming")
           ) {
-            // Waiting call ended/rejected while original call A remains active; never send mic audio to A
+            // Waiting call ended/rejected while original call A remains active (or coarse-only); never send mic audio to A
+            pendingAudio.invalidated = true;
             cancelPreparedAudio(pendingAudio.engine);
           }
         } else {
+          pendingAudio.invalidated = true;
           cancelPreparedAudio(pendingAudio.engine);
         }
       }
 
-      const prevState = lastCallStateRef.current;
       lastCallStateRef.current = nextCall.state;
 
     if (nextCall.state !== "ringing" || (isLive && !nextCall.callId)) {
@@ -1425,7 +1445,14 @@ export function PhoneLinkPanel({
     const targetCallId = call.callId || "";
     const hadExistingAudio =
       audioPhase !== "idle" && Boolean(audioEngineRef.current?.isRunning());
-    const isWaitingCall = call.phase === "waiting" || call.foreground === "active";
+    const isWaitingCall =
+      call.phase === "waiting" ||
+      call.foreground === "active" ||
+      hadActiveCallBeforeRingRef.current;
+    // On coarse-only devices, returning to offhook cannot distinguish B answered from A resumed;
+    // keep browser voice manual so mic audio never leaks into A.
+    const canAutoStartAnswerAudio =
+      bridgeState === "live" && !hadExistingAudio && (!isWaitingCall || Boolean(call.precise));
     if (action === "answer" && !canAnswerCurrentCall) {
       setDialFeedback("来电状态同步中，暂无法接听");
       return;
@@ -1433,10 +1460,18 @@ export function PhoneLinkPanel({
     setDialBusy(true);
     setDialFeedback("");
     let preparedAudio: { engine: PhoneAudioEngine; ws: WebSocket } | null = null;
+    let pendingWaitingEntry: {
+      engine: PhoneAudioEngine;
+      ws: WebSocket;
+      targetCallId: string;
+      answerSucceeded: boolean;
+      confirmedForeground: boolean;
+      invalidated: boolean;
+    } | null = null;
     try {
       if (action === "hangup") {
         stopCallAudio();
-      } else if (action === "answer" && bridgeState === "live" && !hadExistingAudio) {
+      } else if (action === "answer" && canAutoStartAnswerAudio) {
         setDialFeedback("正在申请麦克风权限…");
         try {
           preparedAudio = await startCallAudio({ deferMediaStart: true });
@@ -1444,6 +1479,8 @@ export function PhoneLinkPanel({
           if (!mountedRef.current || opTokenRef.current !== opToken) return;
           setAudioNotice(formatError(audioErr));
         }
+      } else if (action === "answer" && bridgeState === "live" && !hadExistingAudio && isWaitingCall) {
+        setAudioNotice("等待来电接通后请手动开启网页语音");
       }
       if (!mountedRef.current || opTokenRef.current !== opToken) {
         if (action === "answer") cancelPreparedAudio(preparedAudio?.engine ?? null);
@@ -1460,6 +1497,19 @@ export function PhoneLinkPanel({
           setDialFeedback("原来电已结束，已取消接听");
           return;
         }
+        // Start tracking B's callId BEFORE sending /call/answer so if B ends or C replaces B
+        // while the HTTP request is in flight, the delayed response can never re-arm audio for C.
+        if (preparedAudio && isWaitingCall) {
+          pendingWaitingEntry = {
+            engine: preparedAudio.engine,
+            ws: preparedAudio.ws,
+            targetCallId,
+            answerSucceeded: false,
+            confirmedForeground: false,
+            invalidated: false,
+          };
+          pendingWaitingAudioRef.current = pendingWaitingEntry;
+        }
       }
       await apiRequest(`/api/device/phone/call/${action}`, {
         method: "POST",
@@ -1474,20 +1524,18 @@ export function PhoneLinkPanel({
         return;
       }
       if (action === "answer" && preparedAudio) {
-        if (isWaitingCall) {
-          const latest = latestCallRef.current;
-          const waitingConfirmed =
-            latest?.state === "offhook" &&
-            (!latest.precise ||
-              (latest.foreground === "active" && latest.background === "holding"));
-          if (waitingConfirmed) {
-            commitAudioEngine(preparedAudio.engine, preparedAudio.ws);
+        if (pendingWaitingEntry) {
+          if (
+            pendingWaitingEntry.invalidated ||
+            pendingWaitingAudioRef.current !== pendingWaitingEntry
+          ) {
+            cancelPreparedAudio(preparedAudio.engine);
           } else {
-            pendingWaitingAudioRef.current = {
-              engine: preparedAudio.engine,
-              ws: preparedAudio.ws,
-              targetCallId,
-            };
+            pendingWaitingEntry.answerSucceeded = true;
+            if (pendingWaitingEntry.confirmedForeground) {
+              pendingWaitingAudioRef.current = null;
+              commitAudioEngine(preparedAudio.engine, preparedAudio.ws);
+            }
           }
         } else {
           commitAudioEngine(preparedAudio.engine, preparedAudio.ws);
