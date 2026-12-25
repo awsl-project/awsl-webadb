@@ -93,6 +93,34 @@ Phone Id=1
     });
   });
 
+  test("parseTelephonyRegistry clears caller number when dual-SIM ringing slot has hidden or null number", () => {
+    const dumpSlot0ActiveSlot1Hidden = `
+Phone Id=0
+  mCallState=2
+  mCallIncomingNumber=11111
+Phone Id=1
+  mCallState=1
+  mCallIncomingNumber=
+`;
+    const r1 = parseTelephonyRegistry(dumpSlot0ActiveSlot1Hidden, 123);
+    expect(r1.call.state).toBe("ringing");
+    expect(r1.call.simSlot).toBe(1);
+    expect(r1.call.number).toBe("");
+
+    const dumpSlot0HiddenSlot1Active = `
+Phone Id=0
+  mCallState=1
+  mCallIncomingNumber=null
+Phone Id=1
+  mCallState=2
+  mCallIncomingNumber=11111
+`;
+    const r2 = parseTelephonyRegistry(dumpSlot0HiddenSlot1Active, 123);
+    expect(r2.call.state).toBe("ringing");
+    expect(r2.call.simSlot).toBe(0);
+    expect(r2.call.number).toBe("");
+  });
+
   test("parseSubscriptions extracts active SIMs and default sub IDs", () => {
     const dump = `
 defaultVoiceSubId=2

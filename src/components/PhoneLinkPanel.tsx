@@ -968,6 +968,8 @@ export function PhoneLinkPanel({
       } catch (error) {
         if (mountedRef.current && statusEpochRef.current === reqEpoch) {
           setStatusError(formatError(error));
+          // Invalidate stale ADB snapshot on status query failure so user cannot answer an outdated ring
+          setCallSnapshotSource((prev) => (prev === "adb" ? "stale" : prev));
         }
       } finally {
         if (!silent && mountedRef.current && statusLoadIdRef.current === loadId) {
@@ -1378,7 +1380,7 @@ export function PhoneLinkPanel({
     call.state === "ringing" &&
     !dialBusy &&
     (callSnapshotSource === "adb"
-      ? bridgeState !== "live"
+      ? bridgeState !== "live" && Boolean(call.number)
       : callSnapshotSource === "live" && Boolean(call.callId));
   const isCallAnswered =
     call.foreground === "active" || (!call.precise && call.state === "offhook");
@@ -1574,6 +1576,9 @@ export function PhoneLinkPanel({
         body: JSON.stringify({
           transportId,
           ...(action === "answer" && targetCallId ? { callId: targetCallId } : {}),
+          ...(action === "answer" && !targetCallId
+            ? { expectedNumber: targetRingNumber, expectedSlot: call.simSlot }
+            : {}),
         }),
       });
       if (!mountedRef.current || busyOpIdRef.current !== busyId) {

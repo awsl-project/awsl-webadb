@@ -619,7 +619,36 @@ export function installPhoneApi(
         if (callId) {
           throw new Error("实时桥接已断开，无法校验目标来电标识，已取消接听");
         }
+        const expectedNumber =
+          typeof req.body?.expectedNumber === "string"
+            ? normalizePhoneNumber(req.body.expectedNumber)
+            : "";
+        const expectedSlot =
+          typeof req.body?.expectedSlot === "number" && Number.isInteger(req.body.expectedSlot)
+            ? req.body.expectedSlot
+            : null;
+        if (!expectedNumber) {
+          throw new Error("纯 ADB 模式无法辨认目标来电号码，请在手机端确认接听");
+        }
         await withAdb(req.body?.transportId, async (adb) => {
+          const regOut = await adb.subprocess.noneProtocol
+            .spawn(["dumpsys", "telephony.registry"])
+            .wait()
+            .toString();
+          if (!regOut || /Error:|Exception|Permission Denial/i.test(regOut)) {
+            throw new Error("无法重新核对当前来电状态，已取消接听");
+          }
+          const current = parseTelephonyRegistry(regOut).call;
+          if (current.state !== "ringing") {
+            throw new Error("当前已无振铃来电，已取消接听");
+          }
+          const currentNumber = normalizePhoneNumber(current.number);
+          if (!currentNumber || currentNumber !== expectedNumber) {
+            throw new Error("当前振铃号码已变化，已取消接听");
+          }
+          if (expectedSlot !== null && current.simSlot !== expectedSlot) {
+            throw new Error("当前振铃卡槽已变化，已取消接听");
+          }
           const output = await adb.subprocess.noneProtocol
             .spawn(["input", "keyevent", "5"])
             .wait()

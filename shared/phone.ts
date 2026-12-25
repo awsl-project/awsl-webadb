@@ -386,9 +386,7 @@ export function parseTelephonyRegistry(
         (callSlot === null && mapped === "idle")
       ) {
         callState = mapped;
-        if (parsedNumber && parsedNumber !== "null") {
-          callNumber = parsedNumber;
-        }
+        callNumber = parsedNumber && parsedNumber !== "null" ? parsedNumber : "";
         callSlot = mapped === "idle" ? null : slot;
       }
     }
