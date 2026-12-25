@@ -364,6 +364,7 @@ export function PhoneLinkPanel({
     callsLoadIdRef.current += 1;
     lastSmsIdRef.current = 0;
     lastCallStateRef.current = "idle";
+    lastAlertCallKeyRef.current = "";
     smsLoadedRef.current = false;
     callsLoadedRef.current = false;
     replyDraftVersionsRef.current = {};
@@ -534,6 +535,7 @@ export function PhoneLinkPanel({
   const [alert, setAlert] = useState<PhoneAlert | null>(null);
   const lastSmsIdRef = useRef<number>(0);
   const lastCallStateRef = useRef<string>("idle");
+  const lastAlertCallKeyRef = useRef<string>("");
   const lastCallSigRef = useRef<string>("");
   const confirmTimersRef = useRef<Record<string, number>>({});
 
@@ -700,6 +702,53 @@ export function PhoneLinkPanel({
     }
   }, [activeSims, selectedSubId, composeSubId, status?.defaultVoiceSubId, status?.defaultSmsSubId]);
 
+  const syncIncomingCallAlert = useCallback((nextCall: PhoneCallState, isLive: boolean) => {
+    const prevState = lastCallStateRef.current;
+    lastCallStateRef.current = nextCall.state;
+
+    if (nextCall.state !== "ringing") {
+      lastAlertCallKeyRef.current = "";
+      setAlert((prev) => (prev?.kind === "call" ? null : prev));
+      return;
+    }
+
+    if (isLive && !nextCall.callId) {
+      lastAlertCallKeyRef.current = "";
+      setAlert((prev) => (prev?.kind === "call" ? null : prev));
+      return;
+    }
+
+    const callKey = nextCall.callId
+      ? `id:${nextCall.callId}`
+      : `adb:${nextCall.at || 0}`;
+    const alertId = `call-${callKey}`;
+    const body = nextCall.number || "未知来电";
+    const isNewRinging =
+      prevState !== "ringing" ||
+      (lastAlertCallKeyRef.current !== "" && lastAlertCallKeyRef.current !== callKey) ||
+      (isLive && lastAlertCallKeyRef.current === "");
+
+    if (isNewRinging) {
+      lastAlertCallKeyRef.current = callKey;
+      if (soundEnabledRef.current) playPhoneAlertSound("incoming_call");
+      setAlert({
+        id: alertId,
+        kind: "call",
+        title: "收到来电",
+        body,
+        number: nextCall.number,
+      });
+      return;
+    }
+
+    // Same ringing call with late-arriving number: refresh visible alert without replaying sound
+    setAlert((prev) =>
+      prev && prev.kind === "call" && prev.id === alertId
+        ? { ...prev, body, number: nextCall.number }
+        : prev,
+    );
+  }, []);
+
   const loadStatus = useCallback(
     async (silent = false) => {
       if (!transportId) return;
@@ -715,17 +764,7 @@ export function PhoneLinkPanel({
         if (!mountedRef.current || statusEpochRef.current !== reqEpoch) return;
         setStatus(next);
         setCallSnapshotSource(next.bridgeMode === "live" ? "live" : "adb");
-        if (next.call.state === "ringing" && lastCallStateRef.current !== "ringing") {
-          if (soundEnabledRef.current) playPhoneAlertSound("incoming_call");
-          setAlert({
-            id: `call-${Date.now()}`,
-            kind: "call",
-            title: "收到来电",
-            body: next.call.number || "未知来电",
-            number: next.call.number,
-          });
-        }
-        lastCallStateRef.current = next.call.state;
+        syncIncomingCallAlert(next.call, next.bridgeMode === "live");
       } catch (error) {
         if (mountedRef.current && statusEpochRef.current === reqEpoch) {
           setStatusError(formatError(error));
@@ -736,7 +775,7 @@ export function PhoneLinkPanel({
         }
       }
     },
-    [transportId, apiRequest],
+    [transportId, apiRequest, syncIncomingCallAlert],
   );
 
   const loadSms = useCallback(
@@ -897,7 +936,7 @@ export function PhoneLinkPanel({
         const next = msg.data as PhoneStatus;
         setStatus(next);
         setCallSnapshotSource("live");
-        lastCallStateRef.current = next.call.state;
+        syncIncomingCallAlert(next.call, true);
         return;
       }
 
@@ -908,23 +947,14 @@ export function PhoneLinkPanel({
         if (ev === "call") {
           statusEpochRef.current += 1;
           const nextCall = data as unknown as PhoneCallState;
+          const prevCallState = lastCallStateRef.current;
           setStatus((prev) => (prev ? { ...prev, call: nextCall, updatedAt: Date.now() } : prev));
           setCallSnapshotSource("live");
-          if (nextCall.state === "ringing" && lastCallStateRef.current !== "ringing") {
-            if (soundEnabledRef.current) playPhoneAlertSound("incoming_call");
-            setAlert({
-              id: `call-${Date.now()}`,
-              kind: "call",
-              title: "收到来电",
-              body: nextCall.number || "未知来电",
-              number: nextCall.number,
-            });
-          }
-          if (nextCall.state === "idle" && lastCallStateRef.current !== "idle") {
+          syncIncomingCallAlert(nextCall, true);
+          if (nextCall.state === "idle" && prevCallState !== "idle") {
             stopCallAudio();
             void loadCalls({ silent: true, mergeOnly: true });
           }
-          lastCallStateRef.current = nextCall.state;
           return;
         }
 
@@ -1037,13 +1067,14 @@ export function PhoneLinkPanel({
       }
       if (wsRef.current === ws) wsRef.current = null;
     };
-  }, [transportId, nodeId, bridgeReconnectNonce, stopCallAudio, loadCalls, loadSms]);
+  }, [transportId, nodeId, bridgeReconnectNonce, stopCallAudio, loadCalls, loadSms, syncIncomingCallAlert]);
 
   // Initial HTTP data load
   useEffect(() => {
     if (!transportId) return;
     lastSmsIdRef.current = 0;
     lastCallStateRef.current = "idle";
+    lastAlertCallKeyRef.current = "";
     smsLoadedRef.current = false;
     callsLoadedRef.current = false;
     void loadStatus();
