@@ -330,7 +330,7 @@ export function PhoneLinkPanel({
   // Real-time PhoneBridge WebSocket & Audio state
   const [bridgeState, setBridgeState] = useState<BridgeState>("connecting");
   const [bridgeError, setBridgeError] = useState("");
-  const [bridgeReconnectNonce, setBridgeReconnectNonce] = useState(0);
+  const resumeBridgeRef = useRef<(() => void) | null>(null);
   const [audioPhase, setAudioPhase] = useState<AudioPhase>("idle");
   const [audioMuted, setAudioMuted] = useState(false);
   const audioMutedRef = useRef(false);
@@ -1106,9 +1106,11 @@ export function PhoneLinkPanel({
       return;
     }
 
-    let closedByEffect = false;
-    observedPreRingStateRef.current = "unknown";
-    setBridgeState("connecting");
+    let timer = 0;
+    let retryDelay = 1000;
+    let liveSince: number | null = null;
+    let probing = false;
+    let needsCatchUp = document.hidden;
     setBridgeError("");
 
     const wsPath =
@@ -1119,12 +1121,48 @@ export function PhoneLinkPanel({
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("transportId", transportId);
 
-    const ws = new WebSocket(url);
-    ws.binaryType = "arraybuffer";
-    wsRef.current = ws;
+    const detach = () => {
+      window.clearTimeout(timer);
+      liveSince = null;
+      probing = false;
+      const ws = wsRef.current;
+      wsRef.current = null;
+      if (!ws) return;
+      ws.onmessage = ws.onclose = ws.onerror = null;
+      ws.close();
+    };
 
-    ws.onmessage = (event) => {
-      if (closedByEffect) return;
+    const disconnect = () => {
+      if (liveSince !== null && Date.now() - liveSince >= 20_000) retryDelay = 1000;
+      detach();
+      needsCatchUp = true;
+      statusEpochRef.current += 1;
+      observedPreRingStateRef.current = "unknown";
+      setBridgeState("adb");
+      setCallSnapshotSource("stale");
+      stopCallAudio();
+      if (document.hidden || !navigator.onLine) return;
+      timer = window.setTimeout(connect, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 30_000);
+    };
+
+    const probe = () => {
+      if (liveSince === null || probing || document.hidden) return;
+      const ws = wsRef.current;
+      if (ws?.readyState !== WebSocket.OPEN) return disconnect();
+      probing = true;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(disconnect, 5000);
+      ws.send(JSON.stringify({ t: "ping" }));
+    };
+
+    const scheduleProbe = () => {
+      probing = false;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(probe, 20_000);
+    };
+
+    const onMessage = (event: MessageEvent) => {
       if (event.data instanceof ArrayBuffer) {
         audioEngineRef.current?.playDownlink(event.data);
         return;
@@ -1137,17 +1175,27 @@ export function PhoneLinkPanel({
         return;
       }
 
+      if (msg.t === "pong") {
+        if (probing) scheduleProbe();
+        return;
+      }
+
       if (msg.t === "bridge") {
+        if (!msg.connected) {
+          if (typeof msg.error === "string") setBridgeError(msg.error);
+          disconnect();
+          return;
+        }
         statusEpochRef.current += 1;
         observedPreRingStateRef.current = "unknown";
-        if (msg.connected) {
-          setBridgeState("live");
-          setBridgeError("");
-        } else {
-          setBridgeState("adb");
-          setCallSnapshotSource("stale");
-          if (typeof msg.error === "string") setBridgeError(msg.error);
-          stopCallAudio();
+        liveSince = Date.now();
+        scheduleProbe();
+        setBridgeState("live");
+        setBridgeError("");
+        if (needsCatchUp) {
+          needsCatchUp = false;
+          void loadSms({ silent: true, mergeOnly: true });
+          void loadCalls({ silent: true, mergeOnly: true });
         }
         return;
       }
@@ -1262,46 +1310,55 @@ export function PhoneLinkPanel({
       }
     };
 
-    ws.onerror = () => {
-      if (!closedByEffect) {
-        statusEpochRef.current += 1;
-        observedPreRingStateRef.current = "unknown";
-        pendingWaitingAudioRef.current = null;
-        audioSendEnabledRef.current = false;
-        setBridgeState("adb");
-        setCallSnapshotSource("stale");
+    function connect() {
+      if (document.hidden || wsRef.current) return;
+      window.clearTimeout(timer);
+      setBridgeState("connecting");
+      const ws = new WebSocket(url);
+      ws.binaryType = "arraybuffer";
+      wsRef.current = ws;
+      ws.onmessage = onMessage;
+      ws.onerror = ws.onclose = disconnect;
+      timer = window.setTimeout(disconnect, 30_000);
+    }
+
+    const resume = () => {
+      if (document.hidden) {
+        if (liveSince !== null) {
+          window.clearTimeout(timer);
+          probing = false;
+        }
+        return;
       }
+      if (!wsRef.current) connect();
+      else probe();
     };
 
-    ws.onclose = () => {
-      if (wsRef.current === ws) wsRef.current = null;
-      if (!closedByEffect) {
-        statusEpochRef.current += 1;
-        observedPreRingStateRef.current = "unknown";
-        pendingWaitingAudioRef.current = null;
-        audioSendEnabledRef.current = false;
-        setBridgeState("adb");
-        setCallSnapshotSource("stale");
-        audioEngineRef.current?.stop();
-        audioEngineRef.current = null;
-        setAudioPhase("idle");
-        setAudioMuted(false);
-      }
-    };
+    resumeBridgeRef.current = resume;
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pageshow", resume);
+    window.addEventListener("online", resume);
+    window.addEventListener("focus", resume);
+    connect();
 
     return () => {
-      closedByEffect = true;
+      resumeBridgeRef.current = null;
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("pageshow", resume);
+      window.removeEventListener("online", resume);
+      window.removeEventListener("focus", resume);
+      detach();
       observedPreRingStateRef.current = "unknown";
       pendingWaitingAudioRef.current = null;
       audioSendEnabledRef.current = false;
       audioEngineRef.current?.stop();
       audioEngineRef.current = null;
-      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
-        ws.close();
-      }
-      if (wsRef.current === ws) wsRef.current = null;
     };
-  }, [transportId, nodeId, bridgeReconnectNonce, stopCallAudio, loadCalls, loadSms, syncIncomingCallAlert]);
+  }, [transportId, nodeId, stopCallAudio, loadCalls, loadSms, syncIncomingCallAlert]);
+
+  useEffect(() => {
+    resumeBridgeRef.current?.();
+  }, [tab]);
 
   // Initial HTTP data load
   useEffect(() => {
@@ -2968,13 +3025,15 @@ export function PhoneLinkPanel({
                     <Radio size={12} />
                     {bridgeState === "live"
                       ? "实时桥接已连接（双向语音 + 精准信令）"
-                      : "ADB 兼容模式（仅信令控制）"}
+                      : bridgeState === "connecting"
+                        ? "正在连接实时桥接…"
+                        : "ADB 兼容模式（仅信令控制）"}
                   </span>
-                  {!isMeshNodeId(normalizeNodeId(nodeId)) && bridgeState !== "live" && (
+                  {!isMeshNodeId(normalizeNodeId(nodeId)) && bridgeState === "adb" && (
                     <button
                       type="button"
                       className="pl-btn pl-btn--ghost pl-btn--sm"
-                      onClick={() => setBridgeReconnectNonce((n) => n + 1)}
+                      onClick={() => resumeBridgeRef.current?.()}
                     >
                       重试实时桥接
                     </button>

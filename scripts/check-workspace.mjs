@@ -53,12 +53,30 @@ export async function checkWorkspace(url) {
         let phone;
         await page.routeWebSocket("**/ws/phone?*", ws => {
           phone = ws;
+          ws.onMessage(data => {
+            if (typeof data === "string" && JSON.parse(data).t === "ping") ws.send(JSON.stringify({ t: "pong" }));
+          });
           ws.send(JSON.stringify({ t: "bridge", connected: true }));
           ws.send(JSON.stringify({ t: "status", data: status }));
         });
         await page.route("**/api/device/phone/**", route =>
           route.fulfill({ json: { ...status, messages: [], calls: [] } }));
         await click("打开WebADB 电话");
+        const live = page.getByText("实时桥接", { exact: true });
+        await live.waitFor();
+        await page.evaluate(() => {
+          Object.defineProperty(document, "hidden", { configurable: true, value: true });
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        const previous = phone;
+        await previous.close();
+        await page.getByText("ADB 模式", { exact: true }).waitFor();
+        await page.evaluate(() => {
+          delete document.hidden;
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await live.waitFor();
+        assert.notEqual(phone, previous);
         await page.locator("nav").getByText("短信", { exact: true }).click();
         await click("写新短信");
         await page.locator("#pl-compose-number").fill("2025550142");
