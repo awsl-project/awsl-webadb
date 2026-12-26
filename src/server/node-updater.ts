@@ -139,8 +139,13 @@ async function stageUpdate(tarballUrl?: string) {
     const paths = ["node_modules", "dist"];
     await mkdir(backup);
     if (tarballUrl) {
-      paths.push("src", "public", "scripts", "package.json",
-        "bun.lock", "index.html", "vite.config.ts", "tsconfig.json");
+      paths.push("src", "public", "scripts", "package.json", "bun.lock",
+        "index.html", "vite.config.ts", "tsconfig.json", "components.json",
+        "native/android", "native/hyperconnect/crates",
+        "native/hyperconnect/Cargo.toml", "native/hyperconnect/Cargo.lock");
+      // Preserve the installed bridge and local build cache under target/.
+      await mkdir(join(backup, "native/hyperconnect"), { recursive: true });
+      await mkdir(join(REPO_ROOT, "native/hyperconnect"), { recursive: true });
       // Leave local Worker credentials, dependencies and Wrangler state in place.
       await mkdir(join(backup, "worker"));
       await mkdir(join(REPO_ROOT, "worker"), { recursive: true });

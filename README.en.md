@@ -8,7 +8,7 @@ Control Android from a browser. Mirror the phone’s screen or open apps in sepa
 
 ## Install and connect
 
-Run WebADB on a machine that can reach your phone. Open the [local desktop](http://127.0.0.1:3000) in a browser.
+Run WebADB on a machine that can reach your phone. Open the [local desktop](http://127.0.0.1:3000) in a browser on that machine.
 
 | Host | Install | Connect |
 | --- | --- | --- |
@@ -17,6 +17,8 @@ Run WebADB on a machine that can reach your phone. Open the [local desktop](http
 | macOS | [Clone and build locally](#build-on-macos) | USB or wireless debugging |
 
 ### Docker and wireless debugging
+
+The command binds to loopback on the Docker host. To reach a NAS from another computer, run `ssh -N -L 3000:127.0.0.1:3000 user@nas` on that computer using your SSH login and hostname. Keep the tunnel open and visit the [local desktop](http://127.0.0.1:3000). An authenticated HTTPS reverse proxy also works.
 
 ```bash
 docker run --rm --name webadb \
