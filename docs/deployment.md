@@ -6,26 +6,26 @@
 
 | 渠道 | ADB | FFmpeg | 澎湃互联桥接程序 |
 | --- | --- | --- | --- |
-| 独立程序 | 另装 | 文件和链接推流时另装 | 另配 |
-| Homebrew | 另装 | Formula 依赖 | 另配 |
+| Linux 独立程序 | 另装 | 文件和链接推流时另装 | 另配 |
+| [macOS 本机编译](../README.md#macos-源码构建) | 另装 | 文件和链接推流时另装 | 另配 |
+| Linux Homebrew | 另装 | Formula 依赖 | 另配 |
 | GHCR 发布镜像 | 已包含 | 已包含 | v0.8.14 起已包含 |
 | 仓库源码构建的 Docker 镜像 | 已包含 | 已包含 | 构建时编译并复制到镜像 |
 | Bun 源码服务 | 另装 | 文件和链接推流时另装 | 按需构建 |
 
 ### 独立程序
 
-从 [GitHub Releases](https://github.com/awsl-project/awsl-webadb/releases/latest) 同一版本下载 `SHA256SUMS` 和一个程序。运行 `uname -m`，`x86_64` 对应 amd64，`arm64` 或 `aarch64` 对应 arm64。
+Linux 用户从 [GitHub Releases](https://github.com/awsl-project/awsl-webadb/releases/latest) 同一版本下载 `SHA256SUMS` 和一个程序。运行 `uname -m`，`x86_64` 对应 amd64，`arm64` 或 `aarch64` 对应 arm64。
 
 | 系统 | amd64 | arm64 |
 | --- | --- | --- |
 | Linux | `awsl-webadb-linux-amd64` | `awsl-webadb-linux-arm64` |
-| macOS | `awsl-webadb-macos-amd64` | `awsl-webadb-macos-arm64` |
 
-在下载目录执行，按平台修改 `file`。Linux 也可以把管道后的命令换成 `sha256sum -c -`。
+在下载目录执行，按架构修改 `file`。
 
 ```bash
-file=awsl-webadb-macos-arm64
-grep "  $file$" SHA256SUMS | shasum -a 256 -c -
+file=awsl-webadb-linux-amd64
+grep "  $file$" SHA256SUMS | sha256sum -c -
 ```
 
 确认输出文件名正确且校验结果为 `OK` 后再安装。先装好 [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)，需要媒体解码时安装 [FFmpeg](https://ffmpeg.org/download.html)。
@@ -42,7 +42,7 @@ awsl-webadb serve
 
 ### Homebrew
 
-按[首页步骤](../README.md#第一次连接)安装。Linux 使用发行版包管理器安装 ADB，跳过 macOS 的 cask 命令。需要后台运行时，先退出前台的 `serve` 并确保 ADB 已启动。
+配方仅适用于 Linux。按[首页步骤](../README.md#第一次连接)安装。需要后台运行时，先退出前台的 `serve` 并确保 ADB 已启动。
 
 ```bash
 brew services start awsl-project/webadb/awsl-webadb
