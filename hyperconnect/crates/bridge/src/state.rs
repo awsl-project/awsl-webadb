@@ -107,9 +107,27 @@ pub struct RememberedDevice {
 }
 
 impl RememberedDevice {
-    fn replaces(&self, old: &Self) -> bool {
-        self.account_id == old.account_id
-            && (self.ip == old.ip || (!self.peer_id.is_empty() && self.peer_id == old.peer_id))
+    fn remember(mut self, list: &mut Vec<Self>) {
+        list.retain_mut(|old| {
+            let same_ip = old.ip == self.ip;
+            let same_device = if self.peer_id.is_empty() || old.peer_id.is_empty() {
+                same_ip && (old.name.is_empty() || old.name == self.name)
+            } else {
+                self.peer_id == old.peer_id
+            };
+            if self.account_id == old.account_id && same_device {
+                if self.name == self.ip && old.name != old.ip {
+                    self.name.clone_from(&old.name);
+                }
+                return false;
+            }
+            if same_ip {
+                old.ip.clear();
+                old.port = 0;
+            }
+            true
+        });
+        list.push(self);
     }
 
     fn reconnect_target<'a>(list: &'a [Self], ip: &str, name: &str) -> Option<&'a Self> {
@@ -589,9 +607,7 @@ impl BridgeState {
         };
         let port = endpoint.port;
         let device_id = format!("hc-{}-{}", ip, port);
-        if self.devices.read().await.contains_key(&device_id) {
-            self.disconnect_device(owner_id, &device_id).await?;
-        }
+        self.close_device(owner_id, &device_id, false).await?;
 
         let mut opts = ConnectOptions::default();
         opts.device_name = "WebADB".into();
@@ -779,14 +795,23 @@ impl BridgeState {
     }
 
     pub async fn disconnect_device(&self, owner_id: &str, device_id: &str) -> Result<()> {
-        if let Some(existing) = self.devices.read().await.get(device_id)
+        self.close_device(owner_id, device_id, true).await
+    }
+
+    async fn close_device(&self, owner_id: &str, device_id: &str, pause: bool) -> Result<()> {
+        let mut devices = self.devices.write().await;
+        if let Some(existing) = devices.get(device_id)
             && existing.owner_id != owner_id
         {
             bail!("device belongs to another user");
         }
-        let Some(dev) = self.devices.write().await.remove(device_id) else {
+        let Some(dev) = devices.remove(device_id) else {
             return Ok(());
         };
+        drop(devices);
+        if pause {
+            self.pause_remembered_device(&dev).await;
+        }
         let screens: Vec<(String, Arc<OpenScreen>)> =
             dev.screens.write().await.drain().collect();
         for (stream_id, open) in screens {
@@ -801,7 +826,6 @@ impl BridgeState {
             relay.close().await;
         }
         let _ = dev.session.close().await;
-        self.pause_remembered_device(&dev.account_id, &dev.ip.to_string()).await;
         let _ = self.events.send(BridgeEvent::DeviceRemoved {
             device_id: device_id.to_string(),
         });
@@ -1208,20 +1232,15 @@ impl BridgeState {
 
     async fn remember_device(&self, entry: RememberedDevice) {
         let mut list = self.remembered.write().await;
-        list.retain_mut(|r| {
-            if r.ip == entry.ip {
-                r.paused = true;
-            }
-            !entry.replaces(r)
-        });
-        list.push(entry);
+        entry.remember(&mut list);
         save_remembered_devices(&list);
     }
 
-    async fn pause_remembered_device(&self, account_id: &str, ip: &str) {
+    async fn pause_remembered_device(&self, dev: &ConnectedDevice) {
         let mut list = self.remembered.write().await;
+        let ip = dev.ip.to_string();
         for item in list.iter_mut() {
-            if item.account_id == account_id && item.ip == ip {
+            if item.account_id == dev.account_id && item.ip == ip && item.port == dev.port {
                 item.paused = true;
             }
         }
@@ -1563,12 +1582,28 @@ mod tests {
         };
         let mut second = first.clone();
         second.ip = "192.168.1.22".into();
-        assert!(second.replaces(&first));
+        let mut records = vec![first.clone()];
+        second.clone().remember(&mut records);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].ip, second.ip);
         second.peer_id.clear();
-        assert!(!first.replaces(&second));
-        assert!(!second.replaces(&first));
+        let mut legacy = vec![second.clone()];
+        first.clone().remember(&mut legacy);
+        assert_eq!(legacy.len(), 2);
         second.peer_id = "bbbbbbbb".into();
-        assert!(!second.replaces(&first));
+        for account in ["account", "other"] {
+            let mut records = vec![first.clone()];
+            let mut replacement = second.clone();
+            replacement.account_id = account.into();
+            replacement.name = "Tablet".into();
+            replacement.ip = first.ip.clone();
+            replacement.remember(&mut records);
+            assert_eq!(records.len(), 2);
+            assert!(records[0].ip.is_empty());
+            assert_eq!(records[0].port, 0);
+            let moved = RememberedDevice::reconnect_target(&records, &second.ip, "Phone").unwrap();
+            assert_eq!(moved.peer_id, first.peer_id);
+        }
         second.paused = true;
         let mut list = [first, second];
         assert!(RememberedDevice::reconnect_target(&list, &list[0].ip, "Phone").is_some());
