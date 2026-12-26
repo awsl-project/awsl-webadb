@@ -1,11 +1,11 @@
-import type { AdbConnection } from "../src/types";
+import type { Adb } from "@yume-chan/adb";
 import {
   parseAndroidUsers,
   parseLauncherApps,
   parseUserId,
 } from "../shared/apps";
 
-export async function readAndroidUsers(adb: AdbConnection) {
+export async function readAndroidUsers(adb: Adb) {
   const run = (args: string[]) =>
     adb.subprocess.noneProtocol.spawn(args).wait().toString();
   const [output, current] = await Promise.all([
@@ -16,7 +16,7 @@ export async function readAndroidUsers(adb: AdbConnection) {
 }
 
 export async function readAndroidApps(
-  adb: AdbConnection,
+  adb: Adb,
   selectedUser?: number,
 ) {
   const users = await readAndroidUsers(adb);

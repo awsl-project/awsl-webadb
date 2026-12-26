@@ -68,7 +68,7 @@ const allowedOrigins = new Set(
     .filter(Boolean),
 );
 const sourceDistDir = resolve(
-  fileURLToPath(new URL("../dist", import.meta.url)),
+  fileURLToPath(new URL("../../dist", import.meta.url)),
 );
 const embeddedDistDir = resolve(
   fileURLToPath(new URL("./dist", import.meta.url)),

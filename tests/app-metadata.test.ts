@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fetchAppMetadata } from "../src/lib/app-metadata";
+import { fetchAppMetadata } from "../src/web/lib/app-metadata";
 
 test("app metadata retries temporary failures and respects cancellation and permanent errors", async () => {
   let attempts = 0;

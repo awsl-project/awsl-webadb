@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { AdbServerWebSocketConnector } from "../src/lib/adb-server-websocket";
+import { AdbServerWebSocketConnector } from "../src/web/lib/adb-server-websocket";
 
 class TestSocket extends EventTarget {
   static OPEN = 1;

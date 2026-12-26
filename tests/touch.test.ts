@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { touchPacket, validTouchPacket } from "../shared/touch";
+import { touchPacket, validTouchPacket } from "../src/shared/touch";
 
 test("touch packets stay on the display and carry a known action", () => {
   const valid = (action: number, x: number, y: number) =>

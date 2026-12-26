@@ -6,14 +6,14 @@ import { fileURLToPath } from "node:url";
 
 export default defineConfig({
   resolve: {
-    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    alias: { "@": fileURLToPath(new URL("./src/web", import.meta.url)) },
   },
   plugins: [
     react(),
     tailwindcss(),
     VitePWA({
       strategies: "injectManifest",
-      srcDir: "src",
+      srcDir: "src/web",
       filename: "sw.ts",
       registerType: "prompt",
       includeManifestIcons: false,

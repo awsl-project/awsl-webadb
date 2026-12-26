@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { framePacket, MAX_CAMERA_FRAME } from "../src/lib/file-camera";
+import { framePacket, MAX_CAMERA_FRAME } from "../src/server/file-camera";
 
 test("camera frames use a network byte order length followed by unchanged bytes", () => {
   const data = new Uint8Array([0xff, 0xd8, 0x0a, 0x00, 0xff, 0xd9]);

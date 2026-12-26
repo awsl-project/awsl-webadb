@@ -11,10 +11,10 @@ camera_jar="${CAMERA_JAVA_HOME:+$CAMERA_JAVA_HOME/bin/}jar"
 build_dir="$(mktemp -d)"
 trap 'rm -rf "$build_dir"' EXIT
 mkdir -p "$build_dir/classes" "$build_dir/dex" "$project_dir/public/camera"
-find "$project_dir/android/camera/src" -name '*.java' -print > "$build_dir/sources"
+find "$project_dir/native/android/camera/src" -name '*.java' -print > "$build_dir/sources"
 "$camera_javac" --release 17 -cp "$CAMERA_ANDROID_JAR" -d "$build_dir/classes" @"$build_dir/sources"
 "$camera_javac" --release 17 -cp "$build_dir/classes:$CAMERA_ANDROID_JAR" \
-  -d "$build_dir/tests" "$project_dir/android/camera/test/com/webadb/camera/CameraPreviewTest.java"
+  -d "$build_dir/tests" "$project_dir/native/android/camera/test/com/webadb/camera/CameraPreviewTest.java"
 "$camera_java" -cp "$build_dir/tests:$build_dir/classes:$CAMERA_ANDROID_JAR" com.webadb.camera.CameraPreviewTest
 "$camera_jar" --create --file "$build_dir/classes.jar" --no-manifest --date=2020-01-01T00:00:00Z -C "$build_dir/classes" .
 jdk_lib=()

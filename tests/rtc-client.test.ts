@@ -1,8 +1,8 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { DeliveryWatch, startBrowserCamera } from "../src/lib/browser-camera";
-import { AppPreview } from "../src/lib/app-preview";
-import { RtcViewer } from "../src/lib/rtc";
-import { TouchGesture } from "../src/lib/touch-gesture";
+import { DeliveryWatch, startBrowserCamera } from "../src/web/lib/browser-camera";
+import { AppPreview } from "../src/web/lib/app-preview";
+import { RtcViewer } from "../src/web/lib/rtc";
+import { TouchGesture } from "../src/web/lib/touch-gesture";
 
 /** Connects at once and never delivers media. */
 class FakePeer extends EventTarget {

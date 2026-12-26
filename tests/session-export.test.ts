@@ -43,7 +43,7 @@ test("CLI exports validate proxy responses before replacing files", async () => 
         const process = Bun.spawn(
           [
             "bun",
-            "cli/index.ts",
+            "src/cli/index.ts",
             format,
             crypto.randomUUID(),
             "--url",

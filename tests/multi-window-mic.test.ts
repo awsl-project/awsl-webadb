@@ -3,10 +3,10 @@ import { EventEmitter } from "node:events";
 import express from "express";
 import type { AdbServerClient } from "@yume-chan/adb";
 import type { WebSocket } from "ws";
-import { installAppSessions } from "../server/app-sessions";
-import type { CameraUrlSource } from "../server/camera-source";
-import { MICROPHONE_PACKET_BYTES } from "../shared/microphone";
-import { streamBrowserMicrophone } from "../src/lib/browser-microphone";
+import { installAppSessions } from "../src/server/app-sessions";
+import type { CameraUrlSource } from "../src/server/camera-source";
+import { MICROPHONE_PACKET_BYTES } from "../src/shared/microphone";
+import { streamBrowserMicrophone } from "../src/web/lib/browser-microphone";
 
 class FakeMicWebSocket extends EventEmitter {
   readyState = 1;

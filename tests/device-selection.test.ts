@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { reconcileSelection } from "../src/lib/device-selection";
-import type { DeviceRecord } from "../src/types";
+import { reconcileSelection } from "../src/web/lib/device-selection";
+import type { DeviceRecord } from "../src/web/types";
 
 const device = (serial: string, transportId: bigint): DeviceRecord => ({
   serial,

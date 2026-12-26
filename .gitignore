@@ -11,3 +11,4 @@ bin/
 .wrangler/
 worker/.env.local
 hyperconnect/target/
+native/hyperconnect/target/

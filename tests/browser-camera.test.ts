@@ -1,5 +1,5 @@
 import { expect, mock, spyOn, test } from "bun:test";
-import { startBrowserCamera } from "../src/lib/browser-camera";
+import { startBrowserCamera } from "../src/web/lib/browser-camera";
 
 test("a lost webcam registration response releases the track and only its own producer", async () => {
   const track = Object.assign(new EventTarget(), { stop: mock(() => {}) });

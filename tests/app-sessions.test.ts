@@ -1,17 +1,17 @@
 import { expect, test } from "bun:test";
 import express from "express";
-import { installMcp } from "../server/mcp";
-import { createOriginGuard } from "../server/request-origin";
-import { installAppSessions } from "../server/app-sessions";
+import { installMcp } from "../src/server/mcp";
+import { createOriginGuard } from "../src/server/request-origin";
+import { installAppSessions } from "../src/server/app-sessions";
 import type { AdbServerClient } from "@yume-chan/adb";
-import type { CameraUrlSource } from "../server/camera-source";
+import type { CameraUrlSource } from "../src/server/camera-source";
 import {
   encodeVideoBatch,
   VIDEO_CONTENT_TYPE,
   VIDEO_DELTA,
   VIDEO_KEY,
   VIDEO_PREVIEW,
-} from "../shared/camera-formats";
+} from "../src/shared/camera-formats";
 
 async function fixture(
   prepareSource = async (_url: string) => {},
@@ -656,7 +656,7 @@ test("same package on two users opens independent sessions and controls only its
   const f = await fixture();
   const cli = async (...args: string[]) => {
     const child = Bun.spawn(
-      [process.execPath, "cli/index.ts", ...args, "--url", f.url],
+      [process.execPath, "src/cli/index.ts", ...args, "--url", f.url],
       { stdout: "pipe", stderr: "pipe" },
     );
     const [out, err, code] = await Promise.all([

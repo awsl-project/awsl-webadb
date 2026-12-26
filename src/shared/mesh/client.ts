@@ -12,8 +12,8 @@ import {
   verifyHandshakeAckProof,
   type ExportedKeypair,
   type InvitePayload,
-} from "../../../shared/mesh/crypto";
-import { deriveSasCode } from "../../../shared/mesh/roster";
+} from "./crypto";
+import { deriveSasCode } from "./roster";
 import {
   DEFAULT_ICE_SERVERS,
   MAX_CTRL_REASSEMBLY_BYTES,
@@ -37,7 +37,7 @@ import {
   type RtcSignalPayload,
   type TunnelHttpRequest,
   type TunnelHttpResponse,
-} from "../../../shared/mesh/protocol";
+} from "./protocol";
 
 export interface MeshWebSocketLike {
   readonly bufferedAmount?: number;
@@ -51,7 +51,7 @@ export interface MeshWebSocketLike {
 
 export type MeshWebSocketFactory = (url: string) => MeshWebSocketLike;
 
-import type { NodeP2pDiagnostics } from "../../../shared/nodes";
+import type { NodeP2pDiagnostics } from "../nodes";
 
 function summarizeIceCandidate(raw: string): string {
   const parts = raw.replace(/^a=/, "").trim().split(/\s+/);

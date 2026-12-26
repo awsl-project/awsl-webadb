@@ -14,12 +14,12 @@ function resolveBridgeBinary(): string | null {
     candidates.push(process.env.HYPERCONNECT_BRIDGE_BIN.trim());
   }
   const serverDir = dirname(fileURLToPath(import.meta.url));
-  const repoRoot = resolve(serverDir, "../..");
+  const repoRoot = resolve(serverDir, "../../..");
   const exe = process.platform === "win32" ? ".exe" : "";
   candidates.push(
     join(dirname(process.execPath), `hyperconnect-bridge${exe}`),
-    join(repoRoot, "hyperconnect", "target", "release", `hyperconnect-bridge${exe}`),
-    join(repoRoot, "hyperconnect", "target", "debug", `hyperconnect-bridge${exe}`),
+    join(repoRoot, "native", "hyperconnect", "target", "release", `hyperconnect-bridge${exe}`),
+    join(repoRoot, "native", "hyperconnect", "target", "debug", `hyperconnect-bridge${exe}`),
     resolve(`hyperconnect-bridge${exe}`),
   );
   for (const path of candidates) {
@@ -62,7 +62,7 @@ export function createHyperConnectBridge(): HyperConnectBridge {
     if (closed) throw new Error("澎湃互联服务正在关闭");
     if (!binaryPath) {
       throw new Error(
-        "未找到 hyperconnect-bridge 可执行文件，请先在 hyperconnect/ 目录执行 cargo build --release",
+        "未找到 hyperconnect-bridge 可执行文件，请先在 native/hyperconnect/ 目录执行 cargo build --release",
       );
     }
     const nextToken = randomBytes(24).toString("hex");

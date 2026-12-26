@@ -3,12 +3,12 @@ import { readFile, writeFile, stat, rename, rm } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { MAX_MESH_BODY_BYTES, meshResponse } from "../shared/mesh/protocol";
-import { cliMeshIdentity } from "./mesh-identity";
+import { cliMeshIdentity } from "../server/mesh/client-identity";
 import { createReadStream, createWriteStream } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import type { RememberedDevice } from "../shared/remembered-devices";
-import { version } from "../package.json";
+import { version } from "../../package.json";
 import { parseUserId } from "../shared/apps";
 import { fetchSessionExport } from "../shared/session-export";
 import { cameraFormat } from "../shared/camera-formats";
@@ -16,12 +16,11 @@ import { LOCAL_NODE_ID, NODE_UPDATE_TIMEOUT_MS, nodeApiPath } from "../shared/no
 import {
   KEY_MAP,
   filterElements,
-  formatTable,
-  parseCliArgs,
   resolveSessionTarget,
   type ElementNode,
   type SessionSummary,
-} from "./helpers";
+} from "../shared/automation";
+import { formatTable, parseCliArgs } from "./helpers";
 
 const parsed = parseCliArgs(process.argv.slice(2));
 const { options, flags, positional } = parsed;
@@ -108,7 +107,7 @@ const targetHostNode =
 const cliInviteArg = options.get("invite") ?? process.env.WEBADB_INVITE ?? "";
 const apiUrl = (path: string) => url + nodeApiPath(targetHostNode, path);
 
-let cliMeshClient: import("../src/lib/mesh/client").MeshTunnelClient | null =
+let cliMeshClient: import("../shared/mesh/client").MeshTunnelClient | null =
   null;
 
 async function loadCliInvite() {
@@ -154,7 +153,7 @@ async function getCliMeshClient() {
   if (cliMeshClient) return cliMeshClient;
   const invite = await loadCliInvite();
   if (!invite) return null;
-  const { MeshTunnelClient } = await import("../src/lib/mesh/client");
+  const { MeshTunnelClient } = await import("../shared/mesh/client");
   const client = new MeshTunnelClient({ invite, ...await cliMeshIdentity(invite.networkId) });
   await client.connect(Math.min(requestTimeoutMs, 10_000));
   cliMeshClient = client;
@@ -670,7 +669,7 @@ async function main() {
         "未找到 Mesh 网络配置，请先运行 awsl-webadb join <invite> 或传入 --invite",
       );
     }
-    const { runP2pDebug } = await import("./p2p-debug");
+    const { runP2pDebug } = await import("../server/mesh/p2p-debug");
     const report = await runP2pDebug({
       invite,
       targetHostNode,

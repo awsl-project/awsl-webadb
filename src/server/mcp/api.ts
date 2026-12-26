@@ -1,8 +1,8 @@
-import { cliMeshIdentity } from "../../cli/mesh-identity";
+import { cliMeshIdentity } from "../mesh/client-identity";
 import { decodeInviteToken } from "../../shared/mesh/crypto";
 import { MAX_MESH_BODY_BYTES, meshResponse } from "../../shared/mesh/protocol";
 import { nodeApiPath } from "../../shared/nodes";
-import { MeshTunnelClient } from "../../src/lib/mesh/client";
+import { MeshTunnelClient } from "../../shared/mesh/client";
 import { fetchSessionExport } from "../../shared/session-export";
 import { readBoundedBody } from "../read-bounded-body";
 

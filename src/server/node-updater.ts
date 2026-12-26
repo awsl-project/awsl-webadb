@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { NODE_UPDATE_TIMEOUT_MS } from "../shared/nodes";
-import { name as pkgName, version as pkgVersion } from "../package.json";
+import { name as pkgName, version as pkgVersion } from "../../package.json";
 
 const execFileAsync = promisify(execFile);
 const MODULE_PATH = fileURLToPath(import.meta.url);
@@ -13,7 +13,7 @@ const IS_STANDALONE_BINARY =
   MODULE_PATH.startsWith("/$bunfs") || MODULE_PATH.includes("/$bunfs/");
 const REPO_ROOT = IS_STANDALONE_BINARY
   ? ""
-  : resolve(dirname(MODULE_PATH), "..");
+  : resolve(dirname(MODULE_PATH), "../..");
 
 function isSupervisedProcess(): boolean {
   return Boolean(
@@ -139,7 +139,7 @@ async function stageUpdate(tarballUrl?: string) {
     const paths = ["node_modules", "dist"];
     await mkdir(backup);
     if (tarballUrl) {
-      paths.push("cli", "server", "shared", "src", "public", "scripts", "package.json",
+      paths.push("src", "public", "scripts", "package.json",
         "bun.lock", "index.html", "vite.config.ts", "tsconfig.json");
       // Leave local Worker credentials, dependencies and Wrangler state in place.
       await mkdir(join(backup, "worker"));
@@ -220,7 +220,7 @@ export async function runNodeSelfUpdate(options?: {
     const before = await getNodeVersionInfo();
     if (!before.canSelfUpdate) {
       throw new Error(
-        "当前为独立二进制程序，请通过 Homebrew (brew upgrade awsl-webadb) 或重新下载最新发行版进行更新",
+        "当前为独立程序，请通过原安装渠道升级。自行编译的版本请更新源码并重新构建",
       );
     }
     const method = options?.tarballUrl ? "tarball" : "git";

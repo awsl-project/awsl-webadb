@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { TouchGesture } from "../src/lib/touch-gesture";
+import { TouchGesture } from "../src/web/lib/touch-gesture";
 
 function setup() {
   const sent: string[] = [];

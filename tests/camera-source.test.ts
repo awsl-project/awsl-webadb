@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { JpegFrames, mediaUrl } from "../server/camera-source";
+import { JpegFrames, mediaUrl } from "../src/server/camera-source";
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { readFile, mkdtemp, rm } from "node:fs/promises";
@@ -9,8 +9,8 @@ import {
   openCameraFile,
   openCameraUrl,
   type CameraUrlSource,
-} from "../server/camera-source";
-import { CAMERA_FORMATS, cameraFormat } from "../shared/camera-formats";
+} from "../src/server/camera-source";
+import { CAMERA_FORMATS, cameraFormat } from "../src/shared/camera-formats";
 
 test("media sources accept network protocols and reject local or executable inputs", () => {
   for (const value of [

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { CameraRate } from "../src/lib/camera-rate";
+import { CameraRate } from "../src/web/lib/camera-rate";
 
 test("the camera label shows a rate, not the running total", () => {
   const rate = new CameraRate();

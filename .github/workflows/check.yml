@@ -60,8 +60,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.92.0
       - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
       - run: cargo test -p mi-proto -p hyperconnect-bridge
-        working-directory: hyperconnect
+        working-directory: native/hyperconnect
       - run: cargo test -p mi-core unix_secret_round_trip_and_legacy_migration
-        working-directory: hyperconnect
+        working-directory: native/hyperconnect
       - run: cargo build --release -p hyperconnect-bridge
-        working-directory: hyperconnect
+        working-directory: native/hyperconnect

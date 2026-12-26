@@ -2,7 +2,7 @@ import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import type { Express, Request } from "express";
 import { z } from "zod";
-import { name, version } from "../../package.json";
+import { name, version } from "../../../package.json";
 import { createTools } from "./tools";
 import { matchesNodeToken } from "../node-registry";
 import { WebAdbApi } from "./api";

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AndroidResources } from "../server/android-resources";
+import { AndroidResources } from "../src/server/android-resources";
 
 function chunk(type: number, header: number, body: Buffer) {
   const result = Buffer.alloc(header + body.length);

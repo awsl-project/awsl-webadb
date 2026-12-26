@@ -9,15 +9,15 @@ import {
   playDeviceAudioWithFallback,
   type DeviceAudioPlayer,
   type DeviceAudioSession,
-} from "../src/lib/device-audio";
+} from "../src/web/lib/device-audio";
 import {
   OPUS_AUDIO_DECODER_CONFIG,
   ScrcpyAudioPlayer,
   isOpusAudioSupported,
   selectAudioCodecs,
   type ScrcpyAudioCodecOption,
-} from "../src/lib/scrcpy-audio-player";
-import type { AdbConnection, MirrorSession } from "../src/types";
+} from "../src/web/lib/scrcpy-audio-player";
+import type { AdbConnection, MirrorSession } from "../src/web/types";
 
 const originalAudioDecoder = globalThis.AudioDecoder;
 const originalEncodedAudioChunk = globalThis.EncodedAudioChunk;

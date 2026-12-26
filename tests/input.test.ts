@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { videoPoint, wheelScroll } from "../src/lib/android-input";
+import { videoPoint, wheelScroll } from "../src/web/lib/android-input";
 
 test("letterboxed coordinates map to the device frame", () => {
   const rect = { left: 10, top: 20, width: 400, height: 400 };

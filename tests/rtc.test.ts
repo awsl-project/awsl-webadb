@@ -22,7 +22,7 @@ import {
   resendWindow,
   RtpFrameAssembler,
   sendDisplay,
-} from "../server/rtc";
+} from "../src/server/rtc";
 
 const nal = (type: number, size: number) => {
   const bytes = Buffer.alloc(4 + size, 0x55);

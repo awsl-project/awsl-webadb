@@ -2,9 +2,9 @@ import {
   RelayHub,
   type NearbyNodeRecord,
   type RelaySocket,
-} from "../shared/mesh/relay-room";
-import { createAuthController } from "../shared/mesh/auth-controller";
-import type { AuthStateSnapshot } from "../shared/mesh/auth";
+} from "../src/shared/mesh/relay-room";
+import { createAuthController } from "../src/shared/mesh/auth-controller";
+import type { AuthStateSnapshot } from "../src/shared/mesh/auth";
 
 interface CfWebSocket {
   accept(): void;

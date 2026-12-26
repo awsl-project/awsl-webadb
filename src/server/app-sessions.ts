@@ -17,8 +17,7 @@ import { WebSocket } from "ws";
 import {
   createFileCamera,
   type FileCameraSession,
-} from "../src/lib/file-camera";
-import type { AdbConnection } from "../src/types";
+} from "./file-camera";
 import { directVideo, relayVideo } from "../shared/app-video";
 import { validTouchPacket } from "../shared/touch";
 import { createTaskQueue } from "./task-queue";
@@ -66,7 +65,7 @@ export function installAppSessions(
   publicPort = 3000,
   dependencies = { createFileCamera, openCameraFile, openCameraUrl },
 ) {
-  type Device = { adb: AdbConnection; helper: FileCameraSession; video?: Promise<string> };
+  type Device = { adb: Adb; helper: FileCameraSession; video?: Promise<string> };
   type Session = AppSessionState & {
     lastUsed: number;
     reverseAddress?: string;
@@ -246,7 +245,7 @@ export function installAppSessions(
     const token = crypto.randomUUID();
     const filename = videoServerPath(token);
     try {
-      const assets = join(dirname(helperPath), "../assets");
+      const assets = join(dirname(helperPath), "../../assets");
       const files = await readdir(assets).catch(() => []);
       const name = files.find(name => /^server-[\w-]+\.bin$/.test(name));
       const bytes = await readFile(name
@@ -483,7 +482,7 @@ export function installAppSessions(
       await Promise.resolve(channel?.close()).catch(() => undefined);
     }
   };
-  const run = (args: string[], adb: AdbConnection) =>
+  const run = (args: string[], adb: Adb) =>
     adb.subprocess.noneProtocol.spawn(args.map(quote)).wait().toString();
   const launch = async (session: Session, current: Device) => {
     const resolved = await run(
