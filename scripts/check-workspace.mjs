@@ -38,8 +38,16 @@ export async function checkWorkspace(url) {
       const click = name => page.getByRole("button", { name, exact: true }).click();
       assert.equal(await tiles.count(), 16);
       assert.deepEqual(await tiles.locator(".phone-app-label").allTextContents().then(names => names.slice(0, 7)),
-        ["设备连接", "手机镜像", "文件管理", "设备控制", "推流", "电话短信", "WebADB 设置"]);
-      if (width === 1360) {
+        ["设备连接", "手机镜像", "文件管理", "设备控制", "推流", "WebADB 电话", "WebADB 设置"]);
+      if (width < 900) {
+        const label = tiles.nth(5).locator(".phone-app-label");
+        assert(await label.evaluate(el => el.scrollWidth <= el.clientWidth), "WebADB phone label must fit");
+        await click("打开WebADB 电话");
+        const panel = page.locator('.desk-panel[data-app="phone"]');
+        await panel.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+        assert.deepEqual(await panel.boundingBox(), { x: 0, y: 0, width, height });
+        await click("关闭WebADB 电话");
+      } else {
         const sims = [1, 2].map(id => ({ id, slot: id - 1, active: true, displayName: "SIM " + id }));
         const status = { transportId: "1", serial: "demo", call: { state: "idle" }, sims, defaultSmsSubId: 1 };
         let phone;
@@ -50,7 +58,7 @@ export async function checkWorkspace(url) {
         });
         await page.route("**/api/device/phone/**", route =>
           route.fulfill({ json: { ...status, messages: [], calls: [] } }));
-        await click("打开电话短信");
+        await click("打开WebADB 电话");
         await page.locator("nav").getByText("短信", { exact: true }).click();
         await click("写新短信");
         await page.locator("#pl-compose-number").fill("2025550142");

@@ -1,4 +1,4 @@
-.desk-panel[data-app="phone"] {
+.desk-panel[data-app="phone"]:not(.phone-sheet-mobile) {
   width: min(460px, 94vw);
   height: var(--panel-height);
 }
@@ -237,8 +237,7 @@
 .pl-dialer {
   display: flex;
   flex-direction: column;
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 auto;
   padding: 10px 16px 14px;
   gap: 10px;
 }
@@ -600,8 +599,9 @@
 }
 
 .pl-reply-row {
-  display: flex;
-  align-items: flex-end;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: end;
   gap: 8px;
 }
 
@@ -672,7 +672,7 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   border-top: 1px solid var(--pl-divider);
   background: var(--oh-bg);
-  padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+  padding: 6px;
   flex-shrink: 0;
 }
 

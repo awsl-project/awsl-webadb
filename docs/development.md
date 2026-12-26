@@ -28,7 +28,7 @@ bun run dev
 | 桌面、工具、弹层 | [App](../src/App.tsx)、[Launcher](../src/components/Launcher.tsx)、[通用组件](../src/components/ui) | 手机与桌面布局、旧收藏、键盘焦点、明暗主题 |
 | 应用窗口 | [前端会话](../src/hooks/useAppWindows.ts)、[服务端会话](../server/app-sessions.ts)、[共享类型](../shared/sessions.ts) | 用户隔离、会话复用、窗口关闭与资源释放 |
 | 手机镜像与推流 | [窗口预览](../src/lib/app-preview.ts)、[推流面板](../src/components/FileCameraPanel.tsx)、[浏览器采集](../src/lib/browser-camera.ts) | 区分窗口下行与摄像头上行，检查重连与回退 |
-| 电话短信 | [面板](../src/components/PhoneLinkPanel.tsx)、[实时桥接](../server/phone-bridge.ts)、[共享解析](../shared/phone.ts)、[Android 端](../android/phone) | 实时事件与轮询、来电校验、双卡、发送回执和语音路由 |
+| WebADB 电话 | [面板](../src/components/PhoneLinkPanel.tsx)、[实时桥接](../server/phone-bridge.ts)、[共享解析](../shared/phone.ts)、[Android 端](../android/phone) | 实时事件与轮询、来电校验、双卡、发送回执和语音路由 |
 | 小米澎湃互联 | [面板](../src/components/HyperConnectPanel.tsx)、[进程管理](../server/hyperconnect/bridge.ts)、[Rust 工作区](../hyperconnect) | 独立可执行文件、账号存储、局域网发现、退出清理 |
 | 客户端 | [CLI](../cli/index.ts)、[MCP](../server/mcp)、[协议](../shared) | 同一窗口的选择和复用，HTTP 与 Mesh 的传输限制 |
 

@@ -1,4 +1,4 @@
-import { Folder, Grid2X2, MonitorSmartphone, Phone, Radio, Settings, SlidersHorizontal, Smartphone } from "lucide-react";
+import { Folder, Grid2X2, MonitorSmartphone, PhoneCall, Radio, Settings, SlidersHorizontal, Smartphone } from "lucide-react";
 import { appKey, appLabel } from "../../shared/apps";
 import type { InstalledApp, PanelView } from "../types";
 import { AppIcon } from "./AppIconImage";
@@ -12,7 +12,7 @@ export const tools = {
   files: { title: "文件管理", icon: Folder, color: "#bf7506" },
   controls: { title: "设备控制", icon: SlidersHorizontal, color: "#625bc9" },
   camera: { title: "推流", icon: Radio, color: "#c94863" },
-  phone: { title: "电话短信", icon: Phone, color: "#16a34a" },
+  phone: { title: "WebADB 电话", icon: PhoneCall, color: "#16a34a" },
   settings: { title: "WebADB 设置", icon: Settings, color: "#53697a" },
 };
 
@@ -28,7 +28,10 @@ export const launcherLabel = (app: LauncherApp) => "tool" in app ? app.name : ph
 export const launcherName = (app: LauncherApp) => "packageName" in app && app.name === app.packageName
   ? app.name.split(".").at(-1) || app.name
   : phonePrefix(app) + app.name;
-export const launcherDetail = (app: LauncherApp) => "tool" in app ? "WebADB" : app.packageName;
+export const launcherDetail = (app: LauncherApp) => {
+  if (!("tool" in app)) return app.packageName;
+  return app.tool === "phone" ? "WebADB · 电话短信" : "WebADB";
+};
 
 export function LauncherIcon({ app, className, running, lazy }: {
   app: LauncherApp;
