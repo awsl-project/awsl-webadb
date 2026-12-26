@@ -3,8 +3,11 @@ import { readFile } from "node:fs/promises";
 const [tag, checksums] = process.argv.slice(2);
 if (!/^v\d+\.\d+\.\d+$/.test(tag || "") || !checksums)
   throw new Error("Usage: node scripts/homebrew-formula.mjs vX.Y.Z SHA256SUMS");
+const [major, minor, patch] = tag.slice(1).split(".").map(Number);
+const legacy = major === 0 && (minor < 8 || (minor === 8 && patch < 16));
 const hashes = new Map();
 for (const line of (await readFile(checksums, "utf8")).trim().split(/\r?\n/)) {
+  if (legacy && /^[a-f0-9]{64}\s+\*?awsl-webadb-macos-(amd64|arm64)$/.test(line)) continue;
   const match = line.match(/^([a-f0-9]{64})\s+\*?awsl-webadb-linux-(amd64|arm64)$/);
   if (!match || hashes.has(match[2])) throw new Error("Invalid or duplicate release checksum");
   hashes.set(match[2], match[1]);
