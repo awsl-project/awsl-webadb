@@ -19,6 +19,7 @@ import {
   normalizeNodeId,
   type NodeSummary,
 } from "../../shared/nodes";
+import type { HyperConnectDevice } from "../../shared/hyperconnect";
 import { createHyperConnectClient } from "../lib/hyperconnect";
 
 function hyperConnectTransportId(deviceId: string): bigint {
@@ -28,6 +29,22 @@ function hyperConnectTransportId(deviceId: string): bigint {
     hash = (hash * 16777619n) & 0xffffffffn;
   }
   return 900_000_000_000n + hash;
+}
+
+function hyperConnectRecord(node: NodeSummary, device: HyperConnectDevice): DeviceRecord {
+  return {
+    serial: device.id,
+    state: device.state === "device" ? "device" : "offline",
+    authenticating: false,
+    product: "hyperconnect",
+    model: device.name,
+    device: device.ip,
+    transportId: hyperConnectTransportId(device.id),
+    nodeId: node.id,
+    nodeName: node.name,
+    protocol: "hyperconnect",
+    hyperConnect: device,
+  };
 }
 
 const FALLBACK_NODES: NodeSummary[] = [
@@ -140,38 +157,27 @@ export function useDevices(
 
           const results = await Promise.allSettled(
             activeNodes.map(async (node) => {
+              if (!node.local && node.status !== "online") return [] as DeviceRecord[];
+              const connected = await createHyperConnectClient(node.id).listDevices()
+                .then(phones => phones.map(device => hyperConnectRecord(node, device)))
+                .catch(() => []);
               if (node.local && localHealthError) {
+                if (connected.length) return connected;
                 throw localHealthError;
-              }
-              if (!node.local && node.status !== "online") {
-                return [] as DeviceRecord[];
               }
               const list = node.local && localDevices
                 ? localDevices
-                : await getAdbClient(node.id).getDevices(TRACKED_STATES);
+                : await getAdbClient(node.id).getDevices(TRACKED_STATES).catch(error => {
+                    if (connected.length) return [];
+                    throw error;
+                  });
               const adbMapped: DeviceRecord[] = list.map((device) => ({
                 ...device,
                 nodeId: node.id,
                 nodeName: node.name,
                 protocol: "adb",
               }));
-              const hcDevices = await createHyperConnectClient(node.id)
-                .listDevices()
-                .catch(() => []);
-              const hcMapped: DeviceRecord[] = hcDevices.map((hc) => ({
-                serial: hc.id,
-                state: hc.state === "device" ? "device" : "offline",
-                authenticating: false,
-                product: "hyperconnect",
-                model: hc.name,
-                device: hc.ip,
-                transportId: hyperConnectTransportId(hc.id),
-                nodeId: node.id,
-                nodeName: node.name,
-                protocol: "hyperconnect",
-                hyperConnect: hc,
-              }));
-              return [...adbMapped, ...hcMapped];
+              return [...adbMapped, ...connected];
             }),
           );
 
@@ -249,10 +255,21 @@ export function useDevices(
     [devices],
   );
 
+  const selectHyperConnect = useCallback((nodeId: string, device: HyperConnectDevice) => {
+    const node = nodesRef.current.find(item => item.id === nodeId);
+    if (!node || device.state !== "device") return;
+    const record = hyperConnectRecord(node, device);
+    refreshGenRef.current++;
+    setRefreshing(false);
+    setDevices(items => [...items.filter(item => item.nodeId !== nodeId || item.hyperConnect?.id !== device.id), record]);
+    setSelection({ nodeId, serial: record.serial, transportId: record.transportId });
+  }, []);
+
   const currentSelector = useCallback(() => {
+    if (selectedDevice?.protocol === "hyperconnect") throw new Error("此功能需要 ADB 连接");
     if (!selectedTransportId) throw new Error("请先连接已授权的设备");
     return { transportId: BigInt(selectedTransportId) };
-  }, [selectedTransportId]);
+  }, [selectedTransportId, selectedDevice?.protocol]);
 
   const withDevice = useCallback(
     async <T>(action: (adb: AdbConnection) => Promise<T>) => {
@@ -399,6 +416,7 @@ export function useDevices(
     clearNodeSelection: (id: string) =>
       setSelection(current => current?.nodeId === id ? undefined : current),
     selectDevice,
+    selectHyperConnect,
     setSelectedTransportId,
     pendingAction,
     connectionError,

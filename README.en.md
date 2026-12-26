@@ -12,7 +12,7 @@ Run WebADB on a machine that can reach your phone. Open the [local desktop](http
 
 | Host | Install | Connect |
 | --- | --- | --- |
-| NAS or Docker host | [Docker](#docker-and-wireless-debugging) | Wireless debugging or Xiaomi HyperConnect |
+| NAS or Docker host | [Docker](#docker-and-wireless-debugging) | Wireless debugging or Xiaomi Hyper Connect |
 | Linux | [Binary or Homebrew](#install-on-linux) | USB or wireless debugging |
 | macOS | [Clone and build locally](#build-on-macos) | USB or wireless debugging |
 
@@ -107,7 +107,7 @@ For USB, enable USB debugging on the phone, connect the cable and approve the pr
 | Transfer files | **文件管理** browses, uploads and downloads files within Android’s access restrictions. |
 | Call or text | **WebADB 电话** includes a dialer, SMS threads, call history and SIM status. Check the SIM and recipient before sending. The phone-side composer requires a final tap on the phone. Browser call audio and eSIM switching depend on device and SIM support. |
 | Provide camera input | **推流** accepts an image, a looping video, a direct media URL or the browser camera. This requires Android 16 VirtualCamera support and applies to WebADB app windows only. |
-| Connect compatible Xiaomi devices | **设备连接 → 澎湃互联** uses a separate LAN bridge. Sign in with the same Xiaomi account and enable cross-device features on the phone. |
+| Connect compatible Xiaomi devices | **设备连接 → 澎湃互联** uses a separate LAN bridge. Select the phone to open the WebADB desktop. Open an app on the phone or in the mirror. **全部应用 → 最近应用** automatically refreshes the recent apps and icons supplied by Hyper Connect without ADB. Sign in with the same Xiaomi account and enable cross-device features on the phone. |
 | Install the PWA | Use the browser’s install menu or Safari’s Add to Home Screen over HTTPS or localhost. Device actions require a live server. |
 
 <table>

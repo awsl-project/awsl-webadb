@@ -1,6 +1,6 @@
-//! Phone recent apps, full app search and icons through Mirror's SDK service.
+//! Phone recent apps and icons through Mirror's SDK service.
 //!
-//! Keeps one app-search channel per device session so repeated queries reuse
+//! Keeps one recent-apps channel per device session so repeated queries reuse
 //! the same channel without re-running channel setup on the phone.
 
 use std::time::Duration;

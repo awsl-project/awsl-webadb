@@ -27,7 +27,7 @@ docker run --rm --name webadb \
   ghcr.io/awsl-project/awsl-webadb:latest
 ```
 
-在「设备连接 → ADB 无线」中先配对，再用无线调试主页上的端口连接。两个端口通常不同。小米用户也可以点亮手机，在「澎湃互联」登录同一小米账号，输入手机 IP 直连。[容器升级与投屏排障](docs/deployment.md#小米澎湃互联)
+在「设备连接 → ADB 无线」中先配对，再用无线调试主页上的端口连接。两个端口通常不同。小米用户也可以点亮手机，在「澎湃互联」登录同一小米账号，输入手机 IP 直连。连接后可[使用 Hyper Connect 桌面和独立应用窗口](docs/guide.md#澎湃互联hyper-connect桌面)。[容器升级与投屏排障](docs/deployment.md#小米澎湃互联)
 
 ### macOS 源码构建
 

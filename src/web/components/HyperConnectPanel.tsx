@@ -3,7 +3,8 @@ import { AppWindow, ClipboardCopy, ClipboardPaste, MonitorSmartphone, QrCode, Re
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { createHyperConnectClient } from "../lib/hyperconnect";
-import { HyperConnectScreenWindow } from "./HyperConnectScreenWindow";
+import { phoneApp } from "../hooks/useHyperConnectApps";
+import type { ScreenRequest } from "../hooks/useHyperConnectWindows";
 import { LOCAL_NODE_ID, nodeApiPath } from "../../shared/nodes";
 import type {
   HyperConnectAccount,
@@ -12,13 +13,14 @@ import type {
   HyperConnectQrState,
   HyperConnectRecentApp,
   HyperConnectRelay,
-  HyperConnectScreen,
   HyperConnectStatus,
 } from "../../shared/hyperconnect";
 
 export interface HyperConnectPanelProps {
   nodeId: string;
   active: boolean;
+  onUse: (nodeId: string, device: HyperConnectDevice, request?: ScreenRequest) => void;
+  onDisconnect: () => void;
   onMessage?: (msg: string) => void;
 }
 
@@ -34,7 +36,7 @@ const REGIONS = [
 export function HyperConnectPanel({
   nodeId,
   active,
-  onMessage,
+  onMessage, onUse, onDisconnect,
 }: HyperConnectPanelProps) {
   const client = useMemo(() => createHyperConnectClient(nodeId), [nodeId]);
   const [status, setStatus] = useState<HyperConnectStatus | null>(null);
@@ -61,12 +63,6 @@ export function HyperConnectPanel({
     deviceId: string;
     kind: "mirror" | "attach";
   } | null>(null);
-  const [openScreens, setOpenScreens] = useState<HyperConnectScreen[]>([]);
-  const openScreensRef = useRef<HyperConnectScreen[]>([]);
-  openScreensRef.current = openScreens;
-  const [activeStreamId, setActiveStreamId] = useState("");
-  const zCounterRef = useRef(80);
-  const [zMap, setZMap] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pollTimerRef = useRef<number | null>(null);
@@ -77,17 +73,6 @@ export function HyperConnectPanel({
       pollTimerRef.current = null;
     }
   }, []);
-
-  // Clean up any open bridge screen sessions when the panel unmounts
-  useEffect(() => {
-    return () => {
-      for (const screen of openScreensRef.current) {
-        void client
-          .closeScreen(screen.deviceId, screen.streamId)
-          .catch(() => undefined);
-      }
-    };
-  }, [client]);
 
   const refresh = useCallback(async () => {
     setError("");
@@ -255,8 +240,7 @@ export function HyperConnectPanel({
         name: item.name,
         deviceType: item.deviceType,
       });
-      onMessage?.(`已通过澎湃互联连接 ${dev.name}`);
-      await refresh();
+      onUse(nodeId, dev);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -281,8 +265,7 @@ export function HyperConnectPanel({
     try {
       const dev = await client.connectDevice({ ip: match[1]!, port });
       setManualAddress("");
-      onMessage?.(`已通过澎湃互联连接 ${dev.name}`);
-      await refresh();
+      onUse(nodeId, dev);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -295,7 +278,7 @@ export function HyperConnectPanel({
     setError("");
     try {
       await client.disconnectDevice(deviceId);
-      setOpenScreens((prev) => prev.filter((s) => s.deviceId !== deviceId));
+      onDisconnect();
       onMessage?.("已断开澎湃互联设备");
       await refresh();
     } catch (err) {
@@ -305,50 +288,10 @@ export function HyperConnectPanel({
     }
   };
 
-  const focusScreen = (streamId: string) => {
-    const nextZ = ++zCounterRef.current;
-    setZMap((prev) => ({ ...prev, [streamId]: nextZ }));
-    setActiveStreamId(streamId);
-  };
-
-  const handleOpenDesktop = async (deviceId: string) => {
-    setBusy(true);
-    setError("");
-    try {
-      const screen = await client.openScreen(deviceId, { kind: "desktop" });
-      setOpenScreens((prev) => [...prev, screen]);
-      focusScreen(screen.streamId);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setError(
-        message.includes("timed out waiting for phone to create screen")
-          ? "等待手机创建投屏超时，请解锁手机后重试，并留意手机上的投屏授权提示。"
-          : message,
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleOpenApp = async (deviceId: string, packageName: string) => {
+  const handleOpenApp = (device: HyperConnectDevice, packageName: string) => {
     const pkg = packageName.trim();
-    if (!pkg) return;
-    setBusy(true);
-    setError("");
-    try {
-      const screen = await client.openScreen(deviceId, {
-        kind: "app",
-        packageName: pkg,
-        width: 540,
-        height: 960,
-      });
-      setOpenScreens((prev) => [...prev, screen]);
-      focusScreen(screen.streamId);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
+    const item = recentByDevice[device.id]?.find(app => app.packageName === pkg);
+    onUse(nodeId, device, { kind: "app", app: phoneApp(pkg, item?.name, item?.iconBase64) });
   };
 
   const handleLoadRecent = async (deviceId: string) => {
@@ -362,15 +305,6 @@ export function HyperConnectPanel({
     } finally {
       setBusy(false);
     }
-  };
-
-  const handleCloseScreen = async (screen: HyperConnectScreen) => {
-    setOpenScreens((prev) =>
-      prev.filter((item) => item.streamId !== screen.streamId),
-    );
-    await client
-      .closeScreen(screen.deviceId, screen.streamId)
-      .catch(() => undefined);
   };
 
   const handlePushClipboard = async (deviceId: string) => {
@@ -431,7 +365,7 @@ export function HyperConnectPanel({
     <div className="mt-3 rounded-lg border border-border/60 bg-muted/20 p-3 text-sm space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <strong className="text-sm">小米澎湃互联（免 ADB）</strong>
+          <strong className="text-sm">小米澎湃互联 · Hyper Connect</strong>
           <p className="text-xs text-muted-foreground">
             使用同一小米账号扫码登录，自动发现局域网内开启澎湃互联的小米 / 红米设备。
           </p>
@@ -563,17 +497,8 @@ export function HyperConnectPanel({
               onClick={() => {
                 const req = phoneCastPrompt;
                 setPhoneCastPrompt(null);
-                void client
-                  .openScreen(req.deviceId, {
-                    kind: req.kind === "attach" ? "attach" : "desktop",
-                  })
-                  .then((screen) => {
-                    setOpenScreens((prev) => [...prev, screen]);
-                    focusScreen(screen.streamId);
-                  })
-                  .catch((err) =>
-                    setError(err instanceof Error ? err.message : String(err)),
-                  );
+                const device = devices.find(item => item.id === req.deviceId);
+                if (device) onUse(nodeId, device, { kind: req.kind === "attach" ? "attach" : "desktop" });
               }}
               type="button"
             >
@@ -616,25 +541,28 @@ export function HyperConnectPanel({
                     <div className="min-w-0">
                       <div className="truncate font-medium">{dev.name}</div>
                       <div className="font-mono text-muted-foreground">
-                        {dev.ip}:{dev.port} · 澎湃互联
+                        {dev.ip}:{dev.port} · Hyper Connect
                         {!canMirror ? " · 无妙享桌面" : ""}
                       </div>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <Button size="xs" variant="default" disabled={busy} onClick={() => onUse(nodeId, dev)} type="button">
+                      进入桌面
+                    </Button>
                     {canMirror ? (
                       <Button
                         size="xs"
                         variant="default"
                         disabled={busy}
-                        onClick={() => void handleOpenDesktop(dev.id)}
+                        onClick={() => onUse(nodeId, dev, { kind: "desktop" })}
                         type="button"
                       >
                         <MonitorSmartphone className="size-3.5" aria-hidden="true" />
                         屏幕镜像
                       </Button>
                     ) : null}
-                    {canAppWin ? (
+                    {canAppWin && caps?.recentApps !== false ? (
                       <Button
                         size="xs"
                         variant="outline"
@@ -668,7 +596,7 @@ export function HyperConnectPanel({
                       size="xs"
                       variant="outline"
                       disabled={busy}
-                      onClick={() => void handleOpenApp(dev.id, relayApp.package)}
+                      onClick={() => handleOpenApp(dev, relayApp.package)}
                       type="button"
                     >
                       接力打开
@@ -684,7 +612,7 @@ export function HyperConnectPanel({
                         size="xs"
                         variant="outline"
                         disabled={busy}
-                        onClick={() => void handleOpenApp(dev.id, app.packageName)}
+                        onClick={() => handleOpenApp(dev, app.packageName)}
                         type="button"
                       >
                         {app.iconBase64 ? (
@@ -713,7 +641,7 @@ export function HyperConnectPanel({
                       size="xs"
                       variant="outline"
                       disabled={busy || !customPkg.trim()}
-                      onClick={() => void handleOpenApp(dev.id, customPkg)}
+                      onClick={() => handleOpenApp(dev, customPkg)}
                       type="button"
                     >
                       独立窗口
@@ -797,18 +725,6 @@ export function HyperConnectPanel({
           })}
         </div>
       ) : null}
-
-      {openScreens.map((screen) => (
-        <HyperConnectScreenWindow
-          key={screen.streamId}
-          nodeId={nodeId}
-          screen={screen}
-          zIndex={zMap[screen.streamId] ?? 80}
-          active={activeStreamId === screen.streamId}
-          onFocus={() => focusScreen(screen.streamId)}
-          onClose={() => void handleCloseScreen(screen)}
-        />
-      ))}
 
       {/* Discovered LAN Devices */}
       <div className="space-y-2">

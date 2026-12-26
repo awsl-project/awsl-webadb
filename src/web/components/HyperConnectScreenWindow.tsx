@@ -14,14 +14,19 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DesktopWindow, type DesktopWindowState } from "./DesktopWindow";
 import { createHyperConnectClient } from "../lib/hyperconnect";
+import { displaySize } from "../hooks/useHyperConnectWindows";
 import { ANDROID_KEYS } from "../lib/android-input";
 import { DEFAULT_ICE_SERVERS } from "../../shared/mesh/protocol";
-import { LOCAL_NODE_ID } from "../../shared/nodes";
+import { mediaSocket, playHyperConnectVideo } from "../lib/hyperconnect-video";
 import type { HyperConnectScreen } from "../../shared/hyperconnect";
 
 export interface HyperConnectScreenWindowProps {
   nodeId: string;
   screen: HyperConnectScreen;
+  name: string;
+  mobile: boolean;
+  minimized: boolean;
+  onMinimize: () => void;
   zIndex: number;
   active: boolean;
   onFocus: () => void;
@@ -50,7 +55,7 @@ function modifierMeta(event: KeyboardEvent): number {
 
 export function HyperConnectScreenWindow({
   nodeId,
-  screen,
+  screen, name, mobile, minimized, onMinimize,
   zIndex,
   active,
   onFocus,
@@ -58,8 +63,10 @@ export function HyperConnectScreenWindow({
 }: HyperConnectScreenWindowProps) {
   const client = useMemo(() => createHyperConnectClient(nodeId), [nodeId]);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [fallback, setFallback] = useState(false);
   const lastMoveRef = useRef(0);
-  const resizeTimerRef = useRef<number | null>(null);
+  const [resizeError, setResizeError] = useState("");
   const [rtcState, setRtcState] = useState<"connecting" | "connected" | "error">(
     "connecting",
   );
@@ -70,16 +77,14 @@ export function HyperConnectScreenWindow({
   const [dragOver, setDragOver] = useState(false);
   const [dropNotice, setDropNotice] = useState("");
   const [winState, setWinState] = useState<DesktopWindowState>(() => {
-    const aspect =
-      screen.width > 0 && screen.height > 0
-        ? screen.width / screen.height
-        : 9 / 20;
-    const height = Math.min(720, Math.max(420, window.innerHeight - 140));
-    const width = Math.round(
-      Math.min(920, Math.max(320, (height - 92) * aspect + 2)),
-    );
+    const w = screen.width || screen.realWidth || 9;
+    const h = screen.height || screen.realHeight || 18;
+    const aspect = screen.landscape && h > w ? h / w : w / h;
+    const available = Math.max(234, Math.min(720, window.innerHeight - 210));
+    const width = Math.round(Math.min(window.innerWidth, 1060, Math.max(320, available * aspect + 2)));
+    const height = Math.round(Math.min(available, (width - 2) / aspect)) + 84;
     return {
-      id: `hc-${screen.streamId}`,
+      id: `hyperconnect-${screen.streamId}`,
       open: true,
       minimized: false,
       maximized: false,
@@ -91,13 +96,66 @@ export function HyperConnectScreenWindow({
     };
   });
 
+  const resizable = screen.kind === "app" && Boolean(screen.packageName);
   useEffect(() => {
-    setWinState((prev) => (prev.zIndex === zIndex ? prev : { ...prev, zIndex }));
-  }, [zIndex]);
+    const video = videoRef.current;
+    if (!video || !resizable || minimized) return;
+    let timer = 0;
+    let disposed = false;
+    let previous = "";
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      window.clearTimeout(timer);
+      if (!width || !height) return;
+      const size = displaySize(width, height);
+      const key = `${size.width}x${size.height}`;
+      if (previous === key) return;
+      timer = window.setTimeout(async () => {
+        previous = key;
+        try {
+          await client.resizeScreen(screen.deviceId, screen.streamId, size.width, size.height);
+          if (!disposed) setResizeError("");
+        } catch {
+          if (!disposed) setResizeError("手机未能调整窗口尺寸，已保留原画面");
+        }
+      }, 250);
+    });
+    observer.observe(video);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [client, minimized, resizable, screen.deviceId, screen.streamId]);
 
   // WebRTC H.264 video session
   useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const ready = () => {
+      setRtcState("connected");
+      setRtcError("");
+    };
+    const error = (message: string) => {
+      setRtcState("error");
+      setRtcError(message);
+    };
+    if (fallback && canvasRef.current) {
+      return playHyperConnectVideo(mediaSocket(nodeId, screen.streamId), canvasRef.current, ready, error);
+    }
+    const switchStream = (message: string) => {
+      if (!window.VideoDecoder) return error(message);
+      setRtcState("connecting");
+      setFallback(true);
+    };
+    if (!window.RTCPeerConnection) return switchStream("浏览器不支持视频接收");
     let disposed = false;
+    const timeout = window.setTimeout(() => switchStream("等待 WebRTC 首帧超时"), 6000);
+    const playing = () => {
+      window.clearTimeout(timeout);
+      ready();
+    };
+    video.addEventListener("playing", playing);
     const pc = new RTCPeerConnection({ iceServers: DEFAULT_ICE_SERVERS });
     const transceiver = pc.addTransceiver("video", { direction: "recvonly" });
     const caps = RTCRtpReceiver.getCapabilities?.("video")?.codecs ?? [];
@@ -109,8 +167,7 @@ export function HyperConnectScreenWindow({
     }
 
     pc.addEventListener("track", (event) => {
-      const video = videoRef.current;
-      if (!video) return;
+      if (disposed) return;
       const stream = event.streams[0] ?? new MediaStream([event.track]);
       video.srcObject = stream;
       void video.play().catch(() => undefined);
@@ -118,15 +175,8 @@ export function HyperConnectScreenWindow({
 
     pc.addEventListener("connectionstatechange", () => {
       if (disposed) return;
-      if (pc.connectionState === "connected") {
-        setRtcState("connected");
-        setRtcError("");
-      } else if (
-        pc.connectionState === "failed" ||
-        pc.connectionState === "closed"
-      ) {
-        setRtcState("error");
-        setRtcError("WebRTC 视频流已断开");
+      if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+        switchStream("WebRTC 视频流已断开");
       }
     });
 
@@ -157,8 +207,7 @@ export function HyperConnectScreenWindow({
         await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
       } catch (err) {
         if (!disposed) {
-          setRtcState("error");
-          setRtcError(err instanceof Error ? err.message : String(err));
+          switchStream(err instanceof Error ? err.message : String(err));
         }
       }
     };
@@ -166,22 +215,19 @@ export function HyperConnectScreenWindow({
 
     return () => {
       disposed = true;
+      window.clearTimeout(timeout);
+      video.removeEventListener("playing", playing);
+      video.srcObject = null;
       pc.close();
     };
-  }, [client, screen.deviceId, screen.streamId]);
+  }, [client, fallback, nodeId, screen.deviceId, screen.streamId]);
 
   // Optional AAC audio over media WebSocket when unmuted (local & remote LAN nodes)
   useEffect(() => {
     if (audioMuted || typeof AudioDecoder === "undefined") {
       return;
     }
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const mediaPath =
-      nodeId === LOCAL_NODE_ID
-        ? `/ws/hyperconnect/media/${encodeURIComponent(screen.streamId)}`
-        : `/ws/nodes/${encodeURIComponent(nodeId)}/hyperconnect-media/${encodeURIComponent(screen.streamId)}`;
-    const ws = new WebSocket(`${proto}//${window.location.host}${mediaPath}`);
-    ws.binaryType = "arraybuffer";
+    const ws = mediaSocket(nodeId, screen.streamId);
     const ctx = new AudioContext({ sampleRate: 48000 });
     let nextTime = ctx.currentTime;
     const decoder = new AudioDecoder({
@@ -245,8 +291,8 @@ export function HyperConnectScreenWindow({
       if (!video) return null;
       const rect = video.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
-      const vw = video.videoWidth || screen.width || 1080;
-      const vh = video.videoHeight || screen.height || 2400;
+      const vw = canvasRef.current?.width || video.videoWidth || screen.width || 1080;
+      const vh = canvasRef.current?.height || video.videoHeight || screen.height || 2400;
       // Account for object-contain letterboxing inside the video element box
       const scale = Math.min(rect.width / vw, rect.height / vh);
       const renderedW = vw * scale;
@@ -362,19 +408,13 @@ export function HyperConnectScreenWindow({
       .catch(() => undefined);
   };
 
-  const handleResize = (width: number, height: number) => {
-    setWinState((prev) => ({ ...prev, width, height }));
-    if (screen.kind !== "app") return;
-    if (resizeTimerRef.current !== null) {
-      window.clearTimeout(resizeTimerRef.current);
-    }
-    resizeTimerRef.current = window.setTimeout(() => {
-      const contentW = Math.max(320, Math.round(width - 2));
-      const contentH = Math.max(320, Math.round(height - 92));
-      void client
-        .resizeScreen(screen.deviceId, screen.streamId, contentW, contentH)
-        .catch(() => undefined);
-    }, 250);
+  const rotate = () => {
+    setWinState(prev => {
+      const width = Math.max(260, Math.min(window.innerWidth, prev.height - 82));
+      const height = Math.min(window.innerHeight - 100, prev.width + 82);
+      const x = Math.max(0, Math.min(prev.x, window.innerWidth - width));
+      return { ...prev, width, height, x };
+    });
   };
 
   const handleSendText = () => {
@@ -440,24 +480,26 @@ export function HyperConnectScreenWindow({
 
   const title =
     screen.kind === "desktop"
-      ? "澎湃互联 · 屏幕镜像"
-      : `${screen.appName || screen.packageName || "独立应用"} (澎湃互联)`;
+      ? "手机镜像 · Hyper Connect"
+      : `${screen.appName || name || screen.packageName || "独立应用"} · Hyper Connect`;
 
   return (
     <DesktopWindow
-      state={winState}
+      state={{ ...winState, zIndex, minimized }}
+      className={mobile ? "android-app-stream-window" : ""}
+      canMaximize={!mobile}
       title={title}
       icon={screen.kind === "desktop" ? "smartphone" : "apps"}
       active={active}
       onFocus={onFocus}
       onMove={(x, y) => setWinState((prev) => ({ ...prev, x, y }))}
-      onMinimize={() =>
-        setWinState((prev) => ({ ...prev, minimized: !prev.minimized }))
-      }
+      onMinimize={onMinimize}
+      onRotate={resizable && !mobile && !winState.maximized ? rotate : undefined}
       onMaximize={() =>
         setWinState((prev) => ({ ...prev, maximized: !prev.maximized }))
       }
-      onResize={handleResize}
+      onResize={mobile || winState.maximized ? undefined : (width, height) =>
+        setWinState(prev => ({ ...prev, width, height }))}
       onClose={onClose}
       audioAvailable={typeof AudioDecoder !== "undefined"}
       audioMuted={audioMuted}
@@ -472,34 +514,36 @@ export function HyperConnectScreenWindow({
         onDragLeave={() => setDragOver(false)}
         onDrop={handleDrop}
       >
-        <div className="relative flex flex-1 items-center justify-center overflow-hidden">
+        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
           <video
             ref={videoRef}
             autoPlay
             playsInline
             muted
-            className="h-full w-full select-none object-contain"
+            className="h-full w-full touch-none select-none object-contain"
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onWheel={handleWheel}
             onContextMenu={(e) => e.preventDefault()}
           />
+          {fallback && <canvas ref={canvasRef} width={0} height={0}
+            className="pointer-events-none absolute inset-0 h-full w-full object-contain" />}
           {dragOver ? (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center border-2 border-dashed border-sky-400 bg-sky-500/20 text-xs font-medium text-white">
               释放以通过 MiShare 发送文件到设备
             </div>
           ) : null}
-          {dropNotice ? (
+          {dropNotice || resizeError ? (
             <div className="pointer-events-none absolute bottom-3 rounded bg-black/80 px-2.5 py-1 text-xs text-white">
-              {dropNotice}
+              {dropNotice || resizeError}
             </div>
           ) : null}
           {rtcState !== "connected" ? (
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 text-xs text-white">
               <span>
                 {rtcState === "connecting"
-                  ? "正在建立澎湃互联 WebRTC 画面…"
+                  ? "正在连接手机画面…"
                   : rtcError || "画面连接失败"}
               </span>
             </div>
@@ -523,7 +567,7 @@ export function HyperConnectScreenWindow({
           </div>
         ) : null}
 
-        <div className="flex h-10 items-center justify-between border-t border-white/10 bg-zinc-950 px-2 text-zinc-300">
+        <div className="flex h-[calc(2.5rem+env(safe-area-inset-bottom))] shrink-0 items-center justify-between border-t border-white/10 bg-zinc-950 px-2 pb-[env(safe-area-inset-bottom)] text-zinc-300">
           <div className="flex items-center gap-1">
             <Button
               size="icon"

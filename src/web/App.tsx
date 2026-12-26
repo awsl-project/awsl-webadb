@@ -25,7 +25,7 @@ import {
 
 import { AndroidKeyCode } from "@yume-chan/scrcpy";
 
-import type { InstalledApp, PanelView } from "./types";
+import type { DeviceRecord, InstalledApp, PanelView } from "./types";
 import { useToast } from "./hooks/useToast";
 import { useNodes } from "./hooks/useNodes";
 import { useDevices } from "./hooks/useDevices";
@@ -72,7 +72,10 @@ import { FilesView } from "./components/FilesView";
 import { ControlsView } from "./components/ControlsView";
 import { AppsView } from "./components/AppsView";
 import { ConnectView } from "./components/ConnectView";
-import { HyperConnectPanel } from "./components/HyperConnectPanel";
+import type { HyperConnectPanelProps } from "./components/HyperConnectPanel";
+import { HyperConnectScreenWindow } from "./components/HyperConnectScreenWindow";
+import { useHyperConnectApps } from "./hooks/useHyperConnectApps";
+import { useHyperConnectWindows, type ScreenRequest } from "./hooks/useHyperConnectWindows";
 import { FileCameraPanel, type CameraPreferences } from "./components/FileCameraPanel";
 import { PhoneLinkPanel } from "./components/PhoneLinkPanel";
 
@@ -321,8 +324,8 @@ export default function App() {
   const nodesHook = useNodes(showMessage);
   const devicesHook = useDevices(showMessage, nodesHook.nodes);
   const selectedNodeId = devicesHook.selectedNodeId;
-  const isHyperConnectSelected =
-    devicesHook.selectedDevice?.protocol === "hyperconnect";
+  const hyperConnectDevice = devicesHook.selectedDevice?.hyperConnect;
+  const isHyperConnectSelected = Boolean(hyperConnectDevice);
   const adbTransportId = isHyperConnectSelected
     ? ""
     : devicesHook.selectedTransportId;
@@ -350,12 +353,39 @@ export default function App() {
   }, [sessions, desktopDeviceId, session]);
   const overwrite = useConfirmation(deviceKey);
   const files = useFiles(deviceKey, devicesHook.withDevice, showMessage, overwrite.ask, session.files.path);
-  const apps = useApps(
-    adbTransportId,
-    devicesHook.withDevice,
-    showMessage,
-    selectedNodeId,
+  const desktopPackages =
+    desktopPreference.deviceId === desktopDeviceId
+      ? desktopPreference.packages
+      : null;
+
+  const adbApps = useApps(adbTransportId, devicesHook.withDevice, showMessage, selectedNodeId);
+  const hyperConnectWindows = useHyperConnectWindows(selectedNodeId, hyperConnectDevice, nextZIndex, showMessage);
+  const hyperConnectApps = useHyperConnectApps(
+    selectedNodeId, hyperConnectDevice, desktopPackages, hyperConnectWindows.activeId, launcherOpen,
   );
+  const apps = hyperConnectDevice ? hyperConnectApps : adbApps;
+  const [requestedScreen, setRequestedScreen] = useState<{
+    nodeId: string; deviceId: string; request: ScreenRequest;
+  }>();
+  const handleUseHyperConnect: HyperConnectPanelProps["onUse"] = (nodeId, device, request) => {
+    if (device.state !== "device") return showMessage("请等待澎湃互联连接完成");
+    setRequestedScreen(request && { nodeId, deviceId: device.id, request });
+    devicesHook.selectHyperConnect(nodeId, device);
+    setPanels([]);
+    showMessage(`已选择 ${device.name} · Hyper Connect`);
+  };
+  useEffect(() => {
+    if (!isHyperConnectSelected) return;
+    setMirrorWindow(prev => prev.open ? { ...prev, open: false } : prev);
+    setFileWindow(prev => prev.open ? { ...prev, open: false } : prev);
+  }, [isHyperConnectSelected]);
+  useEffect(() => {
+    if (!requestedScreen) return;
+    setRequestedScreen(undefined);
+    if (selectedNodeId === requestedScreen.nodeId && hyperConnectDevice?.id === requestedScreen.deviceId) {
+      void hyperConnectWindows.open(requestedScreen.request);
+    }
+  }, [requestedScreen, selectedNodeId, hyperConnectDevice?.id, hyperConnectWindows.open]);
   const controls = useDeviceControls(
     deviceKey,
     devicesHook.withDevice,
@@ -373,6 +403,7 @@ export default function App() {
       Math.max(fileWindow.maximized ? filesLayer : 0, mirrorWindow.maximized ? mirrorLayer : 0),
     selectedNodeId,
   );
+  const taskWindows = hyperConnectDevice ? hyperConnectWindows : appWindows;
   const mirror = useMirror(
     adbTransportId,
     isCompactViewport,
@@ -383,11 +414,6 @@ export default function App() {
     !mirrorVisible || (fileWindow.maximized && filesLayer > mirrorLayer) ||
       appWindows.windows.some(item => item.restoreViewport && !item.minimized && item.zIndex > mirrorLayer),
   );
-  const desktopPackages =
-    desktopPreference.deviceId === desktopDeviceId
-      ? desktopPreference.packages
-      : null;
-
   useEffect(() => {
     const compactQuery = window.matchMedia(
       "(max-width: 900px), (pointer: coarse)",
@@ -471,16 +497,24 @@ export default function App() {
   }, [frontWindow, activePanel, appWindows.activeId]);
 
   useEffect(() => {
-    if (!filesVisible || !devicesHook.selectedTransportId) {
+    if (!filesVisible || !adbTransportId) {
       return;
     }
 
     void files.refreshFiles(undefined, true);
-  }, [filesVisible, selectedNodeId, devicesHook.selectedTransportId]);
+  }, [filesVisible, selectedNodeId, adbTransportId]);
 
   const openTool = useCallback(
     (id: WorkspaceTool, toggle = false) => {
       setAddingApps(false);
+      if (isHyperConnectSelected && id === "mirror") {
+        setPanels([]);
+        void hyperConnectWindows.open({ kind: "desktop" });
+        return;
+      }
+      if (isHyperConnectSelected && (id === "files" || id === "camera" || id === "phone" || id === "controls")) {
+        return showMessage("此功能需要 ADB 连接，请在设备连接中选择 ADB 设备");
+      }
       if (id !== "files" && id !== "mirror") {
         setPanels(current => {
           if (toggle && current.at(-1) === id) return [];
@@ -494,14 +528,14 @@ export default function App() {
       const zIndex = nextZIndex();
       setWindow(current => ({ ...current, open: true, minimized: false, zIndex }));
     },
-    [nextZIndex],
+    [nextZIndex, isHyperConnectSelected, hyperConnectWindows.open, showMessage],
   );
 
   const focusWindow = useCallback((id: PanelView) => openTool(id), [openTool]);
   const openSystemCamera = useCallback(() => openTool("camera", true), [openTool]);
 
   const handleSelectDevice = useCallback(
-    (device: { transportId: bigint; serial: string; nodeId?: string; nodeName?: string }) => {
+    (device: DeviceRecord) => {
       const nextId = device.transportId.toString();
       const nextNodeId = normalizeNodeId(device.nodeId);
       if (
@@ -511,19 +545,24 @@ export default function App() {
         void mirror.stopMirrorSession();
       }
       devicesHook.setSelectedTransportId(nextId, nextNodeId);
-      focusWindow("mirror");
+      setAddingApps(false);
+      setPanels([]);
+      if (!device.hyperConnect) {
+        const zIndex = nextZIndex();
+        setMirrorWindow(current => ({ ...current, open: true, minimized: false, zIndex }));
+      }
       const hostPrefix =
         nodesHook.nodes.length > 1 && device.nodeName
           ? `${device.nodeName} · `
           : "";
-      showMessage(`已选择设备 ${hostPrefix}${device.serial}`);
+      showMessage(`已选择设备 ${hostPrefix}${device.hyperConnect ? (device.model || device.hyperConnect.ip) + " · Hyper Connect" : device.serial}`);
     },
     [
       devicesHook.setSelectedTransportId,
       devicesHook.selectedTransportId,
       devicesHook.selectedNodeId,
       nodesHook.nodes.length,
-      focusWindow,
+      nextZIndex,
       mirror.stopMirrorSession,
       showMessage,
     ],
@@ -532,10 +571,15 @@ export default function App() {
   const handleConnect = useCallback(
     async (address: string, nodeId?: string) => {
       const matched = await devicesHook.connectNewDevice(address, nodeId);
-      if (matched) focusWindow("mirror");
+      if (matched) {
+        setAddingApps(false);
+        setPanels([]);
+        const zIndex = nextZIndex();
+        setMirrorWindow(current => ({ ...current, open: true, minimized: false, zIndex }));
+      }
       return matched;
     },
-    [devicesHook.connectNewDevice, focusWindow],
+    [devicesHook.connectNewDevice, nextZIndex],
   );
 
   const handleRequestMirrorStart = useCallback(() => {
@@ -547,39 +591,43 @@ export default function App() {
     (app: LauncherApp) => {
       if ("tool" in app) return openTool(app.tool);
       setPanels([]);
-      appWindows.openApp(app);
+      if (isHyperConnectSelected) void hyperConnectWindows.open({ kind: "app", app });
+      else appWindows.openApp(app);
     },
-    [appWindows.openApp, openTool],
+    [appWindows.openApp, hyperConnectWindows.open, isHyperConnectSelected, openTool],
   );
 
   const handleStopApp = useCallback(
     (app: InstalledApp) => {
+      if (!adbTransportId) return;
       appWindows.closePackage(appKey(app));
-      void apps.stopApp(app);
+      void adbApps.stopApp(app);
     },
-    [appWindows.closePackage, apps.stopApp],
+    [adbTransportId, appWindows.closePackage, adbApps.stopApp],
   );
 
-  const selectedDeviceName = devicesHook.selectedDevice
-    ? `${devicesHook.selectedDevice.model || devicesHook.selectedDevice.serial}${isHyperConnectSelected ? " · 澎湃互联" : ""}`
-    : undefined;
+  const selectedDeviceName = hyperConnectDevice
+    ? `${hyperConnectDevice.name || hyperConnectDevice.ip} · Hyper Connect`
+    : devicesHook.selectedDevice?.model || devicesHook.selectedDevice?.serial;
   const defaultDesktopApps = useMemo(
-    () => getDefaultDesktopApps(apps.apps),
-    [apps.apps],
+    () => isHyperConnectSelected ? apps.apps : getDefaultDesktopApps(apps.apps),
+    [apps.apps, isHyperConnectSelected],
   );
   const currentDesktopPackages = useMemo(
     () => new Set(desktopPackages ?? defaultDesktopApps.map(appKey)),
     [desktopPackages, defaultDesktopApps],
   );
   useEffect(() => {
-    void apps.loadMetadata(
+    if (!adbTransportId) return;
+    void adbApps.loadMetadata(
       launcherOpen || (!activePanel && homeSearchActive)
         ? apps.apps.map(appKey)
         : [...currentDesktopPackages],
     );
   }, [
     apps.apps,
-    apps.loadMetadata,
+    adbApps.loadMetadata,
+    adbTransportId,
     launcherOpen,
     activePanel,
     homeSearchActive,
@@ -588,15 +636,7 @@ export default function App() {
 
   const mirrorContent = !devicesHook.selectedDevice ? (
     <DevicePrompt description="连接后可查看手机画面，使用鼠标和键盘操控手机。" onConnect={() => focusWindow("connect")} />
-  ) : isHyperConnectSelected ? (
-    <div className="p-4">
-      <HyperConnectPanel
-        nodeId={selectedNodeId}
-        active={true}
-        onMessage={showMessage}
-      />
-    </div>
-  ) : (
+  ) : isHyperConnectSelected ? null : (
     <div className="mirror-window-layout">
       <aside className="screen-sidebar">
         <MirrorSidebar
@@ -778,12 +818,17 @@ export default function App() {
   ), [mirrorWindow.open, fileWindow.open, appWindows.camera?.enabled]);
   const runningPackages = useMemo(() => new Set([
     ...appWindows.runningPackages, ...openTools.map(app => app.key),
-  ]), [appWindows.runningPackages, openTools]);
+    ...hyperConnectWindows.windows.map(win => launcherKey(win.app)),
+  ]), [appWindows.runningPackages, openTools, hyperConnectWindows.windows]);
 
   const contentByView: Record<PanelView, ReactNode> = {
     apps: (
       <AppsView
-        key={deviceKey}
+        key={desktopDeviceId}
+        hyperConnect={hyperConnectDevice ? {
+          recentCount: hyperConnectApps.recentCount,
+          canLaunch: hyperConnectDevice.capabilities?.appWindows !== false,
+        } : undefined}
         memory={session.drawer}
         startEditing={addingApps}
         onDismiss={() => setPanels([])}
@@ -875,6 +920,7 @@ export default function App() {
         selectedTransportId={devicesHook.selectedTransportId}
         pendingAction={devicesHook.pendingAction}
         mirrorPending={mirror.mirrorPending}
+        onUseHyperConnect={handleUseHyperConnect}
         onSelectDevice={handleSelectDevice}
         onConnect={handleConnect}
         onPair={devicesHook.pairWirelessDevice}
@@ -918,7 +964,7 @@ export default function App() {
           memory={session.camera}
           onConnect={() => focusWindow("connect")}
           nodeId={selectedNodeId}
-          running={Boolean(devicesHook.selectedTransportId)}
+          running={Boolean(adbTransportId)}
           enabled={appWindows.cameraEnabled}
           pending={appWindows.cameraPending}
           camera={appWindows.camera}
@@ -933,7 +979,7 @@ export default function App() {
         <PhoneLinkPanel
           key={deviceKey}
           nodeId={selectedNodeId}
-          transportId={devicesHook.selectedTransportId}
+          transportId={adbTransportId}
           serial={devicesHook.selectedDevice?.serial ?? ""}
           onConnect={() => focusWindow("connect")}
           onNotify={showMessage}
@@ -1167,11 +1213,11 @@ export default function App() {
   ));
 
   const handleShowDesktop = useCallback(() => {
-    appWindows.minimizeAll();
+    taskWindows.minimizeAll();
     setFileWindow((current) => ({ ...current, minimized: true }));
     setMirrorWindow((current) => ({ ...current, minimized: true }));
     setPanels([]);
-  }, [appWindows.minimizeAll]);
+  }, [taskWindows.minimizeAll]);
 
   const handleQuickControl = useCallback(
     (label: string, command: readonly string[]) => {
@@ -1184,7 +1230,7 @@ export default function App() {
     void controls.captureScreenshot();
   }, [controls.captureScreenshot]);
 
-  const activeTool = activePanel ?? (appWindows.activeId ? undefined : frontWindow);
+  const activeTool = activePanel ?? (taskWindows.activeId ? undefined : frontWindow);
 
   return (
     <main
@@ -1212,10 +1258,10 @@ export default function App() {
             // The device menu covers every window, including ones switched on their own.
             for (const { id } of appWindows.windows) appWindows.patchWindow(id, { debugVideo: undefined });
           }}
-          wireless={isNetworkDevice(selectedRawSerial)}
+          wireless={isHyperConnectSelected || isNetworkDevice(selectedRawSerial)}
           deviceName={selectedDeviceName ?? undefined}
           snapshot={controls.snapshot}
-          connectionError={connectionError?.kind}
+          connectionError={isHyperConnectSelected && connectionError?.kind === "network" ? undefined : connectionError?.kind}
           camera={appWindows.camera}
           controlPending={controls.controlsPending}
           onShowDesktop={handleShowDesktop}
@@ -1232,7 +1278,7 @@ export default function App() {
           >
             <span>
               {connectionError.kind === "network"
-                ? "连接服务不可用，正在自动重试"
+                ? isHyperConnectSelected ? "ADB 服务不可用，正在自动重试" : "连接服务不可用，正在自动重试"
                 : connectionError.message}
             </span>
             {connectionError.kind === "login" ? (
@@ -1252,7 +1298,7 @@ export default function App() {
         ) : null}
 
         <WorkspaceHome
-          key={deviceKey}
+          key={desktopDeviceId}
           apps={homeApps}
           allApps={searchableApps}
           pending={apps.appsPending}
@@ -1272,16 +1318,16 @@ export default function App() {
 
         <PhoneDock
           openTools={openTools}
-          openApps={appWindows.windows}
-          activeAppId={appWindows.activeId}
+          openApps={taskWindows.windows}
+          activeAppId={taskWindows.activeId}
           onOpen={openTool}
           onFocusApp={(id) => {
             setPanels([]);
-            const target = appWindows.windows.find((w) => w.id === id);
-            if (target && appWindows.activeId === id && !target.minimized) {
-              appWindows.minimizeWindow(id);
+            const target = taskWindows.windows.find((w) => w.id === id);
+            if (target && taskWindows.activeId === id && !target.minimized) {
+              taskWindows.minimizeWindow(id);
             } else {
-              appWindows.focusWindow(id);
+              taskWindows.focusWindow(id);
             }
           }}
         />
@@ -1371,7 +1417,21 @@ export default function App() {
             nodesHook.respondMeshKnock(peerId, "reject")
           }
         />
-        {appWindowNodes}
+        {hyperConnectDevice ? hyperConnectWindows.windows.map(win => (
+          <HyperConnectScreenWindow
+            key={win.id}
+            nodeId={selectedNodeId}
+            screen={win.screen}
+            name={win.app.name}
+            mobile={isMobileLayout}
+            minimized={win.minimized}
+            zIndex={win.zIndex}
+            active={hyperConnectWindows.activeId === win.id}
+            onFocus={() => hyperConnectWindows.focusWindow(win.id)}
+            onMinimize={() => hyperConnectWindows.minimizeWindow(win.id)}
+            onClose={() => hyperConnectWindows.close(win.id)}
+          />
+        )) : appWindowNodes}
       </section>
 
       {files.fileUploadDialogOpen ? (

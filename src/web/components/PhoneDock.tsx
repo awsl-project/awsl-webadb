@@ -1,12 +1,11 @@
 import { Grip, Layers } from "lucide-react";
 import { Popover } from "radix-ui";
 import { memo } from "react";
-import { LauncherIcon, launcherLabel, type internalApps, type WorkspaceTool } from "./Launcher";
-import type { AppWindow } from "../hooks/useAppWindows";
+import { LauncherIcon, launcherLabel, type internalApps, type LauncherApp, type WorkspaceTool } from "./Launcher";
 
 interface PhoneDockProps {
   openTools: typeof internalApps;
-  openApps: AppWindow[];
+  openApps: { id: string; app: LauncherApp; minimized: boolean }[];
   activeAppId: string;
   onOpen: (view: WorkspaceTool) => void;
   onFocusApp: (id: string) => void;
