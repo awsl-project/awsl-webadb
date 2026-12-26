@@ -121,11 +121,12 @@ impl RememberedDevice {
     }
 
     fn reconnect_target<'a>(list: &'a [Self], ip: &str, name: &str) -> Option<&'a Self> {
-        if let Some(entry) = list.iter().rev().find(|r| r.ip == ip) {
-            return (!entry.paused).then_some(entry);
+        let by_ip = list.iter().rev().find(|r| r.ip == ip);
+        if name.is_empty() || by_ip.is_some_and(|r| r.name == name) {
+            return by_ip.filter(|r| !r.paused);
         }
-        let mut matches = list.iter().filter(|r| !name.is_empty() && r.name == name);
-        let entry = matches.next()?;
+        let mut matches = list.iter().filter(|r| r.name == name);
+        let entry = matches.next().or(by_ip)?;
         (!entry.paused && matches.next().is_none()).then_some(entry)
     }
 }
@@ -1574,9 +1575,13 @@ mod tests {
         second.peer_id = "bbbbbbbb".into();
         assert!(!second.replaces(&first));
         second.paused = true;
-        let list = [first, second];
+        let mut list = [first, second];
         assert!(RememberedDevice::reconnect_target(&list, &list[0].ip, "Phone").is_some());
         assert!(RememberedDevice::reconnect_target(&list, &list[1].ip, "Phone").is_none());
         assert!(RememberedDevice::reconnect_target(&list, "192.168.1.23", "Phone").is_none());
+        list[1].name = "Tablet".into();
+        let moved = RememberedDevice::reconnect_target(&list, &list[1].ip, "Phone").unwrap();
+        assert_eq!(moved.peer_id, list[0].peer_id);
+        assert!(RememberedDevice::reconnect_target(&list, &list[0].ip, "Tablet").is_none());
     }
 }
