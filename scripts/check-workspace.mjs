@@ -453,6 +453,13 @@ async function checkHyperConnect(browser, url) {
   const labels = await list.locator(".drawer-launch").evaluateAll(items => items.map(item => item.ariaLabel));
   assert.deepEqual(labels, ["打开地图", "打开音乐"]);
   await list.locator("img").evaluate(image => image.decode());
+  const search = page.getByPlaceholder("搜索应用或输入完整包名");
+  await search.fill("org.example.map");
+  const results = page.locator(".app-drawer:visible .drawer-launch > span.truncate");
+  assert.deepEqual(await results.allTextContents(), ["按包名打开", "地图"]);
+  await search.fill(app.packageName);
+  assert.deepEqual(await results.allTextContents(), ["地图"]);
+  await search.fill("");
   await list.getByRole("button", { name: "打开地图" }).click();
   await win.waitFor();
   const landscape = page.waitForRequest(request => {
@@ -498,6 +505,10 @@ async function checkHyperConnect(browser, url) {
   await page.locator(".device-card").filter({ hasText: "Hyper Connect" }).click();
   await page.getByRole("button", { name: "打开地图" }).waitFor();
   assert.equal(await page.getByRole("button", { name: "打开ADB 应用" }).count(), 0);
+  adbOffline = true;
+  await refresh();
+  await page.locator(".connection-banner").getByText(/ADB 服务不可用/).waitFor();
+  await page.getByRole("button", { name: "打开地图" }).waitFor();
   assert.deepEqual(errors, []);
   await page.close();
   console.log("Hyper Connect recent apps and windows passed");

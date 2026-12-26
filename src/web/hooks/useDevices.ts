@@ -261,7 +261,6 @@ export function useDevices(
     const record = hyperConnectRecord(node, device);
     refreshGenRef.current++;
     setRefreshing(false);
-    setConnectionError(null);
     setDevices(items => [...items.filter(item => item.nodeId !== nodeId || item.hyperConnect?.id !== device.id), record]);
     setSelection({ nodeId, serial: record.serial, transportId: record.transportId });
   }, []);
@@ -420,7 +419,7 @@ export function useDevices(
     selectHyperConnect,
     setSelectedTransportId,
     pendingAction,
-    connectionError: selectedDevice?.hyperConnect && connectionError?.kind === "network" ? null : connectionError,
+    connectionError,
     refreshing,
     refreshDevices,
     withDevice,

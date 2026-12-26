@@ -1261,7 +1261,7 @@ export default function App() {
           wireless={isHyperConnectSelected || isNetworkDevice(selectedRawSerial)}
           deviceName={selectedDeviceName ?? undefined}
           snapshot={controls.snapshot}
-          connectionError={connectionError?.kind}
+          connectionError={isHyperConnectSelected && connectionError?.kind === "network" ? undefined : connectionError?.kind}
           camera={appWindows.camera}
           controlPending={controls.controlsPending}
           onShowDesktop={handleShowDesktop}
@@ -1278,7 +1278,7 @@ export default function App() {
           >
             <span>
               {connectionError.kind === "network"
-                ? "连接服务不可用，正在自动重试"
+                ? isHyperConnectSelected ? "ADB 服务不可用，正在自动重试" : "连接服务不可用，正在自动重试"
                 : connectionError.message}
             </span>
             {connectionError.kind === "login" ? (

@@ -83,8 +83,11 @@ export function AppsView({
       return !search || `${launcherLabel(app)} ${launcherDetail(app)}`.toLocaleLowerCase().includes(search);
     });
     if (!search) return matches;
-    if (hyperConnect?.canLaunch && !matches.length && filter === "all" && PACKAGE_PATTERN.test(query.trim())) {
-      return [phoneApp(query.trim(), "按包名打开")];
+    const pkg = query.trim();
+    if (hyperConnect?.canLaunch && filter === "all" && PACKAGE_PATTERN.test(pkg)) {
+      const exact = matches.findIndex(app => !("tool" in app) && app.packageName === pkg);
+      const target = exact < 0 ? phoneApp(pkg, "按包名打开") : matches.splice(exact, 1)[0];
+      return [target, ...matches];
     }
     const rank = (app: LauncherApp) => {
       const name = launcherName(app).toLocaleLowerCase();
