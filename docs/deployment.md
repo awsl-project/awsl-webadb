@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | 独立程序 | 另装 | 文件和链接推流时另装 | 另配 |
 | Homebrew | 另装 | Formula 依赖 | 另配 |
-| GHCR 发布镜像 | 已包含 | 已包含 | 另配 |
+| GHCR 发布镜像 | 已包含 | 已包含 | v0.8.14 起已包含 |
 | 仓库源码构建的 Docker 镜像 | 已包含 | 已包含 | 构建时编译并复制到镜像 |
 | Bun 源码服务 | 另装 | 文件和链接推流时另装 | 按需构建 |
 
@@ -66,18 +66,9 @@ docker exec webadb /app/awsl-webadb doctor
 
 ## 小米澎湃互联
 
-桥接程序部署在要连接小米设备的物理机上。可在仓库根目录执行 `docker compose up --build` 使用[源码镜像](../Dockerfile)。
+[源码镜像](../Dockerfile)和 v0.8.14 起的 [GHCR 发布镜像](../Dockerfile.release)均内置对应架构的 `/app/hyperconnect-bridge`。升级时保留数据卷，用新镜像重建容器即可。若之前手动挂载了桥接程序，移除该挂载和 `HYPERCONNECT_BRIDGE_BIN` 覆盖配置即可使用内置版本。
 
-使用[发布镜像](../Dockerfile.release)时，先把与容器架构匹配、具有执行权限的 Linux 版 `hyperconnect-bridge` 放在当前目录，停止旧容器。以下命令将文件只读挂载到容器，并在容器内指定程序路径。
-
-```bash
-docker run --rm --name webadb \
-  -p 127.0.0.1:3000:3000 \
-  -v awsl-webadb-data:/var/lib/awsl-webadb \
-  --mount "type=bind,src=$PWD/hyperconnect-bridge,dst=/app/hyperconnect-bridge,readonly" \
-  -e HYPERCONNECT_BRIDGE_BIN=/app/hyperconnect-bridge \
-  ghcr.io/awsl-project/awsl-webadb:latest
-```
+在「设备连接」中选中目标物理机，展开「澎湃互联」并刷新。可在浏览器开发者工具的「网络」面板查看本次状态请求的响应。`available` 和 `running` 均为 `true` 表示该物理机的桥接程序已启动。直接访问当前站点的 `/api/hyperconnect/status` 只能检查本机。
 
 本机服务可安装 Rust 1.92 或更新版本及 `protoc`，然后在仓库根目录执行以下命令。
 

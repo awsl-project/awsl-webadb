@@ -111,8 +111,27 @@ jobs:
           path: bin/awsl-webadb-${{ matrix.platform }}
           if-no-files-found: error
 
+  hyperconnect-bridge:
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - name: Build Xiaomi bridge for the release image
+        run: docker buildx build --target hyperconnect-export --output type=local,dest=bin .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binaries-hyperconnect-${{ matrix.runner }}
+          path: bin/hyperconnect-bridge-linux-*
+          if-no-files-found: error
+
   build-and-push-image:
-    needs: binaries
+    needs: [binaries, hyperconnect-bridge]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

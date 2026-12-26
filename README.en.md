@@ -101,18 +101,7 @@ Screenshots show the current UI with simulated devices and fictional data.
 <details>
 <summary>Xiaomi bridge and camera examples</summary>
 
-**Docker from source** — Run `docker compose up --build` in the repository. The build includes `hyperconnect-bridge`.
-
-**Published Docker image** — Place an executable Linux build of `hyperconnect-bridge` matching the container architecture in the current directory. Stop the previous container before starting this one. The command mounts the file read-only and sets its path inside the container.
-
-```bash
-docker run --rm --name webadb \
-  -p 127.0.0.1:3000:3000 \
-  -v awsl-webadb-data:/var/lib/awsl-webadb \
-  --mount "type=bind,src=$PWD/hyperconnect-bridge,dst=/app/hyperconnect-bridge,readonly" \
-  -e HYPERCONNECT_BRIDGE_BIN=/app/hyperconnect-bridge \
-  ghcr.io/awsl-project/awsl-webadb:latest
-```
+**Docker** — Both source builds and published images starting with v0.8.14 include `hyperconnect-bridge` for amd64 and arm64. Recreate the container with the new image and your existing data volume. No separate bridge mount is needed.
 
 **Standalone or Homebrew** — With Rust 1.92 or later and `protoc` installed, run these commands in the repository. Start the server from the same shell or set the variable in its service configuration.
 
