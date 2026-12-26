@@ -818,6 +818,16 @@ pub async fn discover_peer(local_ip: Ipv4Addr, ip: Ipv4Addr) -> Result<Option<De
         is_allowed_discovered_peer_ipv4(ip),
         "请输入手机的局域网 IPv4 地址"
     );
+    match query_peer(local_ip, ip).await {
+        Ok(endpoint) => Ok(endpoint),
+        Err(error) => {
+            tracing::debug!(%error, "unicast mDNS query failed");
+            Ok(None)
+        }
+    }
+}
+
+async fn query_peer(local_ip: Ipv4Addr, ip: Ipv4Addr) -> Result<Option<DeviceEndpoint>> {
     let service = Name::new(SERVICE)?;
     let mut query = Packet::new_query(0);
     query.questions.push(Question::new(
@@ -834,11 +844,7 @@ pub async fn discover_peer(local_ip: Ipv4Addr, ip: Ipv4Addr) -> Result<Option<De
         socket.send(&request).await?;
         let deadline = tokio::time::Instant::now() + Duration::from_millis(800);
         while let Ok(result) = tokio::time::timeout_at(deadline, socket.recv(&mut buf)).await {
-            let len = match result {
-                Ok(len) => len,
-                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => return Ok(None),
-                Err(e) => return Err(e.into()),
-            };
+            let len = result?;
             if let Some(data) = unicast_app_data(&buf[..len], &service) {
                 let mut ep = DeviceEndpoint::new(local_ip, ip, data.port);
                 ep.name = data.name;

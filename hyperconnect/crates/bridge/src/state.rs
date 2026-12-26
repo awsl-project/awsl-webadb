@@ -108,16 +108,8 @@ pub struct RememberedDevice {
 
 impl RememberedDevice {
     fn replaces(&self, old: &Self) -> bool {
-        if self.account_id != old.account_id {
-            return false;
-        }
-        if self.ip == old.ip {
-            return true;
-        }
-        if self.peer_id.is_empty() || old.peer_id.is_empty() {
-            return !self.name.is_empty() && self.name == old.name;
-        }
-        self.peer_id == old.peer_id
+        self.account_id == old.account_id
+            && (self.ip == old.ip || (!self.peer_id.is_empty() && self.peer_id == old.peer_id))
     }
 
     fn reconnect_target<'a>(list: &'a [Self], ip: &str, name: &str) -> Option<&'a Self> {
@@ -1572,6 +1564,9 @@ mod tests {
         let mut second = first.clone();
         second.ip = "192.168.1.22".into();
         assert!(second.replaces(&first));
+        second.peer_id.clear();
+        assert!(!first.replaces(&second));
+        assert!(!second.replaces(&first));
         second.peer_id = "bbbbbbbb".into();
         assert!(!second.replaces(&first));
         second.paused = true;
