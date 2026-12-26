@@ -1108,9 +1108,9 @@ export function PhoneLinkPanel({
 
     let timer = 0;
     let retryDelay = 1000;
-    let live = false;
+    let liveSince: number | null = null;
     let probing = false;
-    let reconnecting = false;
+    let needsCatchUp = document.hidden;
     setBridgeError("");
 
     const wsPath =
@@ -1123,7 +1123,7 @@ export function PhoneLinkPanel({
 
     const detach = () => {
       window.clearTimeout(timer);
-      live = false;
+      liveSince = null;
       probing = false;
       const ws = wsRef.current;
       wsRef.current = null;
@@ -1133,8 +1133,9 @@ export function PhoneLinkPanel({
     };
 
     const disconnect = () => {
+      if (liveSince !== null && Date.now() - liveSince >= 20_000) retryDelay = 1000;
       detach();
-      reconnecting = true;
+      needsCatchUp = true;
       statusEpochRef.current += 1;
       observedPreRingStateRef.current = "unknown";
       setBridgeState("adb");
@@ -1146,7 +1147,7 @@ export function PhoneLinkPanel({
     };
 
     const probe = () => {
-      if (!live || probing || document.hidden) return;
+      if (liveSince === null || probing || document.hidden) return;
       const ws = wsRef.current;
       if (ws?.readyState !== WebSocket.OPEN) return disconnect();
       probing = true;
@@ -1187,13 +1188,12 @@ export function PhoneLinkPanel({
         }
         statusEpochRef.current += 1;
         observedPreRingStateRef.current = "unknown";
-        live = true;
-        retryDelay = 1000;
+        liveSince = Date.now();
         scheduleProbe();
         setBridgeState("live");
         setBridgeError("");
-        if (reconnecting) {
-          reconnecting = false;
+        if (needsCatchUp) {
+          needsCatchUp = false;
           void loadSms({ silent: true, mergeOnly: true });
           void loadCalls({ silent: true, mergeOnly: true });
         }
@@ -1324,7 +1324,7 @@ export function PhoneLinkPanel({
 
     const resume = () => {
       if (document.hidden) {
-        if (live) {
+        if (liveSince !== null) {
           window.clearTimeout(timer);
           probing = false;
         }
