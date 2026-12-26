@@ -83,10 +83,6 @@ jobs:
             platform: linux-amd64
           - runner: ubuntu-24.04-arm
             platform: linux-arm64
-          - runner: macos-15-intel
-            platform: macos-amd64
-          - runner: macos-15
-            platform: macos-arm64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -156,7 +152,7 @@ jobs:
           RELEASE_TAG: ${{ steps.image.outputs.tag }}
         run: |
           cd .release
-          sha256sum awsl-webadb-{linux,macos}-{amd64,arm64} > SHA256SUMS
+          sha256sum awsl-webadb-linux-{amd64,arm64} > SHA256SUMS
           node ../scripts/homebrew-formula.mjs "$RELEASE_TAG" SHA256SUMS > awsl-webadb.rb
           ruby -c awsl-webadb.rb
 
@@ -190,7 +186,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.image.outputs.tag }}
         run: |
-          assets=(.release/awsl-webadb-{linux,macos}-{amd64,arm64} .release/SHA256SUMS .release/awsl-webadb.rb)
+          assets=(.release/awsl-webadb-linux-{amd64,arm64} .release/SHA256SUMS .release/awsl-webadb.rb)
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
           else

@@ -143,8 +143,8 @@ Git 节点要求工作区无已修改的跟踪文件，并且上游可快进。�
 ## 发布与 Homebrew
 
 1. [Check](../.github/workflows/check.yml) 对主分支和 PR 运行回归。常规检查包括依赖审计、两个 Android 辅助程序、类型检查、普通和 AOT 测试、独立程序与 PWA 检查。Rust 桥接有独立任务。
-2. [Build and Release](../.github/workflows/ci-docker-build.yml) 验证标签与 `package.json` 中的版本严格匹配，形式为 `vX.Y.Z`。先构建一次网页，再在 Linux 和 macOS 的 amd64、arm64 原生运行器上编译和冒烟测试。发布内容包括四份程序、`SHA256SUMS`、`awsl-webadb.rb`，以及带版本和 `latest` 标签的双架构 Linux 镜像。
-3. [Update Homebrew Formula](../.github/workflows/update-homebrew.yml) 按发布校验值生成 [Formula](../Formula/awsl-webadb.rb)。有变化时创建或复用 PR，主动触发检查并回写结果，通过后为指定提交启用自动 Squash 合并。只有配方变更时，主检查会重建配方、逐字节比对并检查 Ruby 语法。配方合并本身不会再次触发版本发布。
+2. [Build and Release](../.github/workflows/ci-docker-build.yml) 验证标签与 `package.json` 中的版本严格匹配，形式为 `vX.Y.Z`。先构建一次网页，再在 Linux amd64 和 arm64 原生运行器上分别编译并执行冒烟测试。发布内容包括两份 Linux 程序、`SHA256SUMS`、`awsl-webadb.rb`，以及带版本和 `latest` 标签的双架构 Linux 镜像。
+3. [Update Homebrew Formula](../.github/workflows/update-homebrew.yml) 按两份 Linux 程序的校验值生成 [Formula](../Formula/awsl-webadb.rb)。有变化时创建或复用 PR，主动触发检查并回写结果，通过后为指定提交启用自动 Squash 合并。只有配方变更时，主检查会重建配方、逐字节比对并检查 Ruby 语法。配方合并本身不会再次触发版本发布。
 
 本地复核时在仓库根目录运行以下命令。将 `SHA256SUMS` 放在当前目录，使用与当前版本匹配的发布文件。输出到临时文件，避免覆盖工作区配方。
 

@@ -10,12 +10,13 @@
 
 ## 第一次连接
 
-以 macOS 和 USB 为例。打开手机的开发者选项，启用 USB 调试，用数据线连接电脑。Homebrew 会安装 FFmpeg，ADB 需单独安装。
+以下以 Linux 和 USB 为例。macOS 用户请先[克隆仓库并在本机编译](#macos-源码构建)。
+
+打开手机的开发者选项，启用 USB 调试，用数据线连接电脑。用发行版包管理器安装 ADB。Linux 上的 Homebrew 配方会安装 FFmpeg。
 
 ```bash
 brew tap awsl-project/webadb https://github.com/awsl-project/awsl-webadb.git
 brew install awsl-project/webadb/awsl-webadb
-brew install --cask android-platform-tools
 adb start-server
 adb devices
 ```
@@ -28,11 +29,26 @@ awsl-webadb serve
 
 打开 **[本机桌面](http://127.0.0.1:3000)**，在「设备连接」里选择手机，点「手机镜像」检查画面。保持服务运行，另开终端执行 `awsl-webadb devices -f table` 可查看同一批设备。
 
+### macOS 源码构建
+
+从 v0.8.16 起，macOS 用户从源码构建。准备好 Git、Node.js、[Bun](package.json)（版本见 `packageManager`）和 [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools)，确保 `adb` 在 PATH 中。文件和链接推流还需要 FFmpeg。若旧版本仍通过 Homebrew 在后台运行，先停止旧服务。
+
+```bash
+git clone https://github.com/awsl-project/awsl-webadb.git
+cd awsl-webadb
+bun install --frozen-lockfile
+bun run build:binary
+adb start-server
+./bin/awsl-webadb serve
+```
+
+打开[本机桌面](http://127.0.0.1:3000)。在仓库根目录用 `./bin/awsl-webadb` 运行 CLI。升级时停止服务，执行 `git pull --ff-only`，重新安装依赖、构建并启动。
+
 ### 其他安装方式
 
 | 场景 | 安装与启动 |
 | --- | --- |
-| Linux / macOS，无需 Bun | 从 [Releases](https://github.com/awsl-project/awsl-webadb/releases/latest) 下载对应架构的程序和 `SHA256SUMS`，按[独立程序安装步骤](docs/deployment.md#独立程序)校验并安装。另装 ADB，文件和链接推流需 FFmpeg |
+| Linux，无需 Bun | 从 [Releases](https://github.com/awsl-project/awsl-webadb/releases/latest) 下载对应架构的程序和 `SHA256SUMS`，按[独立程序安装步骤](docs/deployment.md#独立程序)校验并安装。另装 ADB，文件和链接推流需 FFmpeg |
 | Docker，无线调试 | 运行下方命令，打开本机桌面，在「设备连接 → ADB 无线」配对并连接手机。容器内有独立的 ADB 和 FFmpeg |
 | 修改代码或本地构建 | 克隆仓库，执行 `bun install --frozen-lockfile`、`adb start-server`、`bun run dev`。访问 [开发网页](http://127.0.0.1:5173)，后端仍在 3000 端口。详见[开发文档](docs/development.md) |
 

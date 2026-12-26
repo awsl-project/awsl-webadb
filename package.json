@@ -1,6 +1,6 @@
 {
   "name": "awsl-webadb",
-  "version": "0.8.15",
+  "version": "0.8.16",
   "private": true,
   "packageManager": "bun@1.5.0",
   "type": "module",
