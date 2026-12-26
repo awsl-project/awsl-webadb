@@ -1,16 +1,16 @@
 class AwslWebadb < Formula
   desc "Android app control, shared web sessions and background camera streaming"
   homepage "https://github.com/awsl-project/awsl-webadb"
-  version "0.8.17"
+  version "0.8.18"
 
   on_arm do
     url "https://github.com/awsl-project/awsl-webadb/releases/download/v#{version}/awsl-webadb-linux-arm64", using: :nounzip
-    sha256 "0e50906c6186a4437356be0878d5102b5b99d96e138f7f500495ad9278de1313"
+    sha256 "f2ab51ae69cdc928f10dbbad714aec69231dbbf6dd102d9adee750bb87d93187"
   end
 
   on_intel do
     url "https://github.com/awsl-project/awsl-webadb/releases/download/v#{version}/awsl-webadb-linux-amd64", using: :nounzip
-    sha256 "5742b2362e15ddfa1e9d605817b22f5f9a41edd932f32846e73b41767fe94a32"
+    sha256 "ada198f4f2b7cde7109bb40853b32ddd3d5f3b701c972d781e546bce3a878d22"
   end
 
   depends_on :linux
