@@ -4,6 +4,7 @@ import { chromium } from "playwright-core";
 export async function checkWorkspace(url) {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
+    await checkHyperConnect(browser, url);
     for (const [width, height] of [[1360, 850], [390, 844], [320, 590], [812, 375]]) {
       const page = await browser.newPage({
         viewport: { width, height }, hasTouch: width < 900, serviceWorkers: "block",
@@ -380,4 +381,124 @@ export async function checkWorkspace(url) {
   } finally {
     await browser.close();
   }
+}
+
+async function checkHyperConnect(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1360, height: 850 }, serviceWorkers: "block" });
+  page.setDefaultTimeout(6000);
+  const click = name => page.getByRole("button", { name, exact: true }).click();
+  const device = { id: "demo", accountId: "example", ip: "192.0.2.1", name: "示例手机", state: "device" };
+  const app = {
+    packageName: "org.example.maps", name: "地图",
+    iconBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  };
+  const music = { packageName: "org.example.music", name: "音乐" };
+  let recent = [music];
+  let connected = false;
+  let adbOffline = false;
+  let adbSelected = false;
+  const adbApp = { packageName: "org.example.adb", name: "ADB 应用", userId: 0, system: false, metadataReady: true };
+  const screens = [];
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/api/health?devices=1", route => route.fulfill(connected && !adbOffline
+    ? { json: { status: "ok", devices: [{ serial: device.ip + ":5555", model: device.name, transportId: "3", state: "device" }] } }
+    : { status: 503, json: { status: "error" } }));
+  await page.route("**/api/apps?*", route => {
+    if (adbSelected && new URL(route.request().url()).searchParams.get("transportId") === "3") {
+      return route.fulfill({ json: { apps: [adbApp], locale: "zh-CN" } });
+    }
+    errors.push("Unexpected ADB catalog request");
+    return route.abort();
+  });
+  await page.route("**/api/hyperconnect/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/events")) return route.fulfill({ status: 204 });
+    let json = [];
+    if (path.endsWith("/status")) json = { available: true, running: true };
+    if (path.endsWith("/accounts")) json = [{ id: "example", region: "cn", active: true, displayName: "示例账号" }];
+    if (path.endsWith("/devices/connect")) {
+      connected = true;
+      json = device;
+    }
+    if (path.endsWith("/devices")) json = connected ? [device] : [];
+    if (path.endsWith("/desktop/input/mouse") && route.request().postDataJSON().action === 1) recent = [app, music];
+    if (path.endsWith("/recent")) {
+      if (adbSelected) errors.push("Unexpected Hyper Connect recent apps request");
+      json = recent;
+    }
+    if (path.endsWith("/screens")) {
+      const request = route.request().postDataJSON();
+      screens.push(request);
+      json = { ...request, deviceId: device.id, streamId: request.kind, width: 720, height: 1280 };
+    }
+    return route.fulfill({ json });
+  });
+  await page.routeWebSocket("**/ws/hyperconnect/media/*", () => {});
+  await page.goto(url);
+  await click("打开设备连接");
+  await click("澎湃互联");
+  await page.getByPlaceholder(/手机 IP/).fill(device.ip);
+  await click("直连");
+  await page.getByRole("button", { name: "打开音乐" }).waitFor();
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await click("打开手机镜像");
+  const win = page.locator(".desktop-window:visible");
+  await win.waitFor();
+  await win.locator("video").click();
+  await page.getByRole("button", { name: "打开地图" }).waitFor({ timeout: 8000 });
+  await click("显示桌面");
+  await click("全部应用");
+  const list = page.getByRole("region", { name: "最近应用" });
+  const labels = await list.locator(".drawer-launch").evaluateAll(items => items.map(item => item.ariaLabel));
+  assert.deepEqual(labels, ["打开地图", "打开音乐"]);
+  await list.locator("img").evaluate(image => image.decode());
+  await list.getByRole("button", { name: "打开地图" }).click();
+  await win.waitFor();
+  const landscape = page.waitForRequest(request => {
+    if (!request.url().endsWith("/resize")) return false;
+    const { width, height } = request.postDataJSON();
+    return width > height;
+  });
+  await win.getByRole("button", { name: /旋转/ }).click();
+  await landscape;
+  await click("显示桌面");
+  await click("打开设备连接");
+  await click("澎湃互联");
+  await click("最近应用");
+  await click("地图");
+  await win.waitFor();
+  assert.deepEqual(screens, [{ kind: "desktop" }, { kind: "app", packageName: app.packageName }]);
+  const closed = page.waitForRequest(req => req.method() === "DELETE" && req.url().endsWith("/screens/app"));
+  await win.getByRole("button", { name: /关闭地图/ }).click();
+  await closed;
+  await click("打开设备连接");
+  const desktopClosed = page.waitForRequest(req => req.method() === "DELETE" && req.url().endsWith("/screens/desktop"));
+  adbSelected = true;
+  await page.locator(".device-card").filter({ hasText: ":5555" }).click();
+  await desktopClosed;
+  await page.locator(".mirror-window-layout:visible").waitFor();
+  await click("显示桌面");
+  await click("全部应用");
+  const drawer = page.locator(".app-drawer:visible");
+  await drawer.getByRole("button", { name: "打开ADB 应用" }).waitFor();
+  assert.equal(await list.count(), 0);
+  assert.equal(await drawer.getByRole("button", { name: "打开地图" }).count(), 0);
+  await click("关闭全部应用");
+  const refresh = () => page.evaluate(() => window.dispatchEvent(new Event("online")));
+  adbOffline = true;
+  await refresh();
+  await page.locator(".connection-banner").waitFor();
+  adbOffline = false;
+  await refresh();
+  await page.locator(".connection-banner").waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "打开ADB 应用" }).waitFor();
+  await click("打开设备连接");
+  adbSelected = false;
+  await page.locator(".device-card").filter({ hasText: "Hyper Connect" }).click();
+  await page.getByRole("button", { name: "打开地图" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "打开ADB 应用" }).count(), 0);
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log("Hyper Connect recent apps and windows passed");
 }

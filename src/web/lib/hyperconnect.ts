@@ -13,7 +13,7 @@ import type {
 import { LOCAL_NODE_ID } from "../../shared/nodes";
 import { nodeFetch } from "./node-transport";
 
-async function hcRequest<T>(
+async function hyperConnectRequest<T>(
   nodeId: string,
   path: string,
   init?: RequestInit,
@@ -37,32 +37,32 @@ async function hcRequest<T>(
 
 export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
   return {
-    status: () => hcRequest<HyperConnectStatus>(nodeId, "/status"),
-    listAccounts: () => hcRequest<HyperConnectAccount[]>(nodeId, "/accounts"),
+    status: () => hyperConnectRequest<HyperConnectStatus>(nodeId, "/status"),
+    listAccounts: () => hyperConnectRequest<HyperConnectAccount[]>(nodeId, "/accounts"),
     startQrLogin: (region = "cn", profile = "pc") =>
-      hcRequest<HyperConnectQrState>(nodeId, "/accounts/qr/start", {
+      hyperConnectRequest<HyperConnectQrState>(nodeId, "/accounts/qr/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ region, profile }),
       }),
     pollQrLogin: (loginId: string) =>
-      hcRequest<HyperConnectQrState>(
+      hyperConnectRequest<HyperConnectQrState>(
         nodeId,
         `/accounts/qr/${encodeURIComponent(loginId)}`,
       ),
     removeAccount: (accountId: string) =>
-      hcRequest<{ ok: boolean }>(
+      hyperConnectRequest<{ ok: boolean }>(
         nodeId,
         `/accounts/${encodeURIComponent(accountId)}`,
         { method: "DELETE" },
       ),
     listDiscovered: () =>
-      hcRequest<HyperConnectDiscoveredDevice[]>(nodeId, "/discover"),
+      hyperConnectRequest<HyperConnectDiscoveredDevice[]>(nodeId, "/discover"),
     scanDiscovered: () =>
-      hcRequest<HyperConnectDiscoveredDevice[]>(nodeId, "/discover/scan", {
+      hyperConnectRequest<HyperConnectDiscoveredDevice[]>(nodeId, "/discover/scan", {
         method: "POST",
       }),
-    listDevices: () => hcRequest<HyperConnectDevice[]>(nodeId, "/devices"),
+    listDevices: () => hyperConnectRequest<HyperConnectDevice[]>(nodeId, "/devices"),
     connectDevice: (payload: {
       accountId?: string;
       ip: string;
@@ -71,21 +71,22 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
       name?: string;
       deviceType?: number;
     }) =>
-      hcRequest<HyperConnectDevice>(nodeId, "/devices/connect", {
+      hyperConnectRequest<HyperConnectDevice>(nodeId, "/devices/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       }),
     disconnectDevice: (deviceId: string) =>
-      hcRequest<{ ok: boolean }>(
+      hyperConnectRequest<{ ok: boolean }>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/disconnect`,
         { method: "POST" },
       ),
-    recentApps: (deviceId: string) =>
-      hcRequest<HyperConnectRecentApp[]>(
+    recentApps: (deviceId: string, signal?: AbortSignal) =>
+      hyperConnectRequest<HyperConnectRecentApp[]>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/apps/recent`,
+        { signal },
       ),
     openScreen: (
       deviceId: string,
@@ -97,7 +98,7 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
         density?: number;
       },
     ) =>
-      hcRequest<HyperConnectScreen>(
+      hyperConnectRequest<HyperConnectScreen>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/screens`,
         {
@@ -112,7 +113,7 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
       width: number,
       height: number,
     ) =>
-      hcRequest<{ ok: boolean }>(
+      hyperConnectRequest<{ ok: boolean }>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}/resize`,
         {
@@ -122,13 +123,13 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
         },
       ),
     closeScreen: (deviceId: string, streamId: string) =>
-      hcRequest<{ ok: boolean }>(
+      hyperConnectRequest<{ ok: boolean }>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}`,
         { method: "DELETE" },
       ),
     requestKeyframe: (deviceId: string, streamId: string) =>
-      hcRequest<{ ok: boolean }>(
+      hyperConnectRequest<{ ok: boolean }>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}/keyframe`,
         { method: "POST" },
@@ -139,7 +140,7 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
       sdp: string,
       latency?: number,
     ) =>
-      hcRequest<{ id: string; sdp: string }>(
+      hyperConnectRequest<{ id: string; sdp: string }>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}/webrtc`,
         {
@@ -159,7 +160,7 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
         scroll?: number;
       },
     ) =>
-      hcRequest<{ ok: boolean }>(
+      hyperConnectRequest<{ ok: boolean }>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}/input/mouse`,
         {
@@ -173,7 +174,7 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
       streamId: string,
       payload: { code: number; down: boolean; meta?: number },
     ) =>
-      hcRequest<{ ok: boolean }>(
+      hyperConnectRequest<{ ok: boolean }>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}/input/key`,
         {
@@ -183,7 +184,7 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
         },
       ),
     sendText: (deviceId: string, streamId: string, text: string) =>
-      hcRequest<{ ok: boolean }>(
+      hyperConnectRequest<{ ok: boolean }>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}/input/text`,
         {
@@ -193,12 +194,12 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
         },
       ),
     getClipboard: (deviceId: string) =>
-      hcRequest<HyperConnectClipboard>(
+      hyperConnectRequest<HyperConnectClipboard>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/clipboard`,
       ),
     setClipboard: (deviceId: string, text: string) =>
-      hcRequest<{ ok: boolean }>(
+      hyperConnectRequest<{ ok: boolean }>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/clipboard`,
         {
@@ -212,7 +213,7 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
       fileName: string,
       contentBase64: string,
     ) =>
-      hcRequest<HyperConnectMiShareResult>(
+      hyperConnectRequest<HyperConnectMiShareResult>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/mishare/send`,
         {
@@ -231,7 +232,7 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
         y: number;
       },
     ) =>
-      hcRequest<HyperConnectMiShareResult>(
+      hyperConnectRequest<HyperConnectMiShareResult>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}/drop`,
         {
@@ -241,12 +242,12 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
         },
       ),
     listReceivedMiShare: (deviceId: string) =>
-      hcRequest<string[]>(
+      hyperConnectRequest<string[]>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/mishare/received`,
       ),
     getRelay: (deviceId: string) =>
-      hcRequest<HyperConnectRelay>(
+      hyperConnectRequest<HyperConnectRelay>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/relay`,
       ),

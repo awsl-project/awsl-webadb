@@ -2,7 +2,7 @@ import { Activity, useMemo, useState } from "react";
 import { ChevronDown, Monitor, Plus, ShieldCheck, Smartphone, Wifi } from "lucide-react";
 import { Icon } from "@/components/Icon";
 import { AddNodeForm } from "./AddNodeForm";
-import { HyperConnectPanel } from "./HyperConnectPanel";
+import { HyperConnectPanel, type HyperConnectPanelProps } from "./HyperConnectPanel";
 import { NetworkSettings } from "./NetworkSettings";
 import { Loading } from "./ui/loading";
 import { Button } from "@/components/ui/button";
@@ -67,6 +67,7 @@ export interface ConnectViewProps {
   connectionError: DeviceConnectionError | null;
   refreshing: boolean;
   onRefresh: () => void;
+  onUseHyperConnect: HyperConnectPanelProps["onUse"];
   onSelectDevice: (device: DeviceRecord) => void;
   onConnect: (address: string, nodeId?: string) => Promise<unknown>;
   onPair: (
@@ -119,7 +120,7 @@ export function ConnectView({
   connectionError,
   refreshing,
   onRefresh,
-  onSelectDevice,
+  onSelectDevice, onUseHyperConnect,
   onConnect,
   onPair,
 }: ConnectViewProps) {
@@ -318,10 +319,10 @@ export function ConnectView({
                         {node.url || node.adbServer || node.id}
                       </p>
                     </div>
-                    {node.status === "online" && (
+                    {(node.local || node.status === "online") && (
                       <div className="flex items-center gap-1.5">
                         <Button size="sm" variant={isWirelessOpen ? "default" : "outline"}
-                          disabled={busy} onClick={() => {
+                          disabled={busy || node.status !== "online"} onClick={() => {
                             setHyperConnectNodeId(null);
                             setWirelessNodeId(isWirelessOpen ? null : node.id);
                           }} aria-expanded={isWirelessOpen}>
@@ -557,6 +558,8 @@ export function ConnectView({
                     <HyperConnectPanel
                       nodeId={node.id}
                       active={isHyperConnectOpen}
+                      onUse={onUseHyperConnect}
+                      onDisconnect={onRefresh}
                     />
                   )}
 
@@ -585,11 +588,11 @@ export function ConnectView({
                               aria-pressed={isSelected}
                               type="button"
                             >
-                              <Icon name={isNetworkDevice(device.serial) ? "wifi" : "usb"} />
+                              <Icon name={device.hyperConnect || isNetworkDevice(device.serial) ? "wifi" : "usb"} />
                               <span className="grid min-w-0 gap-1">
-                                <strong className="truncate text-sm">{device.model || device.serial}</strong>
+                                <strong className="truncate text-sm">{device.model || device.hyperConnect?.ip || device.serial}</strong>
                                 <span className="break-all text-xs whitespace-normal text-muted-foreground">
-                                  {isNetworkDevice(device.serial) ? "无线" : "USB"} · {device.serial}
+                                  {device.hyperConnect ? "Hyper Connect" : isNetworkDevice(device.serial) ? "无线" : "USB"} · {device.hyperConnect?.ip ?? device.serial}
                                 </span>
                               </span>
                               <span className="grid gap-1 text-right text-xs">
