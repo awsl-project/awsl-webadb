@@ -4,8 +4,8 @@
 
 ## MCP
 
-- [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) 的 `@modelcontextprotocol/server`、`@modelcontextprotocol/core` 和 `@modelcontextprotocol/node`，Apache-2.0 与 MIT，见 `public/licenses/mcp.txt`。
-- [Zod](https://github.com/colinhacks/zod)，MIT，见 `public/licenses/zod.txt`。
+- [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) 的 `@modelcontextprotocol/server`、`@modelcontextprotocol/core` 和 `@modelcontextprotocol/node`，Apache-2.0 与 MIT，见 `src/web/public/licenses/mcp.txt`。
+- [Zod](https://github.com/colinhacks/zod)，MIT，见 `src/web/public/licenses/zod.txt`。
 
 ## Tango ADB / ya-webadb
 
@@ -38,7 +38,7 @@ furnished to do so, subject to the following conditions:
 
 ## 本地字体与图标
 
-- IBM Plex Sans / IBM Plex Mono：IBM，SIL Open Font License 1.1；许可证位于 `public/fonts/LICENSE-ibm-plex.txt`。
+- IBM Plex Sans / IBM Plex Mono：IBM，SIL Open Font License 1.1；许可证位于 `src/web/public/fonts/LICENSE-ibm-plex.txt`。
 - Android 资源表和二进制 XML 读取实现依据 [AOSP ResourceTypes.h](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/libs/androidfw/include/androidfw/ResourceTypes.h) 的格式定义，支持稀疏索引、16 位偏移与 compact 条目。
 
 测试使用 node-apk 的多命名空间 Android manifest 样本，MIT 许可证见 [LICENSE.node-apk](tests/fixtures/LICENSE.node-apk)，来源见[测试素材说明](tests/fixtures/README.md)。
@@ -49,9 +49,9 @@ furnished to do so, subject to the following conditions:
 
 ## 界面组件
 
-- shadcn/ui：Copyright (c) 2023 shadcn，MIT；通过官方 CLI 生成并按项目主题调整组件源码，许可证位于 `public/licenses/shadcn-ui.txt`。
-- Radix UI：Copyright (c) 2022 WorkOS，MIT，许可证位于 `public/licenses/radix-ui.txt`。
-- Lucide：Lucide Icons and Contributors，ISC；包含的 Feather 来源图标另遵循 MIT，完整声明位于 `public/licenses/lucide.txt`。
+- shadcn/ui：Copyright (c) 2023 shadcn，MIT；通过官方 CLI 生成并按项目主题调整组件源码，许可证位于 `src/web/public/licenses/shadcn-ui.txt`。
+- Radix UI：Copyright (c) 2022 WorkOS，MIT，许可证位于 `src/web/public/licenses/radix-ui.txt`。
+- Lucide：Lucide Icons and Contributors，ISC；包含的 Feather 来源图标另遵循 MIT，完整声明位于 `src/web/public/licenses/lucide.txt`。
 - Tailwind CSS、class-variance-authority、clsx、tailwind-merge 与 tw-animate-css：通过公开 npm 包使用，许可证随各包提供。
 - resvg-js：MPL-2.0；仅用于开发时将本项目 SVG 标志生成各平台 PNG 图标，不包含在运行时程序中。
 

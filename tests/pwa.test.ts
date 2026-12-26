@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { Resvg } from "@resvg/resvg-js";
 
-const read = (name: string) => readFileSync(new URL(`../public/${name}`, import.meta.url));
+const read = (name: string) => readFileSync(new URL(`../src/web/public/${name}`, import.meta.url));
 const render = (svg: string) => new Resvg(svg, { font: { loadSystemFonts: false } }).render();
 
 test("platform icon files are reproducible from the shared brand SVG", () => {

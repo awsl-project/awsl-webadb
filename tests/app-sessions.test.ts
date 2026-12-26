@@ -159,7 +159,7 @@ async function fixture(
   const { dispose } = installAppSessions(
     app,
     client as unknown as AdbServerClient,
-    "public/camera/webadb-camera.jar",
+    "src/web/public/camera/webadb-camera.jar",
     3000,
     dependencies as unknown as NonNullable<
       Parameters<typeof installAppSessions>[4]

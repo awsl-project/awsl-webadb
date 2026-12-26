@@ -10,7 +10,7 @@ phone_javac="${CAMERA_JAVA_HOME:+$CAMERA_JAVA_HOME/bin/}javac"
 phone_jar="${CAMERA_JAVA_HOME:+$CAMERA_JAVA_HOME/bin/}jar"
 build_dir="$(mktemp -d)"
 trap 'rm -rf "$build_dir"' EXIT
-mkdir -p "$build_dir/classes" "$build_dir/tests" "$build_dir/dex" "$project_dir/public/phone"
+mkdir -p "$build_dir/classes" "$build_dir/tests" "$build_dir/dex" "$project_dir/src/web/public/phone"
 find "$project_dir/native/android/phone/src" -name '*.java' -print > "$build_dir/sources"
 "$phone_javac" --release 17 -cp "$CAMERA_ANDROID_JAR" -d "$build_dir/classes" @"$build_dir/sources"
 "$phone_javac" --release 17 -cp "$build_dir/classes:$CAMERA_ANDROID_JAR" \
@@ -21,5 +21,5 @@ jdk_lib=()
 if [[ -n "$CAMERA_JAVA_HOME" ]]; then jdk_lib=(--lib "$CAMERA_JAVA_HOME"); fi
 "$phone_java" -cp "$CAMERA_R8_JAR" com.android.tools.r8.D8 --min-api 30 \
   --lib "$CAMERA_ANDROID_JAR" "${jdk_lib[@]}" --output "$build_dir/dex" "$build_dir/classes.jar"
-"$phone_jar" --create --file "$project_dir/public/phone/webadb-phone.jar" --no-manifest --date=2020-01-01T00:00:00Z -C "$build_dir/dex" .
-echo "Built $project_dir/public/phone/webadb-phone.jar"
+"$phone_jar" --create --file "$project_dir/src/web/public/phone/webadb-phone.jar" --no-manifest --date=2020-01-01T00:00:00Z -C "$build_dir/dex" .
+echo "Built $project_dir/src/web/public/phone/webadb-phone.jar"

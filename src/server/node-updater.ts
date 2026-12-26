@@ -139,7 +139,7 @@ async function stageUpdate(tarballUrl?: string) {
     const paths = ["node_modules", "dist"];
     await mkdir(backup);
     if (tarballUrl) {
-      paths.push("src", "public", "scripts", "package.json", "bun.lock",
+      paths.push("src", "scripts", "package.json", "bun.lock",
         "index.html", "vite.config.ts", "tsconfig.json", "components.json",
         "native/android", "native/hyperconnect/crates",
         "native/hyperconnect/Cargo.toml", "native/hyperconnect/Cargo.lock");

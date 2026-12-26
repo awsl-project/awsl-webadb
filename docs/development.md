@@ -31,12 +31,14 @@ WebADB 的网页、服务端和命令行使用同一份 `package.json` 和 `bun.
 | [src/server](../src/server) | [HTTP 与 WebSocket](../src/server/index.ts)、ADB 会话、设备桥接和 MCP |
 | [src/cli](../src/cli) | [命令入口](../src/cli/index.ts)。`serve` 启动服务端，其他命令通过客户端访问服务 |
 | [src/shared](../src/shared) | 跨端协议、数据类型、解析和 Mesh 客户端。这里不依赖网页、服务端或命令入口 |
-| [worker](../worker) | Cloudflare 中继服务。独立安装依赖和部署，复用共享协议 |
+| [worker](../worker) | 可选的 Cloudflare 服务，负责多台主机之间的 Mesh 信令与中继。仅在本机操作手机时无需部署它 |
 | [native/android](../native/android) · [native/hyperconnect](../native/hyperconnect) | 手机上运行的 Java 辅助程序，以及主机上运行的 Rust 小米互联桥接程序 |
-| [public](../public) · [scripts](../scripts) · [tests](../tests) | 静态资源、构建工具和回归测试。前端输出到 `dist/`，独立程序输出到 `bin/` |
+| [src/web/public](../src/web/public) · [scripts](../scripts) · [tests](../tests) | 静态资源、构建工具和回归测试。前端输出到 `dist/`，独立程序输出到 `bin/` |
 | [Dockerfile](../Dockerfile) · [docker](../docker) · [工作流](../.github/workflows) | 根目录保留源码镜像入口和 [Compose 配置](../docker-compose.yml)，容器启动脚本与发布镜像定义放在 `docker/` |
 
 网页和 Worker 只从共享层复用应用代码。CLI 启动服务端，也能复用主机上的 Mesh 身份与诊断能力。MCP 与 CLI 通过 [共享自动化逻辑](../src/shared/automation.ts) 选择窗口和过滤控件，服务端无需导入 CLI。
+
+[静态资源](../src/web/public) 包括图标、字体和两个 Android 辅助程序。Vite 将它们复制到 `dist/`，访问路径从站点根目录开始，例如 `/phone/webadb-phone.jar`。这里的文件可以被浏览器读取，请勿放入密钥或本地配置。
 
 ## 按功能定位代码
 
@@ -51,7 +53,7 @@ WebADB 的网页、服务端和命令行使用同一份 `package.json` 和 `bun.
 
 ## Android 辅助程序
 
-仓库包含 [相机 JAR](../public/camera/webadb-camera.jar) 和 [电话 JAR](../public/phone/webadb-phone.jar)。普通前端开发可直接使用。改动 Java 代码后，在前端构建前重建对应产物。CI 使用 JDK 21 编译 Java 17 字节码，再由 D8 生成 DEX。设置 `JAVA_HOME` 指向 JDK 21 后，在仓库根目录执行以下命令。
+仓库包含 [相机 JAR](../src/web/public/camera/webadb-camera.jar) 和 [电话 JAR](../src/web/public/phone/webadb-phone.jar)。普通前端开发可直接使用。改动 Java 代码后，在前端构建前重建对应产物。CI 使用 JDK 21 编译 Java 17 字节码，再由 D8 生成 DEX。设置 `JAVA_HOME` 指向 JDK 21 后，在仓库根目录执行以下命令。
 
 ```bash
 bash scripts/fetch-camera-tools.sh "$PWD/.release/camera-tools"
@@ -129,7 +131,7 @@ Android 先求变化范围，再在范围内划分 64×64 像素的块。跳过�
 
 ## 界面与 PWA
 
-通用控件使用 shadcn/ui 与 Radix，布局使用 Tailwind CSS 4，图标使用 Lucide。主题变量见 [ui.css](../src/web/styles/ui.css)。优先复用现有按钮、弹层和焦点管理。改动 [PWA 图标源](../public/pwa-icon.svg) 后运行 `bun run icons:generate` 和 `bun run icons:check`，再构建网页并执行 `bun run pwa:check`。
+通用控件使用 shadcn/ui 与 Radix，布局使用 Tailwind CSS 4，图标使用 Lucide。主题变量见 [ui.css](../src/web/styles/ui.css)。优先复用现有按钮、弹层和焦点管理。改动 [PWA 图标源](../src/web/public/pwa-icon.svg) 后运行 `bun run icons:generate` 和 `bun run icons:check`，再构建网页并执行 `bun run pwa:check`。
 
 工作台、镜像和弹层跟随可视区域高度。页面内全屏复用窗口和画布，退出时恢复尺寸和位置。验收覆盖软键盘、横竖屏切换和安全区。触屏 WebKit 独立 PWA 的状态栏兼容逻辑在 [index.html](../index.html)。旧主屏入口可能保留安装时的状态栏样式，需与重新添加的入口分别检查。
 
@@ -159,7 +161,7 @@ Git 节点要求工作区无已修改的跟踪文件，并且上游可快进。�
 
 从旧目录结构迁移时，优先使用 `bun run start`、`bun run dev` 和 `bun run cli`。直接调用源码的服务需将 `server/index.ts` 和 `cli/index.ts` 改为 `src/server/index.ts` 和 `src/cli/index.ts`。重新编译 Rust 桥接并同步更新自定义的 `HYPERCONNECT_BRIDGE_BIN`。
 
-旧版非 Git 更新器要求归档中有顶层 `cli/`、`server/` 和 `shared/`。首次跨目录升级时，将完整源码解压到新目录，保留原配置和数据，安装依赖并验证启动后再切换服务。之后可继续使用源码包更新。
+旧版非 Git 更新器要求归档中有顶层 `cli/`、`server/`、`shared/` 和 `public/`。首次跨目录升级时，将完整源码解压到新目录，保留原配置和数据，安装依赖并验证启动后再切换服务。之后可继续使用源码包更新。
 
 ## 发布与 Homebrew
 
