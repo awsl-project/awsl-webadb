@@ -123,7 +123,7 @@ impl RememberedDevice {
         }
         let mut matches = account.filter(|(_, r)| !self.name.is_empty() && r.name == self.name);
         let (i, old) = matches.next()?;
-        (old.peer_id.is_empty() && !old.paused && matches.next().is_none()).then_some(i)
+        (old.peer_id.is_empty() && matches.next().is_none()).then_some(i)
     }
 
     fn remember(mut self, list: &mut Vec<Self>) {
@@ -1607,6 +1607,12 @@ mod tests {
         first.clone().remember(&mut legacy);
         assert_eq!(legacy.len(), 1);
         assert_eq!(legacy[0].peer_id, first.peer_id);
+        second.paused = true;
+        let mut paused = vec![second.clone()];
+        assert!(RememberedDevice::reconnect_target(&paused, &first.ip, &first.name).is_none());
+        first.clone().remember(&mut paused);
+        assert_eq!(paused.len(), 1);
+        assert!(!paused[0].paused);
         let mut same_name = vec![first.clone(), second.clone()];
         first.clone().remember(&mut same_name);
         assert_eq!(same_name.len(), 2);
@@ -1625,7 +1631,6 @@ mod tests {
             let moved = RememberedDevice::reconnect_target(&records, &second.ip, "Phone").unwrap();
             assert_eq!(moved.peer_id, first.peer_id);
         }
-        second.paused = true;
         let mut list = [first, second];
         assert!(RememberedDevice::reconnect_target(&list, &list[0].ip, "Phone").is_some());
         assert!(RememberedDevice::reconnect_target(&list, &list[1].ip, "Phone").is_none());
