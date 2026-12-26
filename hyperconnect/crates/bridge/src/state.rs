@@ -107,26 +107,39 @@ pub struct RememberedDevice {
 }
 
 impl RememberedDevice {
+    fn matches_peer(&self, account: &str, peer: &str) -> bool {
+        self.account_id == account && !peer.is_empty() && self.peer_id == peer
+    }
+
+    fn previous(&self, list: &[Self]) -> Option<usize> {
+        let account = list.iter().enumerate().filter(|(_, r)| r.account_id == self.account_id);
+        if let Some(i) = list.iter().position(|r| r.matches_peer(&self.account_id, &self.peer_id)) {
+            return Some(i);
+        }
+        if let Some((i, _)) = account.clone().find(|(_, r)| {
+            r.ip == self.ip && (r.peer_id.is_empty() || self.peer_id.is_empty())
+        }) {
+            return Some(i);
+        }
+        let mut matches = account.filter(|(_, r)| !self.name.is_empty() && r.name == self.name);
+        let (i, old) = matches.next()?;
+        (old.peer_id.is_empty() && !old.paused && matches.next().is_none()).then_some(i)
+    }
+
     fn remember(mut self, list: &mut Vec<Self>) {
-        list.retain_mut(|old| {
-            let same_ip = old.ip == self.ip;
-            let same_device = if self.peer_id.is_empty() || old.peer_id.is_empty() {
-                same_ip && (old.name.is_empty() || old.name == self.name)
-            } else {
-                self.peer_id == old.peer_id
-            };
-            if self.account_id == old.account_id && same_device {
-                if self.name == self.ip && old.name != old.ip {
-                    self.name.clone_from(&old.name);
-                }
-                return false;
+        if let Some(i) = self.previous(list) {
+            let old = list.remove(i);
+            if self.name == self.ip && old.name != old.ip {
+                self.name = old.name;
             }
-            if same_ip {
-                old.ip.clear();
-                old.port = 0;
+            if self.peer_id.is_empty() {
+                self.peer_id = old.peer_id;
             }
-            true
-        });
+        }
+        for old in list.iter_mut().filter(|old| old.ip == self.ip) {
+            old.ip.clear();
+            old.port = 0;
+        }
         list.push(self);
     }
 
@@ -1238,13 +1251,16 @@ impl BridgeState {
 
     async fn pause_remembered_device(&self, dev: &ConnectedDevice) {
         let mut list = self.remembered.write().await;
+        let peer = dev.session.peer_short_id();
         let ip = dev.ip.to_string();
-        for item in list.iter_mut() {
-            if item.account_id == dev.account_id && item.ip == ip && item.port == dev.port {
-                item.paused = true;
-            }
+        if let Some(item) = list.iter_mut().find(|r| {
+            r.matches_peer(&dev.account_id, &peer)
+                || ((peer.is_empty() || r.peer_id.is_empty())
+                    && r.account_id == dev.account_id && r.ip == ip && r.port == dev.port)
+        }) {
+            item.paused = true;
+            save_remembered_devices(&list);
         }
-        save_remembered_devices(&list);
     }
 
     pub async fn maybe_auto_reconnect(self: &Arc<Self>, ep: &DiscoveredDeviceDto) {
@@ -1589,7 +1605,11 @@ mod tests {
         second.peer_id.clear();
         let mut legacy = vec![second.clone()];
         first.clone().remember(&mut legacy);
-        assert_eq!(legacy.len(), 2);
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(legacy[0].peer_id, first.peer_id);
+        let mut same_name = vec![first.clone(), second.clone()];
+        first.clone().remember(&mut same_name);
+        assert_eq!(same_name.len(), 2);
         second.peer_id = "bbbbbbbb".into();
         for account in ["account", "other"] {
             let mut records = vec![first.clone()];
@@ -1601,6 +1621,7 @@ mod tests {
             assert_eq!(records.len(), 2);
             assert!(records[0].ip.is_empty());
             assert_eq!(records[0].port, 0);
+            assert!(records[0].matches_peer(&first.account_id, &first.peer_id));
             let moved = RememberedDevice::reconnect_target(&records, &second.ip, "Phone").unwrap();
             assert_eq!(moved.peer_id, first.peer_id);
         }
