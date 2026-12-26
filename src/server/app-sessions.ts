@@ -245,7 +245,7 @@ export function installAppSessions(
     const token = crypto.randomUUID();
     const filename = videoServerPath(token);
     try {
-      const assets = join(dirname(helperPath), "../../assets");
+      const assets = join(dirname(helperPath), "../assets");
       const files = await readdir(assets).catch(() => []);
       const name = files.find(name => /^server-[\w-]+\.bin$/.test(name));
       const bytes = await readFile(name

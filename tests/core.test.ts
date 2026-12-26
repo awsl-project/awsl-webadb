@@ -22,7 +22,7 @@ describe("Android paths", () => {
     expect(normalizeDevicePath("/sdcard/DCIM/../My photos/./")).toBe(
       "/sdcard/My photos",
     );
-    expect(normalizeDevicePath("../..")).toBe("/");
+    expect(normalizeDevicePath("../../")).toBe("/");
     expect(normalizeDevicePath("")).toBe("/sdcard");
   });
 });
