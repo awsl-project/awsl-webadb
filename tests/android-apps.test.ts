@@ -4,9 +4,9 @@ import {
   parseAppKey,
   parseAndroidUsers,
   parseUserId,
-} from "../shared/apps";
-import { readAndroidApps } from "../server/android-apps";
-import type { AdbConnection } from "../src/types";
+} from "../src/shared/apps";
+import { readAndroidApps } from "../src/server/android-apps";
+import type { AdbConnection } from "../src/web/types";
 
 function device(blockClone = false) {
   const commands: string[][] = [];

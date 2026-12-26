@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import express from "express";
 import type { Server } from "node:http";
 import type { AdbServerClient } from "@yume-chan/adb";
-import { installDeviceApi } from "../server/device-api";
+import { installDeviceApi } from "../src/server/device-api";
 
 let server: Server;
 let baseUrl = "";

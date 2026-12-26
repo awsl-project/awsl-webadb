@@ -2,7 +2,7 @@ from pathlib import Path
 import re
 import urllib.request
 
-output = Path(__file__).resolve().parent.parent / "public" / "fonts"
+output = Path(__file__).resolve().parent.parent / "src" / "web" / "public" / "fonts"
 output.mkdir(parents=True, exist_ok=True)
 agent = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
 

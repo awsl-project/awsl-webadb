@@ -6,7 +6,7 @@ import {
   resolveSessionTarget,
   type ElementNode,
   type SessionSummary,
-} from "../../cli/helpers";
+} from "../../shared/automation";
 import { type WebAdbApi, MAX_FILE_BYTES } from "./api";
 import { host, size, result, type RegisterTool } from "./tools";
 

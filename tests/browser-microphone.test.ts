@@ -3,11 +3,11 @@ import { readFileSync } from "node:fs";
 import {
   MICROPHONE_AUDIO_CONSTRAINTS,
   streamBrowserMicrophone,
-} from "../src/lib/browser-microphone";
-import { MICROPHONE_PACKET_BYTES, MICROPHONE_RATE } from "../shared/microphone";
+} from "../src/web/lib/browser-microphone";
+import { MICROPHONE_PACKET_BYTES, MICROPHONE_RATE } from "../src/shared/microphone";
 
 const WORKLET_CODE = readFileSync(
-  new URL("../src/lib/microphone-worklet.js", import.meta.url),
+  new URL("../src/web/lib/microphone-worklet.js", import.meta.url),
   "utf8",
 );
 

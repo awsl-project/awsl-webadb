@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "baseUrl": ".",
-    "paths": { "@/*": ["./src/*"] },
+    "paths": { "@/*": ["./src/web/*"] },
     "target": "ES2022",
     "useDefineForClassFields": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
@@ -19,5 +19,5 @@
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["src", "server", "cli", "worker/index.ts", "vite.config.ts"]
+  "include": ["src", "worker/index.ts", "vite.config.ts"]
 }

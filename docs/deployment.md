@@ -42,7 +42,16 @@ awsl-webadb serve
 
 ### Homebrew
 
-配方仅适用于 Linux。按[首页步骤](../README.md#第一次连接)安装。需要后台运行时，先退出前台的 `serve` 并确保 ADB 已启动。
+配方仅适用于 Linux，会安装 FFmpeg。请先用发行版包管理器安装 ADB。
+
+```bash
+brew tap awsl-project/webadb https://github.com/awsl-project/awsl-webadb.git
+brew install awsl-project/webadb/awsl-webadb
+adb start-server
+awsl-webadb serve
+```
+
+需要后台运行时，先退出前台的 `serve` 并确保 ADB 已启动。
 
 ```bash
 brew services start awsl-project/webadb/awsl-webadb
@@ -53,7 +62,7 @@ awsl-webadb doctor
 
 ### Docker
 
-[发布镜像启动命令](../README.md#其他安装方式)只把网页端口映射到宿主机回环地址。容器启动自己的 ADB server，默认使用无线调试。进入网页配对后，在另一终端检查容器看到的设备。
+[发布镜像启动命令](../README.md#docker)只把网页端口映射到宿主机回环地址。容器启动自己的 ADB server，默认使用无线调试。进入网页配对后，在另一终端检查容器看到的设备。
 
 ```bash
 docker exec webadb /app/awsl-webadb devices -f table
@@ -66,15 +75,15 @@ docker exec webadb /app/awsl-webadb doctor
 
 ## 小米澎湃互联
 
-[源码镜像](../Dockerfile)和 v0.8.14 起的 [GHCR 发布镜像](../Dockerfile.release)均内置对应架构的 `/app/hyperconnect-bridge`。升级时保留数据卷，用新镜像重建容器即可。若之前手动挂载了桥接程序，移除该挂载和 `HYPERCONNECT_BRIDGE_BIN` 覆盖配置即可使用内置版本。
+[源码镜像](../Dockerfile)和 v0.8.14 起的 [GHCR 发布镜像](../docker/Dockerfile.release)均内置对应架构的 `/app/hyperconnect-bridge`。升级时保留数据卷，用新镜像重建容器即可。若之前手动挂载了桥接程序，移除该挂载和 `HYPERCONNECT_BRIDGE_BIN` 覆盖配置即可使用内置版本。
 
 在「设备连接」中选中目标物理机，展开「澎湃互联」并刷新。可在浏览器开发者工具的「网络」面板查看本次状态请求的响应。`available` 和 `running` 均为 `true` 表示该物理机的桥接程序已启动。直接访问当前站点的 `/api/hyperconnect/status` 只能检查本机。
 
 本机服务可安装 Rust 1.92 或更新版本及 `protoc`，然后在仓库根目录执行以下命令。
 
 ```bash
-(cd hyperconnect && cargo build --release -p hyperconnect-bridge)
-export HYPERCONNECT_BRIDGE_BIN="$PWD/hyperconnect/target/release/hyperconnect-bridge"
+(cd native/hyperconnect && cargo build --release -p hyperconnect-bridge)
+export HYPERCONNECT_BRIDGE_BIN="$PWD/native/hyperconnect/target/release/hyperconnect-bridge"
 awsl-webadb serve
 ```
 

@@ -294,7 +294,7 @@ export async function checkWorkspace(url) {
           const header = params.get("tiles") === "1" && since === "a"
             ? "b,t,0,16,32,16,0,0,32,16"
             : since === "b" ? "c,t,0,0,32,16,32,16,32,16" : "a";
-          return route.fulfill({ path: "public/favicon-32.png", headers: { "X-WebADB-Frame": header } });
+          return route.fulfill({ path: "src/web/public/favicon-32.png", headers: { "X-WebADB-Frame": header } });
         });
         await page.route("**/api/app-sessions/scroll", route => route.fulfill({ json: session }));
         const actions = [];

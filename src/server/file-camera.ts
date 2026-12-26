@@ -1,6 +1,5 @@
 import { AdbScrcpyClient } from "@yume-chan/adb-scrcpy";
 import type { Adb, AdbNoneProtocolProcess } from "@yume-chan/adb";
-import type { AdbConnection } from "../types";
 import type { ReadableStream as ExtraReadableStream } from "@yume-chan/stream-extra";
 
 export const MAX_CAMERA_FRAME = 2 * 1024 * 1024;
@@ -65,7 +64,7 @@ async function deadline<T>(
 }
 
 export async function createFileCamera(
-  adb: AdbConnection,
+  adb: Adb,
   width: number,
   height: number,
   camera: boolean,

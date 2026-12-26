@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { rememberedDevices } from "../server/remembered-devices";
+import { rememberedDevices } from "../src/server/remembered-devices";
 
 test("restore waits for ADB, isolates retries and persists pause and removal", async () => {
   const previous = process.env.WEBADB_DATA_DIR;

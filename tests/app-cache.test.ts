@@ -15,7 +15,7 @@ import {
   writeAppMetadata,
   readFavorites,
   writeFavorites,
-} from "../server/app-cache";
+} from "../src/server/app-cache";
 
 test("disk metadata lasts seven days and expired or damaged entries are misses", async () => {
   const folder = await mkdtemp(join(tmpdir(), "webadb-cache-test-"));

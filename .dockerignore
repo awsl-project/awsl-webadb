@@ -1,4 +1,7 @@
 node_modules
+worker/node_modules
+worker/.env.local
+worker/.wrangler
 dev-dist
 .git
 .github
@@ -8,3 +11,4 @@ dev-dist
 bin
 *.bun-build
 hyperconnect/target
+native/hyperconnect/target

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import { AndroidXml, readManifest } from "../server/android-xml";
+import { AndroidXml, readManifest } from "../src/server/android-xml";
 
 const manifest = gunzipSync(
   readFileSync(

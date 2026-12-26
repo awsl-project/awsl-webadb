@@ -12,10 +12,10 @@ import {
   nodeWsAdbPath,
   normalizeNodeUrl,
   scopedDeviceKey,
-} from "../shared/nodes";
-import { reconcileSelection } from "../src/lib/device-selection";
-import { createNodeRegistry, matchesNodeToken } from "../server/node-registry";
-import type { DeviceRecord } from "../src/types";
+} from "../src/shared/nodes";
+import { reconcileSelection } from "../src/web/lib/device-selection";
+import { createNodeRegistry, matchesNodeToken } from "../src/server/node-registry";
+import type { DeviceRecord } from "../src/web/types";
 
 const device = (
   serial: string,

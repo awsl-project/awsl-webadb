@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   filterElements,
-  formatTable,
-  parseCliArgs,
   resolveSessionTarget,
   type SessionSummary,
-} from "../cli/helpers";
+} from "../src/shared/automation";
+import { formatTable, parseCliArgs } from "../src/cli/helpers";
 
 describe("CLI argument parser", () => {
   test("parses long flags, --flag=value, short flags, booleans and passthrough", () => {

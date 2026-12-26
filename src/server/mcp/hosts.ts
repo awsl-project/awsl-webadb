@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { runP2pDebug } from "../../cli/p2p-debug";
+import { runP2pDebug } from "../mesh/p2p-debug";
 import type { NodeSummary } from "../../shared/nodes";
 import type { MeshAgentStatus } from "../mesh/agent";
 import { host, result, type RegisterTool } from "./tools";

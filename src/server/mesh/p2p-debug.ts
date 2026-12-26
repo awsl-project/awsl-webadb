@@ -1,9 +1,9 @@
-import { cliMeshIdentity } from "./mesh-identity";
+import { cliMeshIdentity } from "./client-identity";
 import dns from "node:dns/promises";
 import { RTCPeerConnection, RTCSessionDescription } from "werift";
-import { DEFAULT_ICE_SERVERS } from "../shared/mesh/protocol";
-import type { InvitePayload } from "../shared/mesh/crypto";
-import { MeshTunnelClient } from "../src/lib/mesh/client";
+import { DEFAULT_ICE_SERVERS } from "../../shared/mesh/protocol";
+import type { InvitePayload } from "../../shared/mesh/crypto";
+import { MeshTunnelClient } from "../../shared/mesh/client";
 
 export interface StunDnsCheck {
   host: string;

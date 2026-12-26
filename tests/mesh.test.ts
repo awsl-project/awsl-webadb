@@ -15,16 +15,16 @@ import {
   generateEcdhKeypair,
   signInviteProof,
   verifyInviteProof,
-} from "../shared/mesh/crypto";
+} from "../src/shared/mesh/crypto";
 import {
   MeshRoster,
   generateSigningKeypair,
   signRosterRecord,
-} from "../shared/mesh/roster";
-import { RelayHub, type RelaySocket } from "../shared/mesh/relay-room";
+} from "../src/shared/mesh/roster";
+import { RelayHub, type RelaySocket } from "../src/shared/mesh/relay-room";
 import workerEntry, { MeshRoom } from "../worker/index";
-import { toUpstreamWsUrl } from "../server/node-registry";
-import { parseCliArgs } from "../cli/helpers";
+import { toUpstreamWsUrl } from "../src/server/node-registry";
+import { parseCliArgs } from "../src/cli/helpers";
 import {
   ControlBuffer,
   MUX_FLAG_DATA,
@@ -33,18 +33,18 @@ import {
   decodeRelayPacket,
   encodeMuxFrame,
   encodeRelayPacket,
-} from "../shared/mesh/protocol";
+} from "../src/shared/mesh/protocol";
 import {
   createClientIpResolver,
   createRelayServer,
   normalizeClientIp,
-} from "../server/relay";
-import { cliMeshIdentity } from "../cli/mesh-identity";
-import { createMeshAgent } from "../server/mesh/agent";
+} from "../src/server/relay";
+import { cliMeshIdentity } from "../src/server/mesh/client-identity";
+import { createMeshAgent } from "../src/server/mesh/agent";
 import {
   MeshTunnelClient,
   type MeshWebSocketLike,
-} from "../src/lib/mesh/client";
+} from "../src/shared/mesh/client";
 
 test("E2EE EncryptedChannel rejects tampered ciphertext and replayed frames", async () => {
   const a = await generateEcdhKeypair();

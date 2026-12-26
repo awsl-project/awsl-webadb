@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MirrorDisplay } from "../src/components/MirrorView";
-import { useFiles } from "../src/hooks/useFiles";
-import type { AdbConnection } from "../src/types";
-import { createOriginGuard } from "../server/request-origin";
-import { normalizeLocale } from "../shared/locale";
+import { MirrorDisplay } from "../src/web/components/MirrorView";
+import { useFiles } from "../src/web/hooks/useFiles";
+import type { AdbConnection } from "../src/web/types";
+import { createOriginGuard } from "../src/server/request-origin";
+import { normalizeLocale } from "../src/shared/locale";
 
 test("origin guard rejects forged matching Host/Origin and absent-origin DNS rebinding", () => {
   const guard = createOriginGuard(
@@ -151,7 +151,7 @@ test("upload never writes when remote conflict checking fails", async () => {
 });
 
 test("stopping a clone explicitly targets its Android user", async () => {
-  const { useApps } = await import("../src/hooks/useApps");
+  const { useApps } = await import("../src/web/hooks/useApps");
   const commands: string[][] = [];
   const adb = {
     subprocess: {
@@ -188,7 +188,7 @@ test("stopping a clone explicitly targets its Android user", async () => {
 });
 
 test("app list exposes distinct clone labels, running state and favorites", async () => {
-  const { AppsView } = await import("../src/components/AppsView");
+  const { AppsView } = await import("../src/web/components/AppsView");
   const apps = [0, 999].map((userId) => ({
     userId,
     packageName: "com.tencent.mm",
@@ -221,9 +221,9 @@ test("app list exposes distinct clone labels, running state and favorites", asyn
 });
 
 test("phone desktop home renders status bar, widgets, unified app tiles and navigation", async () => {
-  const { PhoneStatusBar } = await import("../src/components/PhoneStatusBar");
-  const { PhoneDock } = await import("../src/components/PhoneDock");
-  const { WorkspaceHome } = await import("../src/components/WorkspaceHome");
+  const { PhoneStatusBar } = await import("../src/web/components/PhoneStatusBar");
+  const { PhoneDock } = await import("../src/web/components/PhoneDock");
+  const { WorkspaceHome } = await import("../src/web/components/WorkspaceHome");
   const snapshot = {
     manufacturer: "Google",
     model: "Pixel 9",
@@ -248,7 +248,7 @@ test("phone desktop home renders status bar, widgets, unified app tiles and navi
   expect(statusHtml).toContain("86%");
   expect(statusHtml).toContain('aria-label="设备状态与快捷控制"');
   expect(statusHtml).not.toContain('aria-label="桌面设置"');
-  const { internalApps } = await import("../src/components/Launcher");
+  const { internalApps } = await import("../src/web/components/Launcher");
 
   const homeHtml = renderToStaticMarkup(
     <WorkspaceHome

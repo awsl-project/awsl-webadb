@@ -68,7 +68,7 @@ const allowedOrigins = new Set(
     .filter(Boolean),
 );
 const sourceDistDir = resolve(
-  fileURLToPath(new URL("../dist", import.meta.url)),
+  fileURLToPath(new URL("../../dist", import.meta.url)),
 );
 const embeddedDistDir = resolve(
   fileURLToPath(new URL("./dist", import.meta.url)),
@@ -78,6 +78,10 @@ const distDir = process.env.STATIC_DIR
   : ([sourceDistDir, embeddedDistDir, resolve("dist")].find((path) =>
       existsSync(resolve(path, "index.html")),
     ) ?? resolve("dist"));
+
+const publicDir = production
+  ? distDir
+  : fileURLToPath(new URL("../web/public/", import.meta.url));
 
 const connector = new AdbServerNodeTcpConnector({
   host: adbHost,
@@ -470,23 +474,17 @@ app.post("/api/connections/:action", express.json({ limit: "2kb" }), async (req,
 });
 
 app.get("/camera-test.html", async (_req, res) =>
-  res
-    .type("html")
-    .send(
-      await readFile(
-        resolve(production ? distDir : "public", "camera-test.html"),
-      ),
-    ),
+  res.type("html").send(await readFile(resolve(publicDir, "camera-test.html"))),
 );
 const { streamMicrophone, streamTouch } = installAppSessions(
   app,
   adbClient,
-  resolve(production ? distDir : "public", "camera/webadb-camera.jar"),
+  resolve(publicDir, "camera/webadb-camera.jar"),
   webPort,
 );
 const phoneBridge = createPhoneBridgeManager(
   adbClient,
-  resolve(production ? distDir : "public", "phone/webadb-phone.jar"),
+  resolve(publicDir, "phone/webadb-phone.jar"),
 );
 server.once("close", () => void phoneBridge.closeAll());
 installDeviceApi(app, adbClient);

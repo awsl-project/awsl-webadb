@@ -5,15 +5,16 @@ import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
 
 export default defineConfig({
+  publicDir: "src/web/public",
   resolve: {
-    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    alias: { "@": fileURLToPath(new URL("./src/web", import.meta.url)) },
   },
   plugins: [
     react(),
     tailwindcss(),
     VitePWA({
       strategies: "injectManifest",
-      srcDir: "src",
+      srcDir: "src/web",
       filename: "sw.ts",
       registerType: "prompt",
       includeManifestIcons: false,

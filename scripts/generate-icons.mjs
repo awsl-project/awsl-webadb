@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { Resvg } from "@resvg/resvg-js";
 
-const root = new URL("../public/", import.meta.url);
+const root = new URL("../src/web/public/", import.meta.url);
 const source = await readFile(new URL("pwa-icon.svg", root), "utf8");
 const square = source.replace('rx="112"', 'rx="0"');
 const compact = source.replace('viewBox="0 0 512 512"', 'viewBox="80 80 352 352"');

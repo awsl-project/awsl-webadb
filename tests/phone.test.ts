@@ -11,7 +11,7 @@ import {
   parseSmsMessages,
   parseSubscriptions,
   parseTelephonyRegistry,
-} from "../shared/phone";
+} from "../src/shared/phone";
 
 describe("shared/phone parsers", () => {
   test("parseContentQueryRows preserves commas, equals signs, and multiline SMS bodies", () => {

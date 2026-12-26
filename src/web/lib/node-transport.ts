@@ -11,7 +11,7 @@ import {
   type NodeSummary,
 } from "../../shared/nodes";
 import { MAX_MESH_BODY_BYTES, meshResponse } from "../../shared/mesh/protocol";
-import { MeshTunnelClient } from "./mesh/client";
+import { MeshTunnelClient } from "../../shared/mesh/client";
 
 const MESH_INVITES_STORAGE = "webadb.mesh.invites.v1";
 export const MESH_NODE_PREFIX = "mesh:";

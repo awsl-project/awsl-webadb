@@ -6,9 +6,9 @@ import {
   normalizeDevicePath,
   getParentDevicePath,
   joinDevicePath,
-} from "../src/utils";
-import { parseLauncherApps } from "../shared/apps";
-import { parseDeviceAddress } from "../shared/address";
+} from "../src/web/utils";
+import { parseLauncherApps } from "../src/shared/apps";
+import { parseDeviceAddress } from "../src/shared/address";
 
 describe("Android paths", () => {
   test("root stays root, including repeated slashes", () => {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { AdbScrcpyClient, AdbScrcpyOptionsLatest } from "@yume-chan/adb-scrcpy";
-import { startScrcpyServer } from "../src/lib/scrcpy-server";
-import type { AdbConnection } from "../src/types";
+import { startScrcpyServer } from "../src/web/lib/scrcpy-server";
+import type { AdbConnection } from "../src/web/types";
 
 let pushed: string[];
 let started: string[];
