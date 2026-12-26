@@ -68,7 +68,7 @@ docker exec webadb /app/awsl-webadb doctor
 
 [源码镜像](../Dockerfile)和 v0.8.14 起的 [GHCR 发布镜像](../Dockerfile.release)均内置对应架构的 `/app/hyperconnect-bridge`。升级时保留数据卷，用新镜像重建容器即可。若之前手动挂载了桥接程序，移除该挂载和 `HYPERCONNECT_BRIDGE_BIN` 覆盖配置即可使用内置版本。
 
-打开「设备连接 → 澎湃互联」后，`/api/hyperconnect/status` 返回的 `available` 和 `running` 均为 `true` 表示桥接程序已启动。
+在「设备连接」中选中目标物理机，展开「澎湃互联」并刷新。可在浏览器开发者工具的「网络」面板查看本次状态请求的响应。`available` 和 `running` 均为 `true` 表示该物理机的桥接程序已启动。直接访问当前站点的 `/api/hyperconnect/status` 只能检查本机。
 
 本机服务可安装 Rust 1.92 或更新版本及 `protoc`，然后在仓库根目录执行以下命令。
 
