@@ -26,7 +26,7 @@ bun run test:ui
 | 变更范围 | 追加检查 | 观察点 |
 | --- | --- | --- |
 | 应用会话、MCP | `bun test tests/app-sessions.test.ts` | 共享窗口、输入和截图、批量操作、访问控制 |
-| 电话短信 | `bun test tests/phone.test.ts`，改动 Java 时执行[辅助程序构建](development.md#android-辅助程序) | 区分数据解析、音频路由测试与运营商实际行为 |
+| WebADB 电话 | `bun test tests/phone.test.ts`，改动 Java 时执行[辅助程序构建](development.md#android-辅助程序) | 区分数据解析、音频路由测试与运营商实际行为 |
 | 摄像头 | `bun test tests/camera-source.test.ts tests/camera.test.ts tests/browser-camera.test.ts` | 解码、补黑、比例、视频循环和浏览器采集 |
 | 多机与澎湃互联 | `bun test tests/mesh.test.ts`，执行 [Rust 测试](development.md#小米澎湃互联) | 分别验证 Mesh 与小米桥接，不把单元测试当作局域网发现结果 |
 | 发布产物 | `bun test --aot`、`bun audit`、[配方复核](development.md#发布与-homebrew) | 核对标签、四份程序、校验清单、容器架构和配方 |

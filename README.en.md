@@ -86,7 +86,7 @@ Use the Bun version in [package.json](package.json). Open the [development UI](h
 | Control the physical screen | **手机镜像** uses scrcpy. **设备控制** opens navigation, volume, power and screenshot controls. |
 | Run apps side by side | Search for an app and select the correct Android user or work profile. The ROM must allow the ADB shell to create a virtual device. Some apps restrict capture or secondary displays. |
 | Transfer files | **文件管理** browses, uploads and downloads files within Android’s access restrictions. |
-| Call or text | **电话短信** includes a dialer, SMS threads, call history and SIM status. Check the SIM and recipient before sending. The phone-side composer requires a final tap on the phone. Browser call audio and eSIM switching depend on device and SIM support. |
+| Call or text | **WebADB 电话** includes a dialer, SMS threads, call history and SIM status. Check the SIM and recipient before sending. The phone-side composer requires a final tap on the phone. Browser call audio and eSIM switching depend on device and SIM support. |
 | Provide camera input | **推流** accepts an image, a looping video, a direct media URL or the browser camera. This requires Android 16 VirtualCamera support and applies to WebADB app windows only. |
 | Connect compatible Xiaomi devices | **设备连接 → 澎湃互联** uses a separate LAN bridge. Sign in with the same Xiaomi account and enable cross-device features on the phone. |
 | Install the PWA | Use the browser’s install menu or Safari’s Add to Home Screen over HTTPS or localhost. Device actions require a live server. |

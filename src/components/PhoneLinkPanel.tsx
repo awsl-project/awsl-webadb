@@ -3402,7 +3402,7 @@ export function PhoneLinkPanel({
       </div>
 
       {/* BOTTOM 4-TAB BAR */}
-      <nav className="pl-bottom-nav" aria-label="电话短信导航">
+      <nav className="pl-bottom-nav" aria-label="WebADB 电话导航栏">
         <button
           type="button"
           className={`pl-nav-btn ${tab === "dialer" ? "pl-nav-btn--active" : ""}`}
