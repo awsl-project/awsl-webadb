@@ -46,6 +46,7 @@ bytes = "1"
 directories = "6"
 mime_guess = "2"
 mdns-sd = "0.13"
+simple-dns = "0.13"
 if-addrs = "0.13"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
 zeroize = "1"

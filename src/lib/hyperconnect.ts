@@ -66,7 +66,7 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
     connectDevice: (payload: {
       accountId?: string;
       ip: string;
-      port: number;
+      port?: number;
       localIp?: string;
       name?: string;
       deviceType?: number;

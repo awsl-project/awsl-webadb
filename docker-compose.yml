@@ -5,9 +5,6 @@ services:
       dockerfile: Dockerfile
     ports:
       - "127.0.0.1:3000:3000"
-    # 如需在 Docker 中使用小米澎湃互联的局域网 mDNS 自动发现与 WFD 投屏，
-    # 请注释上方 ports 并启用 network_mode: host：
-    # network_mode: host
     environment:
       HOST: 0.0.0.0
       PORT: 3000

@@ -7,6 +7,7 @@ use base64::{
 };
 use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent, ServiceInfo};
 use serde::{Deserialize, Serialize};
+use simple_dns::{CLASS, Name, Packet, PacketFlag, Question, TYPE, rdata::RData};
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::{IpAddr, Ipv4Addr},
@@ -787,6 +788,68 @@ fn wireless_interfaces_in(net_root: &Path) -> Vec<String> {
     interfaces
 }
 
+fn unicast_app_data(packet: &[u8], service: &Name<'_>) -> Option<ParsedAppData> {
+    let reply = Packet::parse(packet).ok()?;
+    if !reply.has_flags(PacketFlag::RESPONSE) {
+        return None;
+    }
+    reply
+        .answers
+        .iter()
+        .chain(&reply.additional_records)
+        .find_map(|rr| {
+            let RData::TXT(txt) = &rr.rdata else {
+                return None;
+            };
+            if rr.ttl == 0 || !rr.name.is_subdomain_of(service) {
+                return None;
+            }
+            txt.iter_raw().find_map(|(key, value)| {
+                if !key.eq_ignore_ascii_case(b"AppData") {
+                    return None;
+                }
+                parse_app_data(value?).filter(|data| !data.name.chars().any(char::is_control))
+            })
+        })
+}
+
+pub async fn discover_peer(local_ip: Ipv4Addr, ip: Ipv4Addr) -> Result<Option<DeviceEndpoint>> {
+    anyhow::ensure!(
+        is_allowed_discovered_peer_ipv4(ip),
+        "请输入手机的局域网 IPv4 地址"
+    );
+    let service = Name::new(SERVICE)?;
+    let mut query = Packet::new_query(0);
+    query.questions.push(Question::new(
+        service.clone(),
+        TYPE::PTR.into(),
+        CLASS::IN.into(),
+        true,
+    ));
+    let request = query.build_bytes_vec()?;
+    let socket = tokio::net::UdpSocket::bind((local_ip, 0)).await?;
+    socket.connect((ip, 5353)).await?;
+    let mut buf = [0; 9000];
+    for _ in 0..2 {
+        socket.send(&request).await?;
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(800);
+        while let Ok(result) = tokio::time::timeout_at(deadline, socket.recv(&mut buf)).await {
+            let len = match result {
+                Ok(len) => len,
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => return Ok(None),
+                Err(e) => return Err(e.into()),
+            };
+            if let Some(data) = unicast_app_data(&buf[..len], &service) {
+                let mut ep = DeviceEndpoint::new(local_ip, ip, data.port);
+                ep.name = data.name;
+                ep.device_type = data.device_type;
+                return Ok(Some(ep));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Discover current phone IP/KCP endpoints via `mdns-sd`. The SRV port is not the KCP port.
 pub async fn discover(local_ip: Ipv4Addr, duration: Duration) -> Result<Vec<DeviceEndpoint>> {
     tracing::debug!(
@@ -1490,6 +1553,29 @@ fn parse_app_data(encoded: &[u8]) -> Option<ParsedAppData> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unicast_reply_uses_live_lyra_txt_only() {
+        use simple_dns::{ResourceRecord, rdata::TXT};
+
+        let service = Name::new(SERVICE).unwrap();
+        let encoded = encode_app_data("Phone", 43022, 1);
+        let txt = TXT::new()
+            .with_attribute("AppData", Some(encoded.as_bytes()))
+            .unwrap();
+        let mut reply = Packet::new_reply(0);
+        reply.additional_records.push(ResourceRecord::new(
+            Name::new("phone._lyra-mdns._udp.local.").unwrap(),
+            CLASS::IN,
+            120,
+            RData::TXT(txt),
+        ));
+        let bytes = reply.build_bytes_vec_compressed().unwrap();
+        assert_eq!(unicast_app_data(&bytes, &service).unwrap().port, 43022);
+        assert!(unicast_app_data(&bytes[..bytes.len() - 1], &service).is_none());
+        reply.additional_records[0].ttl = 0;
+        assert!(unicast_app_data(&reply.build_bytes_vec().unwrap(), &service).is_none());
+    }
 
     #[test]
     fn parse_lyra_app_data_extracts_name_port_and_device_type() {

@@ -11,7 +11,9 @@ use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use mi_core::{
     Account, AccountRecord, AccountStore, ConnectOptions, DeviceProfile, QrLogin, ServiceRegion,
     Session,
-    discovery::{DeviceEndpoint, MdnsEvent, MdnsWatcher, find_local_ip_in_subnet, interfaces},
+    discovery::{
+        DeviceEndpoint, MdnsEvent, MdnsWatcher, discover_peer, find_local_ip_in_subnet, interfaces,
+    },
     features::{
         clipboard::Clipboard,
         desktop::{AppOptions, MouseAction, Screen, ScreenConfiguration, ScreenEvent},
@@ -100,6 +102,12 @@ pub struct RememberedDevice {
     pub port: u16,
     pub device_type: u32,
     pub paused: bool,
+}
+
+impl RememberedDevice {
+    fn matches(&self, ip: &str, name: &str) -> bool {
+        self.ip == ip || (!name.is_empty() && self.name == name)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -431,6 +439,11 @@ impl BridgeState {
         }
         self.store.remove(account_id)?;
         {
+            let mut list = self.remembered.write().await;
+            list.retain(|entry| entry.account_id != account_id);
+            save_remembered_devices(&list);
+        }
+        {
             let mut owners = self.account_owners.write().await;
             owners.remove(account_id);
             save_account_owners(&owners);
@@ -484,7 +497,7 @@ impl BridgeState {
         owner_id: &str,
         account_id: Option<String>,
         ip: Ipv4Addr,
-        port: u16,
+        port: Option<u16>,
         local_ip: Option<Ipv4Addr>,
         name: Option<String>,
         device_type: Option<u32>,
@@ -531,17 +544,40 @@ impl BridgeState {
             }
         };
 
+        let mut cached = false;
+        let endpoint = if let Some(port) = port {
+            if port == 0 {
+                bail!("KCP 端口应在 1 到 65535 之间");
+            }
+            let mut ep = DeviceEndpoint::new(resolved_local_ip, ip, port);
+            if let Some(n) = name.filter(|s| !s.trim().is_empty()) {
+                ep.name = n.trim().to_string();
+            }
+            if let Some(dt) = device_type {
+                ep.device_type = dt;
+            }
+            ep
+        } else if let Some(ep) = discover_peer(resolved_local_ip, ip).await? {
+            ep
+        } else {
+            let remembered = self.remembered.read().await;
+            let address = ip.to_string();
+            let entry = remembered
+                .iter()
+                .find(|r| r.account_id == record.id && r.ip == address && r.port != 0)
+                .context(
+                    "未获取到澎湃互联端口，请点亮手机屏幕，确认同一局域网并开启澎湃互联后重试",
+                )?;
+            cached = true;
+            let mut ep = DeviceEndpoint::new(resolved_local_ip, ip, entry.port);
+            ep.name = entry.name.clone();
+            ep.device_type = entry.device_type;
+            ep
+        };
+        let port = endpoint.port;
         let device_id = format!("hc-{}-{}", ip, port);
         if self.devices.read().await.contains_key(&device_id) {
-            let _ = self.disconnect_device(owner_id, &device_id).await;
-        }
-
-        let mut endpoint = DeviceEndpoint::new(resolved_local_ip, ip, port);
-        if let Some(n) = name.as_ref().filter(|s| !s.trim().is_empty()) {
-            endpoint.name = n.trim().to_string();
-        }
-        if let Some(dt) = device_type {
-            endpoint.device_type = dt;
+            self.disconnect_device(owner_id, &device_id).await?;
         }
 
         let mut opts = ConnectOptions::default();
@@ -550,7 +586,11 @@ impl BridgeState {
 
         let session = Session::connect(&account, &endpoint, opts)
             .await
-            .context("Lyra session connect failed")?;
+            .context(if cached {
+                "缓存端口连接失败，请点亮手机屏幕后重试"
+            } else {
+                "Lyra session connect failed"
+            })?;
 
         let dev = Arc::new(ConnectedDevice {
             id: device_id.clone(),
@@ -747,7 +787,7 @@ impl BridgeState {
             relay.close().await;
         }
         let _ = dev.session.close().await;
-        self.set_remembered_paused(&dev.ip.to_string(), true).await;
+        self.pause_remembered_device(&dev.account_id, &dev.ip.to_string()).await;
         let _ = self.events.send(BridgeEvent::DeviceRemoved {
             device_id: device_id.to_string(),
         });
@@ -1154,22 +1194,22 @@ impl BridgeState {
 
     async fn remember_device(&self, entry: RememberedDevice) {
         let mut list = self.remembered.write().await;
-        if let Some(existing) = list
-            .iter_mut()
-            .find(|r| r.ip == entry.ip || (!entry.name.is_empty() && r.name == entry.name))
-        {
-            *existing = entry;
-        } else {
-            list.push(entry);
-        }
+        list.retain_mut(|r| {
+            if !r.matches(&entry.ip, &entry.name) {
+                return true;
+            }
+            r.paused = true;
+            r.account_id != entry.account_id
+        });
+        list.push(entry);
         save_remembered_devices(&list);
     }
 
-    async fn set_remembered_paused(&self, ip: &str, paused: bool) {
+    async fn pause_remembered_device(&self, account_id: &str, ip: &str) {
         let mut list = self.remembered.write().await;
         for item in list.iter_mut() {
-            if item.ip == ip {
-                item.paused = paused;
+            if item.account_id == account_id && item.ip == ip {
+                item.paused = true;
             }
         }
         save_remembered_devices(&list);
@@ -1182,7 +1222,7 @@ impl BridgeState {
         let target = {
             let list = self.remembered.read().await;
             list.iter()
-                .find(|r| !r.paused && (r.ip == ep.ip || (!r.name.is_empty() && r.name == ep.name)))
+                .find(|r| !r.paused && r.matches(&ep.ip, &ep.name))
                 .cloned()
         };
         let Some(rec) = target else {
@@ -1214,7 +1254,7 @@ impl BridgeState {
                     &owner_id,
                     Some(rec.account_id),
                     ip,
-                    ep_clone.port,
+                    Some(ep_clone.port),
                     local_ip,
                     Some(ep_clone.name),
                     Some(ep_clone.device_type),
