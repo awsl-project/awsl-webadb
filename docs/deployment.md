@@ -80,7 +80,9 @@ awsl-webadb serve
 
 源码运行时最后一行改用 `bun run dev`。也可以把可执行的 `hyperconnect-bridge` 放在 `awsl-webadb` 旁边。由 WebADB 按需启动桥接进程。使用后台服务时要给服务进程配置路径。登录步骤见[连接手机](guide.md#连接手机)。
 
-局域网发现需要 mDNS，投屏还要求设备能回连主机。容器网络可能阻断发现或投屏。Linux 可参考 [Compose 配置](../docker-compose.yml)，移除 `ports`，设置 `network_mode: host`。此时端口映射失效，请同时把 `HOST` 调回 `127.0.0.1`，保持 `WEBADB_EXPOSE_ADB` 关闭。
+使用 Docker Bridge 时，局域网 mDNS 组播可能无法进入容器。先点亮手机屏幕，在「澎湃互联」中输入手机 IPv4 地址并点击「直连」。手机在投屏协商中提供 `server_port` 时，桥接程序会从接收视频的 UDP 端口向手机发包，建立回传路径，通常无需发布额外的 UDP 端口。若能连接却没有画面，请检查手机上的投屏授权，以及局域网防火墙是否允许双向 UDP 通信。
+
+若手机没有提供 `server_port` 且视频无法回传，Linux 本机用户可选用 Host 网络排障。在 [Compose 配置](../docker-compose.yml) 中移除 `ports`，设置 `network_mode: host`，同时将 `HOST` 设为 `127.0.0.1` 并保持 `WEBADB_EXPOSE_ADB` 关闭。此时仅能从本机访问，原先通过容器名连接的反向代理需要另行配置。
 
 ## 配置与数据
 

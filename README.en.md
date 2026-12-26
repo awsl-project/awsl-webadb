@@ -110,7 +110,7 @@ Screenshots show the current UI with simulated devices and fictional data.
 export HYPERCONNECT_BRIDGE_BIN="$PWD/hyperconnect/target/release/hyperconnect-bridge"
 ```
 
-LAN discovery requires mDNS to reach the host. Container networking can restrict discovery and casting.
+If Docker Bridge blocks multicast discovery, wake the phone and enter its IPv4 address in **澎湃互联**. WebADB queries the phone directly and can reuse a previously authenticated port for the same account and IP. When the phone advertises its media ports, the bridge sends packets from its receiving sockets before playback so video can return through NAT.
 
 | Xiaomi account and discovery | Image input |
 | --- | --- |

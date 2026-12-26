@@ -22,6 +22,7 @@ hkdf.workspace = true
 if-addrs.workspace = true
 image.workspace = true
 mdns-sd.workspace = true
+simple-dns.workspace = true
 mime_guess.workspace = true
 p256.workspace = true
 pkcs8.workspace = true

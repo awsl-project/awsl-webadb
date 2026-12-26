@@ -210,7 +210,7 @@ async fn list_devices(
 struct ConnectDeviceBody {
     account_id: Option<String>,
     ip: String,
-    port: u16,
+    port: Option<u16>,
     local_ip: Option<String>,
     name: Option<String>,
     device_type: Option<u32>,

@@ -19,6 +19,8 @@ use tokio::{
 };
 
 const RTP_IDR_COOLDOWN: Duration = Duration::from_millis(600);
+const RTP_EMPTY_MP2T: [u8; 12] = [0x80, 33, 0, 0, 0, 0, 0, 0, 0x58, 0x43, 0x4c, 0x42];
+const RTCP_RECEIVER_REPORT: [u8; 8] = [0x80, 201, 0, 1, 0x58, 0x43, 0x4c, 0x42];
 
 pub struct WfdStream {
     control: Arc<Control>,
@@ -166,10 +168,27 @@ fn rtp_payload(packet: &[u8]) -> Result<&[u8]> {
     Ok(&packet[offset..end])
 }
 
-struct RtspState {
+fn server_ports(transport: &str) -> Option<(u16, Option<u16>)> {
+    let value = transport.split(';').find_map(|field| {
+        let (key, value) = field.trim().split_once('=')?;
+        key.trim()
+            .eq_ignore_ascii_case("server_port")
+            .then_some(value.trim())
+    })?;
+    let mut ports = value.split('-');
+    let port = |s: &str| s.trim().parse::<u16>().ok().filter(|p| *p > 0);
+    let rtp = port(ports.next()?)?;
+    let rtcp = ports.next().and_then(port);
+    if ports.next().is_some() {
+        return None;
+    }
+    Some((rtp, rtcp))
+}
+
+struct RtspState<'a> {
     caps: BTreeMap<&'static str, String>,
-    port: u16,
-    rtcp_port: u16,
+    rtp: &'a UdpSocket,
+    rtcp: &'a UdpSocket,
     url: String,
     sequence: u32,
     sent: BTreeMap<u32, String>,
@@ -179,7 +198,22 @@ struct RtspState {
     control: Arc<Control>,
 }
 
-impl RtspState {
+impl RtspState<'_> {
+    async fn open_udp_return_path(&self, peer: IpAddr, transport: &str) {
+        let Some((rtp, rtcp)) = server_ports(transport) else {
+            return;
+        };
+        // Open both NAT mappings before PLAY. Some phones terminate the stream on a zero-byte datagram.
+        if let Err(err) = self.rtp.send_to(&RTP_EMPTY_MP2T, (peer, rtp)).await {
+            tracing::debug!("[wfd] RTP probe failed: {err}");
+        }
+        if let Some(port) = rtcp
+            && let Err(err) = self.rtcp.send_to(&RTCP_RECEIVER_REPORT, (peer, port)).await
+        {
+            tracing::debug!("[wfd] RTCP probe failed: {err}");
+        }
+    }
+
     async fn handle(&mut self, socket: &mut TcpStream, message: RtspMessage) -> Result<()> {
         if message.start.starts_with("RTSP/") {
             let status = message.start.split_whitespace().nth(1).unwrap_or("");
@@ -188,15 +222,12 @@ impl RtspState {
                 .get("cseq")
                 .and_then(|v| v.parse::<u32>().ok())
                 .unwrap_or(0);
-            if self
-                .sent
-                .get(&cseq)
-                .is_some_and(|method| method == "SET_PARAMETER")
-            {
+            let method = self.sent.remove(&cseq);
+            if method.as_deref() == Some("SET_PARAMETER") {
                 return Ok(());
             }
             ensure!(status == "200", "RTSP rejected: {}", message.start);
-            if self.sent.get(&cseq).is_some_and(|v| v == "SETUP") {
+            if method.as_deref() == Some("SETUP") {
                 self.session = Some(
                     message
                         .headers
@@ -207,6 +238,10 @@ impl RtspState {
                         .unwrap()
                         .to_string(),
                 );
+                if let Some(transport) = message.headers.get("transport") {
+                    self.open_udp_return_path(socket.peer_addr()?.ip(), transport)
+                        .await;
+                }
                 rtsp_request(
                     socket,
                     &mut self.sequence,
@@ -217,7 +252,7 @@ impl RtspState {
                 )
                 .await?;
             }
-            if self.sent.get(&cseq).is_some_and(|method| method == "PLAY") {
+            if method.as_deref() == Some("PLAY") {
                 self.control.request_keyframe();
             }
             return Ok(());
@@ -286,7 +321,8 @@ impl RtspState {
                             "Transport",
                             format!(
                                 "RTP/AVP/UDP;unicast;client_port={}-{}",
-                                self.port, self.rtcp_port
+                                self.rtp.local_addr()?.port(),
+                                self.rtcp.local_addr()?.port()
                             ),
                         )],
                     )
@@ -309,11 +345,10 @@ async fn run_wfd(
     control: Arc<Control>,
 ) -> Result<()> {
     let port = rtp.local_addr()?.port();
-    let rtcp_port = rtcp.local_addr()?.port();
     let mut rtsp_state = RtspState {
         caps: wfd_capabilities(port),
-        port,
-        rtcp_port,
+        rtp: &rtp,
+        rtcp: &rtcp,
         url: format!(
             "rtsp://{}:{}/wfd1.0/streamid=0",
             peer,
@@ -390,7 +425,7 @@ async fn run_wfd(
                     if sender.ip() != IpAddr::V4(peer) {
                         continue;
                     }
-                    let _ = rtcp.send_to(&[0x80, 201, 0, 1, 0x58, 0x43, 0x4c, 0x42], sender).await;
+                    let _ = rtcp.send_to(&RTCP_RECEIVER_REPORT, sender).await;
                 }
             }
             while let Some(message) = parse_rtsp(&mut buffer)? {
@@ -420,4 +455,22 @@ async fn run_wfd(
         .await;
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::server_ports;
+
+    #[test]
+    fn setup_only_uses_advertised_server_ports() {
+        let transport = "RTP/AVP/UDP;unicast;client_port=50993-50994";
+        assert_eq!(server_ports(transport), None);
+        assert_eq!(
+            server_ports(&format!("{transport};server_port=13768-13769")),
+            Some((13768, Some(13769)))
+        );
+        assert_eq!(server_ports("Server_Port=13768"), Some((13768, None)));
+        assert_eq!(server_ports("server_port=0-1"), None);
+        assert_eq!(server_ports("server_port=65536"), None);
+    }
 }

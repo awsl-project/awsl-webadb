@@ -266,13 +266,13 @@ export function HyperConnectPanel({
 
   const handleConnectManual = async () => {
     const trimmed = manualAddress.trim();
-    const match = /^(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})$/.exec(trimmed);
-    if (!match) {
-      setError("请输入有效的局域网地址与端口，如 192.168.1.50:34886");
+    const match = /^(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?$/.exec(trimmed);
+    if (!match || match[1]!.split(".").some((part) => Number(part) > 255)) {
+      setError("请输入手机 IPv4 地址，可选填端口，如 192.168.1.50");
       return;
     }
-    const port = Number(match[2]);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    const port = match[2] === undefined ? undefined : Number(match[2]);
+    if (port !== undefined && (port < 1 || port > 65535)) {
       setError("端口范围应为 1-65535");
       return;
     }
@@ -319,7 +319,12 @@ export function HyperConnectPanel({
       setOpenScreens((prev) => [...prev, screen]);
       focusScreen(screen.streamId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      setError(
+        message.includes("timed out waiting for phone to create screen")
+          ? "等待手机创建投屏超时，请解锁手机后重试，并留意手机上的投屏授权提示。"
+          : message,
+      );
     } finally {
       setBusy(false);
     }
@@ -861,7 +866,8 @@ export function HyperConnectPanel({
           <Input
             value={manualAddress}
             onChange={(e) => setManualAddress(e.target.value)}
-            placeholder="手动直连 IP:KCP端口（如 192.168.1.50:34886）"
+            placeholder="手机 IP（自动获取端口）"
+            aria-label="手机 IP，可选填 KCP 端口"
             className="h-8 text-xs font-mono"
             disabled={busy || accounts.length === 0}
           />
