@@ -45,7 +45,7 @@ furnished to do so, subject to the following conditions:
 
 ## Android 摄像头与电话辅助程序构建工具
 
-[摄像头](android/camera)和[电话](android/phone)辅助程序均为本项目实现，分别调用 Android 虚拟设备与摄像头、电话与音频相关系统 API。两者[构建](docs/development.md#android-辅助程序)均需要 Android 16 API stubs（或 Robolectric android-all）及 R8 / D8；这些工具和 Android framework 代码不包含在生成的 helper JAR 中。R8 来源于 Google，采用 BSD 3-Clause 许可证；Android framework API 来自 AOSP，采用 Apache-2.0 许可证。
+[摄像头](native/android/camera)和[电话](native/android/phone)辅助程序均为本项目实现，分别调用 Android 虚拟设备与摄像头、电话与音频相关系统 API。两者[构建](docs/development.md#android-辅助程序)均需要 Android 16 API stubs（或 Robolectric android-all）及 R8 / D8；这些工具和 Android framework 代码不包含在生成的 helper JAR 中。R8 来源于 Google，采用 BSD 3-Clause 许可证；Android framework API 来自 AOSP，采用 Apache-2.0 许可证。
 
 ## 界面组件
 
@@ -61,7 +61,7 @@ furnished to do so, subject to the following conditions:
 
 ## HyperClix & mi-hyperconnect-lite
 
-`hyperconnect/` 中的小米澎湃互联协议桥接引擎（`mi-proto`、`mi-core`、`hyperconnect-bridge`）复用并改编自以下 MIT 许可开源项目的协议与核心实现：
+`native/hyperconnect/` 中的小米澎湃互联协议桥接引擎（`mi-proto`、`mi-core`、`hyperconnect-bridge`）复用并改编自以下 MIT 许可开源项目的协议与核心实现：
 - [ZeroFormStudio/HyperClix](https://github.com/ZeroFormStudio/HyperClix)（MIT License）
 - [Aurum807/mi-hyperconnect-lite](https://github.com/Aurum807/mi-hyperconnect-lite)（MIT License）
 - 内嵌 KCP 传输实现源自 [skywind3000/kcp](https://github.com/skywind3000/kcp)（MIT License）

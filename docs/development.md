@@ -21,16 +21,33 @@ bun run dev
 
 要检查生产静态资源，退出开发服务后执行 `bun run build` 和 `bun run start`，在 3000 端口访问。环境变量、数据目录与多机配置见[部署文档](deployment.md#配置与数据)。
 
+## 目录与模块边界
+
+WebADB 的网页、服务端和命令行使用同一份 `package.json` 和 `bun.lock`。从仓库根目录运行 Bun 命令。Worker 有独立的部署配置，Android 和 Rust 组件各自编译。
+
+| 路径 | 职责与入口 |
+| --- | --- |
+| [src/web](../src/web) | [浏览器入口](../src/web/main.tsx)、React 组件、样式和 PWA。别名 `@/` 指向这里 |
+| [src/server](../src/server) | [HTTP 与 WebSocket](../src/server/index.ts)、ADB 会话、设备桥接和 MCP |
+| [src/cli](../src/cli) | [命令入口](../src/cli/index.ts)。`serve` 启动服务端，其他命令通过客户端访问服务 |
+| [src/shared](../src/shared) | 跨端协议、数据类型、解析和 Mesh 客户端。这里不依赖网页、服务端或命令入口 |
+| [worker](../worker) | Cloudflare 中继服务。独立安装依赖和部署，复用共享协议 |
+| [native/android](../native/android) · [native/hyperconnect](../native/hyperconnect) | 手机上运行的 Java 辅助程序，以及主机上运行的 Rust 小米互联桥接程序 |
+| [public](../public) · [scripts](../scripts) · [tests](../tests) | 静态资源、构建工具和回归测试。前端输出到 `dist/`，独立程序输出到 `bin/` |
+| [Dockerfile](../Dockerfile) · [docker](../docker) · [工作流](../.github/workflows) | 根目录保留源码镜像入口和 [Compose 配置](../docker-compose.yml)，容器启动脚本与发布镜像定义放在 `docker/` |
+
+网页和 Worker 只从共享层复用应用代码。CLI 启动服务端，也能复用主机上的 Mesh 身份与诊断能力。MCP 与 CLI 通过 [共享自动化逻辑](../src/shared/automation.ts) 选择窗口和过滤控件，服务端无需导入 CLI。
+
 ## 按功能定位代码
 
 | 改动 | 入口 | 需要关注 |
 | --- | --- | --- |
-| 桌面、工具、弹层 | [App](../src/App.tsx)、[Launcher](../src/components/Launcher.tsx)、[通用组件](../src/components/ui) | 手机与桌面布局、旧收藏、键盘焦点、明暗主题 |
-| 应用窗口 | [前端会话](../src/hooks/useAppWindows.ts)、[服务端会话](../server/app-sessions.ts)、[共享类型](../shared/sessions.ts) | 用户隔离、会话复用、窗口关闭与资源释放 |
-| 手机镜像与推流 | [窗口预览](../src/lib/app-preview.ts)、[推流面板](../src/components/FileCameraPanel.tsx)、[浏览器采集](../src/lib/browser-camera.ts) | 区分窗口下行与摄像头上行，检查重连与回退 |
-| WebADB 电话 | [面板](../src/components/PhoneLinkPanel.tsx)、[实时桥接](../server/phone-bridge.ts)、[共享解析](../shared/phone.ts)、[Android 端](../android/phone) | 实时事件与轮询、来电校验、双卡、发送回执和语音路由 |
-| 小米澎湃互联 | [面板](../src/components/HyperConnectPanel.tsx)、[进程管理](../server/hyperconnect/bridge.ts)、[Rust 工作区](../hyperconnect) | 独立可执行文件、账号存储、局域网发现、退出清理 |
-| 客户端 | [CLI](../cli/index.ts)、[MCP](../server/mcp)、[协议](../shared) | 同一窗口的选择和复用，HTTP 与 Mesh 的传输限制 |
+| 桌面、工具、弹层 | [App](../src/web/App.tsx)、[Launcher](../src/web/components/Launcher.tsx)、[通用组件](../src/web/components/ui) | 手机与桌面布局、旧收藏、键盘焦点、明暗主题 |
+| 应用窗口 | [前端会话](../src/web/hooks/useAppWindows.ts)、[服务端会话](../src/server/app-sessions.ts)、[共享类型](../src/shared/sessions.ts) | 用户隔离、会话复用、窗口关闭与资源释放 |
+| 手机镜像与推流 | [窗口预览](../src/web/lib/app-preview.ts)、[推流面板](../src/web/components/FileCameraPanel.tsx)、[浏览器采集](../src/web/lib/browser-camera.ts) | 区分窗口下行与摄像头上行，检查重连与回退 |
+| WebADB 电话 | [面板](../src/web/components/PhoneLinkPanel.tsx)、[实时桥接](../src/server/phone-bridge.ts)、[共享解析](../src/shared/phone.ts)、[Android 端](../native/android/phone) | 实时事件与轮询、来电校验、双卡、发送回执和语音路由 |
+| 小米澎湃互联 | [面板](../src/web/components/HyperConnectPanel.tsx)、[进程管理](../src/server/hyperconnect/bridge.ts)、[Rust 工作区](../native/hyperconnect) | 独立可执行文件、账号存储、局域网发现、退出清理 |
+| 客户端 | [CLI](../src/cli/index.ts)、[MCP](../src/server/mcp)、[协议](../src/shared) | 同一窗口的选择和复用，HTTP 与 Mesh 的传输限制 |
 
 ## Android 辅助程序
 
@@ -53,10 +70,10 @@ bash scripts/build-phone.sh
 
 ## 小米澎湃互联
 
-Rust 工作区使用 2024 edition，最低 Rust 1.92，需要 `protoc`。以下命令匹配 [CI](../.github/workflows/check.yml) 的测试范围，最后一条生成 `hyperconnect/target/release/hyperconnect-bridge`。
+Rust 工作区使用 2024 edition，最低 Rust 1.92，需要 `protoc`。以下命令匹配 [CI](../.github/workflows/check.yml) 的测试范围，最后一条生成 `native/hyperconnect/target/release/hyperconnect-bridge`。
 
 ```bash
-cd hyperconnect
+cd native/hyperconnect
 cargo test -p mi-proto -p hyperconnect-bridge
 cargo test -p mi-core unix_secret_round_trip_and_legacy_migration
 cargo build --release -p hyperconnect-bridge
@@ -91,7 +108,7 @@ Android 先求变化范围，再在范围内划分 64×64 像素的块。跳过�
 
 响应头 `X-WebADB-Frame` 支持 `标识`、`标识,x,y` 和 `标识,t,x,y,宽,高,...` 三种形式。Mesh 也转发该头。浏览器只解码一次，校验所有块后逐块贴回，每次更新只计一帧。调试浮层的“JPEG N块”显示最近一帧的分块数。速率不含分块坐标所在的响应头。
 
-[AppPreview](../src/lib/app-preview.ts) 根据连续更新的大小、次数和测得的往返时间判断运动。500 ms 内连续大幅变化、持续动画或高延迟下连续变化均可触发视频。首个视频帧绘制前继续显示 JPEG。连续约 10 秒每秒绘制不足 4 帧后回落，重新请求完整基准帧。
+[AppPreview](../src/web/lib/app-preview.ts) 根据连续更新的大小、次数和测得的往返时间判断运动。500 ms 内连续大幅变化、持续动画或高延迟下连续变化均可触发视频。首个视频帧绘制前继续显示 JPEG。连续约 10 秒每秒绘制不足 4 帧后回落，重新请求完整基准帧。
 
 ### 动态画质与声音
 
@@ -108,11 +125,11 @@ Android 先求变化范围，再在范围内划分 64×64 像素的块。跳过�
 
 ### 摄像头联调
 
-[输出比例](../shared/camera-formats.ts) 与界面共用。`camera-test.html` 供 Android Chrome 联调 `getUserMedia()` 和扫码使用，`camera-clock.html` 提供带时间和二维码的画布，两者都需要页面保持打开。内部验收通过 ADB reverse 访问后端，远程 ADB 或容器需核对回连路径。保留系统隐私设置，用测试素材验证，结束后停止供帧并撤销测试权限。
+[输出比例](../src/shared/camera-formats.ts) 与界面共用。`camera-test.html` 供 Android Chrome 联调 `getUserMedia()` 和扫码使用，`camera-clock.html` 提供带时间和二维码的画布，两者都需要页面保持打开。内部验收通过 ADB reverse 访问后端，远程 ADB 或容器需核对回连路径。保留系统隐私设置，用测试素材验证，结束后停止供帧并撤销测试权限。
 
 ## 界面与 PWA
 
-通用控件使用 shadcn/ui 与 Radix，布局使用 Tailwind CSS 4，图标使用 Lucide。主题变量见 [ui.css](../src/styles/ui.css)。优先复用现有按钮、弹层和焦点管理。改动 [PWA 图标源](../public/pwa-icon.svg) 后运行 `bun run icons:generate` 和 `bun run icons:check`，再构建网页并执行 `bun run pwa:check`。
+通用控件使用 shadcn/ui 与 Radix，布局使用 Tailwind CSS 4，图标使用 Lucide。主题变量见 [ui.css](../src/web/styles/ui.css)。优先复用现有按钮、弹层和焦点管理。改动 [PWA 图标源](../public/pwa-icon.svg) 后运行 `bun run icons:generate` 和 `bun run icons:check`，再构建网页并执行 `bun run pwa:check`。
 
 工作台、镜像和弹层跟随可视区域高度。页面内全屏复用窗口和画布，退出时恢复尺寸和位置。验收覆盖软键盘、横竖屏切换和安全区。触屏 WebKit 独立 PWA 的状态栏兼容逻辑在 [index.html](../index.html)。旧主屏入口可能保留安装时的状态栏样式，需与重新添加的入口分别检查。
 
@@ -139,6 +156,10 @@ node scripts/smoke-binary.mjs bin/awsl-webadb-compat
 Worker 入口参与根目录类型检查。在 `worker/` 中运行 `npm ci` 后，可用 `npx wrangler deploy --dry-run` 检查打包。连接和传输限制见[多台物理机](deployment.md#多台物理机)。
 
 Git 节点要求工作区无已修改的跟踪文件，并且上游可快进。非 Git 源码节点使用 `awsl-webadb update-node --tarball-url URL`，只使用可信的完整源码包，归档根目录需包含 `package.json` 和 `bun.lock`。更新会在 `.release/` 内执行冻结锁文件安装和前端构建，需要容纳新旧两份依赖的空间。成功后 `.release/webadb-previous/` 保留原构建、依赖，以及 Git 提交号或更新包替换的源码。未受进程管理器托管时需手动重启。独立程序通过原安装渠道升级。
+
+从旧目录结构迁移时，优先使用 `bun run start`、`bun run dev` 和 `bun run cli`。直接调用源码的服务需将 `server/index.ts` 和 `cli/index.ts` 改为 `src/server/index.ts` 和 `src/cli/index.ts`。重新编译 Rust 桥接并同步更新自定义的 `HYPERCONNECT_BRIDGE_BIN`。
+
+旧版非 Git 更新器要求归档中有顶层 `cli/`、`server/` 和 `shared/`。首次跨目录升级时，将完整源码解压到新目录，保留原配置和数据，安装依赖并验证启动后再切换服务。之后可继续使用源码包更新。
 
 ## 发布与 Homebrew
 

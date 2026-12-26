@@ -1,52 +1,36 @@
 # WebADB Desk
 
-[简体中文](README.md) · [Install](#install-and-connect) · [Desktop tools](#desktop-tools) · [CLI and MCP](#cli-and-mcp) · [Releases](https://github.com/awsl-project/awsl-webadb/releases/latest)
+[简体中文](README.md) · [Quick start](#install-and-connect) · [Desktop tools](#desktop-tools) · [CLI and MCP](#cli-and-mcp) · [Development](#development) · [Releases](https://github.com/awsl-project/awsl-webadb/releases/latest)
 
-Control Android from a browser. Mirror the phone’s screen or open several apps in separate windows. The web UI, CLI and MCP clients can control the same windows and share a virtual camera.
+Control Android from a browser. Mirror the phone’s screen or open apps in separate windows, then use the CLI or MCP to control the same windows. Normal use requires no root access.
 
-One `awsl-webadb` executable runs the server and the CLI. ADB runs on the host connected to the phone. The browser only needs access to the server. Normal use requires no root access.
-
-![WebADB desktop with seven built-in tools and demo apps](docs/images/desktop.webp)
+![WebADB desktop with device, mirroring, file and phone tools](docs/images/desktop.webp)
 
 ## Install and connect
 
-### Linux with Homebrew and USB
+Run WebADB on a machine that can reach your phone. Open the [local desktop](http://127.0.0.1:3000) in a browser.
 
-On macOS, [clone the repository and build locally](#build-on-macos).
+| Host | Install | Connect |
+| --- | --- | --- |
+| NAS or Docker host | [Docker](#docker-and-wireless-debugging) | Wireless debugging or Xiaomi HyperConnect |
+| Linux | [Binary or Homebrew](#install-on-linux) | USB or wireless debugging |
+| macOS | [Clone and build locally](#build-on-macos) | USB or wireless debugging |
 
-On Linux, install ADB with your distribution’s package manager. The Homebrew formula installs FFmpeg. Enable USB debugging in Developer options and connect your phone with a data cable.
-
-```bash
-brew tap awsl-project/webadb https://github.com/awsl-project/awsl-webadb.git
-brew install awsl-project/webadb/awsl-webadb
-adb start-server
-adb devices
-```
-
-Unlock the phone and approve the debugging prompt. Run `adb devices` again and look for `device` in the state column. Start the server in the foreground.
+### Docker and wireless debugging
 
 ```bash
-awsl-webadb serve
+docker run --rm --name webadb \
+  -p 127.0.0.1:3000:3000 \
+  -v awsl-webadb-data:/var/lib/awsl-webadb \
+  ghcr.io/awsl-project/awsl-webadb:latest
 ```
 
-Open the **[local desktop](http://127.0.0.1:3000)**, select the phone in **设备连接** (Devices) and choose **手机镜像** (Mirror). Leave the server running. In a second terminal, run `awsl-webadb devices -f table` or `awsl-webadb doctor` to check the connection.
+The container runs its own ADB server and FFmpeg. The command keeps pairing keys in a named volume and does not pass through USB. Enable Wireless debugging on the phone. In **设备连接 → ADB 无线**, use the pairing dialog’s address and code first, then connect to the address on the main Wireless debugging screen. The two ports usually differ. Verify with `docker exec webadb /app/awsl-webadb devices -f table`.
 
-### Build on macOS
+### Install on Linux
 
-Starting with v0.8.16, macOS users build WebADB from source. Install Git, Node.js, the Bun version specified in [package.json](package.json) and [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools). Add `adb` to your PATH. File and URL camera sources require FFmpeg. Stop any older Homebrew service before starting the new server.
-
-```bash
-git clone https://github.com/awsl-project/awsl-webadb.git
-cd awsl-webadb
-bun install --frozen-lockfile
-bun run build:binary
-adb start-server
-./bin/awsl-webadb serve
-```
-
-Open the [local desktop](http://127.0.0.1:3000). Use `./bin/awsl-webadb` for CLI commands from the repository root. To update, stop the server, run `git pull --ff-only`, reinstall dependencies, rebuild and restart.
-
-### Standalone binary
+<details>
+<summary>Standalone binary</summary>
 
 On Linux, download the matching file and `SHA256SUMS` from the [same release](https://github.com/awsl-project/awsl-webadb/releases/latest). Install [ADB](https://developer.android.com/tools/releases/platform-tools) separately. File and URL camera sources also require [FFmpeg](https://ffmpeg.org/download.html) on the server.
 
@@ -69,30 +53,48 @@ adb start-server
 awsl-webadb serve
 ```
 
-### Docker and wireless debugging
+</details>
+
+<details>
+<summary>Linux Homebrew and USB</summary>
+
+On Linux, install ADB with your distribution’s package manager. The Homebrew formula installs FFmpeg. Enable USB debugging in Developer options and connect your phone with a data cable.
 
 ```bash
-docker run --rm --name webadb \
-  -p 127.0.0.1:3000:3000 \
-  -v awsl-webadb-data:/var/lib/awsl-webadb \
-  ghcr.io/awsl-project/awsl-webadb:latest
+brew tap awsl-project/webadb https://github.com/awsl-project/awsl-webadb.git
+brew install awsl-project/webadb/awsl-webadb
+adb start-server
+adb devices
 ```
 
-The container runs its own ADB server and FFmpeg. The command keeps pairing keys in a named volume and does not pass through USB. Enable Wireless debugging on the phone. In **设备连接 → ADB 无线**, use the pairing dialog’s address and code first, then connect to the address on the main Wireless debugging screen. The two ports usually differ. Verify with `docker exec webadb /app/awsl-webadb devices -f table`.
+Unlock the phone and approve the debugging prompt. Run `adb devices` again and look for `device` in the state column. Start the server in the foreground.
 
-### Development server
+```bash
+awsl-webadb serve
+```
+
+Open the **[local desktop](http://127.0.0.1:3000)**, select the phone in **设备连接** (Devices) and choose **手机镜像** (Mirror). Leave the server running. In a second terminal, run `awsl-webadb devices -f table` or `awsl-webadb doctor` to check the connection.
+
+</details>
+
+### Build on macOS
+
+Starting with v0.8.16, macOS users build WebADB from source. Install Git, Node.js, the Bun version specified in [package.json](package.json) and [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools). Add `adb` to your PATH. File and URL camera sources require FFmpeg. Stop any older Homebrew service before starting the new server.
 
 ```bash
 git clone https://github.com/awsl-project/awsl-webadb.git
 cd awsl-webadb
 bun install --frozen-lockfile
+bun run build:binary
 adb start-server
-bun run dev
+./bin/awsl-webadb serve
 ```
 
-Use the Bun version in [package.json](package.json). Open the [development UI](http://127.0.0.1:5173). The API and MCP endpoint stay on port 3000. Run `bun run cli --help` for the source CLI.
+Open the [local desktop](http://127.0.0.1:3000). Use `./bin/awsl-webadb` for CLI commands from the repository root. To update, stop the server, run `git pull --ff-only`, reinstall dependencies, rebuild and restart.
 
-**Remote access gives control of the phone, including files and messages.** Keep the server bound to loopback. Put an authenticated HTTPS proxy in front of the entire site, forward WebSockets and allow streaming responses. Set `ALLOWED_ORIGINS` to the full public origin. Origin checks alone cannot authenticate users. `WEBADB_MCP_TOKEN` only protects `/mcp`.
+For USB, enable USB debugging on the phone, connect the cable and approve the prompt. Check that `adb devices` lists the phone as `device`.
+
+**Protect remote access.** Anyone with access to the desktop can operate the phone and read files and messages. Use an authenticated HTTPS reverse proxy for the entire site. `WEBADB_MCP_TOKEN` only protects `/mcp`.
 
 ## Desktop tools
 
@@ -121,8 +123,8 @@ Screenshots show the current UI with simulated devices and fictional data.
 **Standalone or Homebrew** — With Rust 1.92 or later and `protoc` installed, run these commands in the repository. Start the server from the same shell or set the variable in its service configuration.
 
 ```bash
-(cd hyperconnect && cargo build --release -p hyperconnect-bridge)
-export HYPERCONNECT_BRIDGE_BIN="$PWD/hyperconnect/target/release/hyperconnect-bridge"
+(cd native/hyperconnect && cargo build --release -p hyperconnect-bridge)
+export HYPERCONNECT_BRIDGE_BIN="$PWD/native/hyperconnect/target/release/hyperconnect-bridge"
 ```
 
 If Docker Bridge blocks multicast discovery, wake the phone and enter its IPv4 address in **澎湃互联**. WebADB queries the phone directly and can reuse a previously authenticated port for the same account and IP. When the phone advertises its media ports, the bridge sends packets from its receiving sockets before playback so video can return through NAT.
@@ -167,6 +169,12 @@ url = "http://127.0.0.1:3000/mcp"
 ```
 
 Call `sessions`, then pass a window’s `id` as `session` to `elements` or `screenshot`. For remote use, configure the same `WEBADB_MCP_TOKEN` on the server and client, change the URL to HTTPS and add `bearer_token_env_var = "WEBADB_MCP_TOKEN"` to the same section. Without a token the server accepts only direct local MCP access.
+
+## Development
+
+Clone the repository, install the Bun version in [package.json](package.json), then run `bun install --frozen-lockfile`, `adb start-server` and `bun run dev`. Open the [development UI](http://127.0.0.1:5173). The API and MCP endpoint stay on port 3000.
+
+The browser, backend, CLI and shared code live under [src](src). [native](native) contains the Android helpers and Xiaomi bridge. The [Cloudflare Worker](worker) deploys separately.
 
 ## Further reading
 
