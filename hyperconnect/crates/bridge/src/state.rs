@@ -97,6 +97,8 @@ pub struct DeviceDto {
 #[serde(rename_all = "camelCase")]
 pub struct RememberedDevice {
     pub account_id: String,
+    #[serde(default)]
+    pub peer_id: String,
     pub name: String,
     pub ip: String,
     pub port: u16,
@@ -105,8 +107,26 @@ pub struct RememberedDevice {
 }
 
 impl RememberedDevice {
-    fn matches(&self, ip: &str, name: &str) -> bool {
-        self.ip == ip || (!name.is_empty() && self.name == name)
+    fn replaces(&self, old: &Self) -> bool {
+        if self.account_id != old.account_id {
+            return false;
+        }
+        if self.ip == old.ip {
+            return true;
+        }
+        if self.peer_id.is_empty() || old.peer_id.is_empty() {
+            return !self.name.is_empty() && self.name == old.name;
+        }
+        self.peer_id == old.peer_id
+    }
+
+    fn reconnect_target<'a>(list: &'a [Self], ip: &str, name: &str) -> Option<&'a Self> {
+        if let Some(entry) = list.iter().rev().find(|r| r.ip == ip) {
+            return (!entry.paused).then_some(entry);
+        }
+        let mut matches = list.iter().filter(|r| !name.is_empty() && r.name == name);
+        let entry = matches.next()?;
+        (!entry.paused && matches.next().is_none()).then_some(entry)
     }
 }
 
@@ -738,6 +758,7 @@ impl BridgeState {
         let capabilities = detect_capabilities(&dev.session, dev.device_type);
         self.remember_device(RememberedDevice {
             account_id: dev.account_id.clone(),
+            peer_id: dev.session.peer_short_id(),
             name: dev.name.clone(),
             ip: dev.ip.to_string(),
             port: dev.port,
@@ -1195,11 +1216,10 @@ impl BridgeState {
     async fn remember_device(&self, entry: RememberedDevice) {
         let mut list = self.remembered.write().await;
         list.retain_mut(|r| {
-            if !r.matches(&entry.ip, &entry.name) {
-                return true;
+            if r.ip == entry.ip {
+                r.paused = true;
             }
-            r.paused = true;
-            r.account_id != entry.account_id
+            !entry.replaces(r)
         });
         list.push(entry);
         save_remembered_devices(&list);
@@ -1221,9 +1241,7 @@ impl BridgeState {
         }
         let target = {
             let list = self.remembered.read().await;
-            list.iter()
-                .find(|r| !r.paused && r.matches(&ep.ip, &ep.name))
-                .cloned()
+            RememberedDevice::reconnect_target(&list, &ep.ip, &ep.name).cloned()
         };
         let Some(rec) = target else {
             return;
@@ -1533,4 +1551,32 @@ async fn resolve_macos_bonjour_instance(
         local_ip: local_ip.to_string(),
         device_type,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RememberedDevice;
+
+    #[test]
+    fn reconnect_distinguishes_same_name_and_respects_manual_disconnect() {
+        let first = RememberedDevice {
+            account_id: "account".into(),
+            peer_id: "aaaaaaaa".into(),
+            name: "Phone".into(),
+            ip: "192.168.1.21".into(),
+            port: 43022,
+            device_type: 1,
+            paused: false,
+        };
+        let mut second = first.clone();
+        second.ip = "192.168.1.22".into();
+        assert!(second.replaces(&first));
+        second.peer_id = "bbbbbbbb".into();
+        assert!(!second.replaces(&first));
+        second.paused = true;
+        let list = [first, second];
+        assert!(RememberedDevice::reconnect_target(&list, &list[0].ip, "Phone").is_some());
+        assert!(RememberedDevice::reconnect_target(&list, &list[1].ip, "Phone").is_none());
+        assert!(RememberedDevice::reconnect_target(&list, "192.168.1.23", "Phone").is_none());
+    }
 }
