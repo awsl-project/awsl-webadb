@@ -9,6 +9,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 COPY .release/awsl-webadb-linux-${TARGETARCH} ./awsl-webadb
+COPY --chmod=755 .release/hyperconnect-bridge-linux-${TARGETARCH} ./hyperconnect-bridge
 COPY docker-entrypoint.sh ./docker-entrypoint.sh
 
 RUN chmod +x ./docker-entrypoint.sh ./awsl-webadb \

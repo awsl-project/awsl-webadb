@@ -54,7 +54,7 @@ docker run --rm --name webadb \
 | 上传、下载或查找文件 | 文件管理 | 受 Android 文件访问权限限制 |
 | 拨号、接听、收发短信或查看通话记录 | [WebADB 电话](docs/guide.md#webadb-电话) | 通话语音和 eSIM 切换取决于设备与卡片支持 |
 | 让应用读取图片、循环视频、直播或本机摄像头 | [推流](docs/guide.md#虚拟摄像头) | 需要 Android 16 VirtualCamera 支持，仅作用于独立应用窗口 |
-| 通过局域网连接兼容的小米设备 | 设备连接 → 澎湃互联 | 需要 [hyperconnect-bridge](docs/deployment.md#小米澎湃互联)。源码 Docker 构建包含它，预编译发行包及发布镜像需另配 |
+| 通过局域网连接兼容的小米设备 | 设备连接 → 澎湃互联 | 源码 Docker 镜像及 v0.8.14 起的发布镜像已内置 [hyperconnect-bridge](docs/deployment.md#小米澎湃互联)。独立二进制和 Homebrew 安装需另配 |
 | 切换主题、安装到主屏或更新页面 | WebADB 设置、浏览器安装菜单 | 远程安装 PWA 需要 HTTPS，操作设备时后端须在线 |
 
 <table>

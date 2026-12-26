@@ -7,3 +7,4 @@ dev-dist
 
 bin
 *.bun-build
+hyperconnect/target

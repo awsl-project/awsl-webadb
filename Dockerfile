@@ -3,7 +3,11 @@ FROM rust:1.92-bookworm AS hyperconnect-builder
 WORKDIR /hyperconnect
 RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler && rm -rf /var/lib/apt/lists/*
 COPY hyperconnect/ ./
-RUN cargo build --release -p hyperconnect-bridge
+RUN cargo build --locked --release -p hyperconnect-bridge
+
+FROM scratch AS hyperconnect-export
+ARG TARGETARCH
+COPY --from=hyperconnect-builder /hyperconnect/target/release/hyperconnect-bridge /hyperconnect-bridge-linux-${TARGETARCH}
 
 FROM oven/bun:1.5.0 AS deps
 
