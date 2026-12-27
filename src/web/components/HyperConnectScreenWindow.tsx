@@ -82,7 +82,6 @@ export function HyperConnectScreenWindow({
     "connecting",
   );
   const [rtcError, setRtcError] = useState("");
-  const [unlockHint, setUnlockHint] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [audioMuted, setAudioMuted] = useState(true);
   const [textOpen, setTextOpen] = useState(false);
@@ -142,11 +141,6 @@ export function HyperConnectScreenWindow({
   }, [client, minimized, resizable, screen.deviceId, screen.streamId]);
 
   const playbackFailed = rtcState === "error";
-  useEffect(() => {
-    if (!unlockHint || rtcState !== "connected") return;
-    const timer = window.setTimeout(() => setUnlockHint(false), 6000);
-    return () => window.clearTimeout(timer);
-  }, [rtcState, unlockHint]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -370,7 +364,6 @@ export function HyperConnectScreenWindow({
   );
 
   const handlePointerDown = (event: PointerEvent<HTMLVideoElement>) => {
-    setUnlockHint(false);
     onFocus();
     event.currentTarget.setPointerCapture(event.pointerId);
     const pt = toPhoneCoords(event);
@@ -541,6 +534,7 @@ export function HyperConnectScreenWindow({
   return (
     <DesktopWindow
       state={{ ...winState, zIndex, minimized }}
+      showResizeGrip={false}
       className={mobile ? "android-app-stream-window" : ""}
       canMaximize={!mobile}
       title={title}
@@ -590,9 +584,9 @@ export function HyperConnectScreenWindow({
               释放以通过 MiShare 发送文件到设备
             </div>
           ) : null}
-          {dropNotice || resizeError || (unlockHint && rtcState === "connected") ? (
+          {dropNotice || resizeError ? (
             <div className="pointer-events-none absolute bottom-3 rounded bg-black/80 px-2.5 py-1 text-xs text-white">
-              {dropNotice || resizeError || "若只看到锁屏时钟，请在手机上解锁"}
+              {dropNotice || resizeError}
             </div>
           ) : null}
           {rtcState !== "connected" ? (
@@ -602,7 +596,6 @@ export function HyperConnectScreenWindow({
                   ? "正在连接手机画面…"
                   : rtcError || "画面连接失败"}
               </span>
-              <span className="px-3 text-center">若手机已锁屏，请在手机上解锁并确认投屏</span>
               {playbackFailed && (
                 <Button size="sm" className="pointer-events-auto" onClick={() => {
                   setRtcState("connecting");

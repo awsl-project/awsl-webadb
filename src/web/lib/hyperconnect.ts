@@ -126,7 +126,7 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
       hyperConnectRequest<{ ok: boolean }>(
         nodeId,
         `/devices/${encodeURIComponent(deviceId)}/screens/${encodeURIComponent(streamId)}`,
-        { method: "DELETE" },
+        { method: "DELETE", keepalive: true },
       ),
     requestKeyframe: (deviceId: string, streamId: string) =>
       hyperConnectRequest<{ ok: boolean }>(
