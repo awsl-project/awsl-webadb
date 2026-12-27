@@ -8,6 +8,8 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { AppWindowMenu, WindowMenuItem, type AppControls } from "./AppWindowTools";
+import { mirrorSidebarWidth, windowChrome } from "../lib/window-frame";
 import { AppIconImage } from "./AppIconImage";
 
 export interface DesktopWindowState {
@@ -40,7 +42,7 @@ interface DesktopWindowProps {
   canMaximize?: boolean;
   contentAspect?: number;
   iconUrl?: string;
-  onResize?: (width: number, height: number) => void;
+  onResize?: (width: number, height: number, byWidth?: boolean) => void;
   showResizeGrip?: boolean;
   onRotate?: () => void;
   rotateLabel?: string;
@@ -49,7 +51,7 @@ interface DesktopWindowProps {
   audioAvailable?: boolean;
   audioMuted?: boolean;
   onToggleAudio?: () => void;
-  onStopApp?: () => void;
+  appControls?: AppControls;
 }
 
 export function DesktopWindow({
@@ -78,11 +80,12 @@ export function DesktopWindow({
   audioAvailable,
   audioMuted,
   onToggleAudio,
-  onStopApp,
+  appControls,
 }: DesktopWindowProps) {
   const windowRef = useRef<HTMLElement | null>(null);
   const observeResize = Boolean(onResize && (!contentAspect || filled));
   const expanded = state.maximized || filled;
+  const visibleGrip = showResizeGrip && !appControls;
   const resizeRef = useRef(onResize);
   resizeRef.current = onResize;
   const resizeDragRef = useRef<{
@@ -122,7 +125,7 @@ export function DesktopWindow({
     if (event.button !== 0 || filled || (state.maximized && !contentAspect)) {
       return;
     }
-    if ((event.target as HTMLElement).closest("button")) {
+    if (!event.currentTarget.contains(event.target as Node) || (event.target as HTMLElement).closest("button")) {
       return;
     }
 
@@ -169,9 +172,11 @@ export function DesktopWindow({
   const handleResizeMove = (event: PointerEvent<HTMLDivElement>) => {
     const r = resizeDragRef.current;
     if (!r || r.pointerId !== event.pointerId || !onResize) return;
-    const nextW = Math.max(260, Math.round(r.origW + event.clientX - r.startX));
-    const nextH = Math.max(260, Math.round(r.origH + event.clientY - r.startY));
-    onResize(nextW, nextH);
+    const dx = event.clientX - r.startX;
+    const dy = event.clientY - r.startY;
+    const nextW = Math.max(260, Math.round(r.origW + dx));
+    const nextH = Math.max(260, Math.round(r.origH + dy));
+    onResize(nextW, nextH, Math.abs(dx) > Math.abs(dy));
   };
 
   const handleResizeUp = (event: PointerEvent<HTMLDivElement>) => {
@@ -206,6 +211,7 @@ export function DesktopWindow({
             ? "volume_off"
             : "volume_up",
       action: onToggleAudio,
+      menu: Boolean(appControls),
       show: Boolean(onToggleAudio),
     },
     {
@@ -220,6 +226,7 @@ export function DesktopWindow({
       hint: rotateLabel,
       icon: "screen_rotation",
       action: onRotate,
+      menu: Boolean(appControls),
       show: Boolean(onRotate),
     },
     {
@@ -234,15 +241,8 @@ export function DesktopWindow({
       hint: filled ? "还原" : "铺满工作区",
       icon: filled ? "close_fullscreen" : "open_in_full",
       action: onFill,
+      menu: Boolean(appControls),
       show: Boolean(onFill),
-    },
-    {
-      label: `结束${title}应用`,
-      hint: "结束 Android 应用",
-      icon: "stop_circle",
-      action: onStopApp,
-      show: Boolean(onStopApp),
-      tone: "stop-app",
     },
     {
       label: `关闭${title}窗口`,
@@ -257,11 +257,11 @@ export function DesktopWindow({
   return (
     <section
       ref={windowRef}
-      className={`desktop-window ${className} ${active ? "active" : ""} ${expanded ? "maximized" : ""} ${filled ? "filled" : ""}`}
+      className={`desktop-window ${contentAspect ? "aspect-window" : ""} ${appControls ? "app-window" : ""} ${className} ${active ? "active" : ""} ${expanded ? "maximized" : ""} ${filled ? "filled" : ""}`}
       style={
         {
           display: state.minimized ? "none" : undefined,
-          resize: showResizeGrip ? undefined : "none",
+          resize: visibleGrip ? undefined : "none",
           left: contentAspect
             ? `clamp(0px, ${state.x}px, 100% - var(--fitted-width))`
             : Math.max(
@@ -271,6 +271,8 @@ export function DesktopWindow({
           width: contentAspect ? undefined : state.width,
           height: contentAspect ? undefined : state.height,
           zIndex: state.zIndex,
+          "--mirror-sidebar-width": mirrorSidebarWidth + "px",
+          "--chrome-height": windowChrome + "px",
           "--content-aspect": contentAspect,
           "--fit-x": state.fitPosition && `${state.fitPosition.x}px`,
           "--fit-y": state.fitPosition && `${state.fitPosition.y}px`,
@@ -288,7 +290,7 @@ export function DesktopWindow({
       <div
         className="window-titlebar"
         onDoubleClick={(event) => {
-          if (canMaximize && !(event.target as HTMLElement).closest("button"))
+          if (canMaximize && event.currentTarget.contains(event.target as Node) && !(event.target as HTMLElement).closest("button"))
             filled ? onFill?.() : onMaximize();
         }}
         onPointerDown={handlePointerDown}
@@ -296,7 +298,12 @@ export function DesktopWindow({
         onPointerUp={stopDragging}
         onPointerCancel={stopDragging}
       >
-        <div className="window-title">
+        {appControls && (
+          <Button variant="ghost" size="icon" className="window-action size-8 max-[900px]:size-11" aria-label="返回" title="返回" onClick={appControls.onBack}>
+            <Icon name="arrow_back" />
+          </Button>
+        )}
+        <div className="window-title" title={title}>
           <span className="window-title-icon">
             <Icon aria-hidden="true" className="ui-icon" name={icon} />
             <AppIconImage src={iconUrl} />
@@ -304,8 +311,18 @@ export function DesktopWindow({
           <span>{title}</span>
         </div>
         <div className="window-actions">
+          {appControls?.microphoneActive && <Icon name="mic" className="text-green-500" title="正在使用本机麦克风" />}
+          {appControls && (
+            <AppWindowMenu controls={appControls}>
+              {actions.map(action => action.menu && action.show && action.action && (
+                <WindowMenuItem key={action.label} icon={action.icon} onSelect={action.action}>
+                  {action.hint}
+                </WindowMenuItem>
+              ))}
+            </AppWindowMenu>
+          )}
           {actions
-            .filter((action) => action.show)
+            .filter((action) => action.show && !action.menu)
             .map((action) => (
               <Tooltip key={action.label}>
                 <TooltipTrigger asChild>
@@ -335,7 +352,7 @@ export function DesktopWindow({
           onPointerUp={handleResizeUp}
           onPointerCancel={handleResizeUp}
         >
-          {showResizeGrip && <span className="pointer-events-none absolute right-1 bottom-1 block size-2.5 rounded-br border-r-2 border-b-2 border-muted-foreground/60" />}
+          {visibleGrip && <span className="pointer-events-none absolute right-1 bottom-1 block size-2.5 rounded-br border-r-2 border-b-2 border-muted-foreground/60" />}
         </div>
       ) : null}
     </section>

@@ -28,9 +28,7 @@ import type { CameraAspect } from "../../shared/camera-formats";
 import { useDeviceAudio } from "./useDeviceAudio";
 import { AppPreview } from "../lib/app-preview";
 import { TouchGesture } from "../lib/touch-gesture";
-
-const windowBorder = 2;
-const windowChrome = 42 + 48 + windowBorder;
+import { windowBorder, windowChrome } from "../lib/window-frame";
 
 export interface AppWindow extends DesktopWindowState {
   app: InstalledApp;
