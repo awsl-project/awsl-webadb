@@ -188,7 +188,6 @@ export function HyperConnectScreenWindow({
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video || !canvas) return;
-    setFrameAspect(0);
     const ready = () => {
       setRtcState("connected");
       setRtcError("");

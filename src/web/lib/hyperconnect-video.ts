@@ -103,7 +103,7 @@ export function playHyperConnectVideo(
   const createDecoder = (): VideoDecoder => new VideoDecoder({
     output(frame) {
       try {
-        if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+        if (waiting || canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
           canvas.width = frame.displayWidth;
           canvas.height = frame.displayHeight;
           onResize(canvas.width, canvas.height);

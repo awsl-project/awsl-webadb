@@ -585,6 +585,16 @@ async function checkHyperConnect(browser, url) {
   await click("打开手机镜像");
   await win.waitFor();
   const released = page.waitForRequest(req => req.method() === "DELETE" && req.url().endsWith("/screens/desktop"));
+  let rotatePhone;
+  const rotated = new Promise(resolve => { rotatePhone = resolve; });
+  await page.route("**/api/hyperconnect/events", async route => {
+    await rotated;
+    const screen = { deviceId: device.id, streamId: "desktop", kind: "desktop", width: 1280, height: 720, landscape: true };
+    await route.fulfill({
+      contentType: "text/event-stream",
+      body: `data: ${JSON.stringify({ type: "screen_updated", screen })}\n\n`,
+    });
+  }, { times: 1 });
   await page.reload();
   await released;
   await page.getByRole("button", { name: "打开地图" }).waitFor();
@@ -593,6 +603,15 @@ async function checkHyperConnect(browser, url) {
   await click("打开手机镜像");
   await win.waitFor({ timeout: 15_000 });
   assert.equal(busyMirrorReplies, 0);
+  rotatePhone();
+  await page.waitForFunction(() => {
+    const display = document.querySelector(".hyperconnect-display");
+    return display && display.clientWidth > display.clientHeight;
+  });
+  const wide = await display.boundingBox();
+  assert(Math.abs(wide.width / wide.height - 1280 / 720) < 0.005);
+  const closeButton = await win.getByRole("button", { name: /关闭手机镜像/ }).boundingBox();
+  assert(closeButton.x + closeButton.width <= page.viewportSize().width);
   await click("显示桌面");
   adbOffline = true;
   await refresh();
