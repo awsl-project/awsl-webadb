@@ -1,19 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Check, Smartphone, Usb, Wifi } from "lucide-react";
 import type { NodeSummary } from "../../shared/nodes";
-import type { RememberedDevice } from "../../shared/remembered-devices";
 import type { DeviceRecord } from "../types";
-import { sessionRequest } from "../lib/app-sessions";
-import { createHyperConnectClient } from "../lib/hyperconnect";
+import { useSavedConnections, type SavedConnection } from "../hooks/useSavedConnections";
 import { isNetworkDevice } from "../utils";
-
-export interface SavedConnection {
-  nodeId: string;
-  name: string;
-  address: string;
-  accountId?: string;
-  paused: boolean;
-}
 
 export interface DeviceSwitcherProps {
   nodes: NodeSummary[];
@@ -25,31 +15,8 @@ export interface DeviceSwitcherProps {
 
 export function DeviceSwitcher({ nodes, devices, current, onSelect, onReconnect, onClose }:
   DeviceSwitcherProps & { onClose: () => void }) {
-  const [saved, setSaved] = useState<SavedConnection[]>([]);
+  const { saved, loading } = useSavedConnections(nodes);
   const [pending, setPending] = useState<SavedConnection>();
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    let cancelled = false;
-    const active = nodes.filter(node => node.local || node.status === "online");
-    void Promise.all(active.map(async ({ id: nodeId }) => {
-      const [accounts, adb] = await Promise.all([
-        createHyperConnectClient(nodeId).listAccounts().catch(() => []),
-        sessionRequest<RememberedDevice[]>("/api/connections", "GET", undefined, nodeId).catch(() => []),
-      ]);
-      return [
-        ...accounts.flatMap(account => (account.rememberedDevices ?? []).map(phone => ({
-          nodeId, accountId: account.id, address: phone.ip, name: phone.name || phone.ip, paused: phone.paused,
-        }))),
-        ...adb.map(({ address, paused }) => ({ nodeId, address, name: address, paused })),
-      ];
-    })).then(groups => {
-      if (cancelled) return;
-      setSaved(groups.flat());
-      setLoading(false);
-    });
-    return () => { cancelled = true; };
-  }, [nodes]);
-
   const live = devices.filter(device => device.state === "device");
   const offline = saved.filter(item => !live.some(device =>
     device.nodeId === item.nodeId && (item.accountId
@@ -100,7 +67,7 @@ export function DeviceSwitcher({ nodes, devices, current, onSelect, onReconnect,
               {nodeLabel(item.nodeId)}{item.accountId ? "Hyper Connect" : "ADB"} · {item.paused ? "已暂停" : "离线"}
             </span>
           </span>
-          <span className="shrink-0 text-xs">{pending === item ? "连接中…" : "重新连接"}</span>
+          <span className="shrink-0 text-xs">{pending?.nodeId === item.nodeId && pending.accountId === item.accountId && pending.address === item.address ? "连接中…" : "重新连接"}</span>
         </button>
       ))}
       {!live.length && !offline.length && <p className="px-1 py-2 text-sm opacity-70">

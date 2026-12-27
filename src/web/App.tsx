@@ -65,6 +65,7 @@ import { PairingApprovalDialog } from "./components/PairingApprovalDialog";
 import { UploadDialog } from "./components/UploadDialog";
 
 import { WorkspaceHome } from "./components/WorkspaceHome";
+import type { SavedConnection } from "./hooks/useSavedConnections";
 import { createHyperConnectClient } from "./lib/hyperconnect";
 import { PhoneStatusBar } from "./components/PhoneStatusBar";
 import { PhoneDock } from "./components/PhoneDock";
@@ -583,6 +584,20 @@ export default function App() {
     [devicesHook.connectNewDevice, nextZIndex],
   );
 
+  const reconnectSaved = async (item: SavedConnection) => {
+    if (!item.accountId) return Boolean(await handleConnect(item.address, item.nodeId));
+    try {
+      const phone = await createHyperConnectClient(item.nodeId).connectDevice({
+        accountId: item.accountId, ip: item.address,
+      });
+      handleUseHyperConnect(item.nodeId, phone);
+      return phone.state === "device";
+    } catch (error) {
+      showMessage(formatError(error));
+      return false;
+    }
+  };
+
   const handleRequestMirrorStart = useCallback(() => {
     focusWindow("mirror");
     mirror.requestMirrorStart();
@@ -909,7 +924,7 @@ export default function App() {
           }
           return removed;
         }}
-        remembered={devicesHook.remembered}
+        onReconnect={reconnectSaved}
         onManage={devicesHook.manageConnection}
         connectionError={connectionError}
         refreshing={devicesHook.refreshing}
@@ -1258,19 +1273,7 @@ export default function App() {
             devices: devicesHook.devices,
             current: devicesHook.selectedDevice,
             onSelect: handleSelectDevice,
-            onReconnect: async item => {
-              if (!item.accountId) return Boolean(await handleConnect(item.address, item.nodeId));
-              try {
-                const phone = await createHyperConnectClient(item.nodeId).connectDevice({
-                  accountId: item.accountId, ip: item.address,
-                });
-                handleUseHyperConnect(item.nodeId, phone);
-                return phone.state === "device";
-              } catch (error) {
-                showMessage(formatError(error));
-                return false;
-              }
-            },
+            onReconnect: reconnectSaved,
           }}
           debugVideo={debugVideo}
           onDebugVideo={(enabled) => {

@@ -445,6 +445,7 @@ async function checkHyperConnect(browser, url) {
   await page.routeWebSocket("**/ws/hyperconnect/media/*", () => {});
   await page.goto(url);
   await click("打开设备连接");
+  await page.getByText("示例手机 · Hyper Connect", { exact: true }).waitFor();
   await click("澎湃互联");
   await page.getByText(/已暂停自动重连/).waitFor();
   await page.getByPlaceholder(/手机 IP/).fill(device.ip);

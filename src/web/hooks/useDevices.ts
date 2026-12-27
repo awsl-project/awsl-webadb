@@ -5,10 +5,7 @@ import { getAdbClient } from "../lib/adb-client";
 import { checkDeviceHealth, DeviceConnectionError } from "../lib/device-health";
 import { formatError } from "../utils";
 import { sessionRequest } from "../lib/app-sessions";
-import type {
-  ConnectionAction,
-  RememberedDevice,
-} from "../../shared/remembered-devices";
+import type { ConnectionAction } from "../../shared/remembered-devices";
 import {
   reconcileSelection,
   type DeviceSelection,
@@ -82,10 +79,6 @@ export function useDevices(
   nodes: NodeSummary[] = FALLBACK_NODES,
 ) {
   const [devices, setDevices] = useState<DeviceRecord[]>([]);
-  const [rememberedState, setRememberedState] = useState<{
-    nodeId: string;
-    items: RememberedDevice[];
-  }>({ nodeId: LOCAL_NODE_ID, items: [] });
   const [selection, setSelection] = useState<DeviceSelection>();
   const [initialPreference] = useState(readPreference);
   const selectedSerial = selection?.serial ?? "";
@@ -96,15 +89,12 @@ export function useDevices(
   const refreshRef = useRef<Promise<void> | null>(null);
   const refreshNodesKeyRef = useRef("");
   const refreshGenRef = useRef(0);
-  const rememberedGenRef = useRef(0);
   const actionRef = useRef(false);
   const mountedRef = useRef(false);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
 
   const selectedNodeId = normalizeNodeId(selection?.nodeId);
-  const remembered =
-    rememberedState.nodeId === selectedNodeId ? rememberedState.items : [];
   const selectedDevice =
     devices.find(
       (device) =>
@@ -143,30 +133,6 @@ export function useDevices(
       const task = (async () => {
         try {
           const hasLocalNode = activeNodes.some((n) => n.local);
-          const hasSelectedNode = activeNodes.some(
-            (n) => n.id === selectedNodeId,
-          );
-          if (hasSelectedNode) {
-            const targetRememberedNode = selectedNodeId;
-            const rememberedGen = ++rememberedGenRef.current;
-            void sessionRequest<RememberedDevice[]>(
-              "/api/connections",
-              "GET",
-              undefined,
-              targetRememberedNode,
-            )
-              .then((saved) => {
-                if (
-                  mountedRef.current &&
-                  rememberedGenRef.current === rememberedGen &&
-                  saved
-                ) {
-                  setRememberedState({ nodeId: targetRememberedNode, items: saved });
-                }
-              })
-              .catch(() => undefined);
-          }
-
           let localDevices: DeviceRecord[] | undefined;
           let localHealthError: DeviceConnectionError | null = null;
           if (hasLocalNode) {
@@ -449,7 +415,6 @@ export function useDevices(
     devices,
     selectedSerial,
     selectedNodeId,
-    remembered,
     manageConnection,
     selectedDevice,
     selectedTransportId,
