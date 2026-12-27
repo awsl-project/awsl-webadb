@@ -80,6 +80,8 @@ export function HyperConnectScreenWindow({
   }, [client, screen.deviceId, screen.streamId]);
   const lastMoveRef = useRef(0);
   const [compact, setCompact] = useState(false);
+  const resizeQueue = useRef(Promise.resolve());
+  const [resizeAttempt, setResizeAttempt] = useState(0);
   const [resizeError, setResizeError] = useState("");
   const [rtcState, setRtcState] = useState<"connecting" | "connected" | "error">(
     "connecting",
@@ -122,22 +124,29 @@ export function HyperConnectScreenWindow({
     if (!video || !resizable || minimized) return;
     let timer = 0;
     let disposed = false;
-    let previous = "";
+    let target = "";
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
-      window.clearTimeout(timer);
-      if (!width || !height) return;
+      if (!width || !height) {
+        window.clearTimeout(timer);
+        target = "";
+        return;
+      }
       const size = displaySize(width, height, compact);
       const key = `${size.width}x${size.height}@${size.density}`;
-      if (previous === key) return;
-      timer = window.setTimeout(async () => {
-        previous = key;
-        try {
-          await client.resizeScreen(screen.deviceId, screen.streamId, size);
-          if (!disposed) setResizeError("");
-        } catch {
-          if (!disposed) setResizeError("手机未能调整窗口尺寸，已保留原画面");
-        }
+      if (target === key) return;
+      target = key;
+      window.clearTimeout(timer);
+      setResizeError("");
+      timer = window.setTimeout(() => {
+        resizeQueue.current = resizeQueue.current.then(async () => {
+          if (disposed || target !== key) return;
+          try {
+            await client.resizeScreen(screen.deviceId, screen.streamId, size);
+          } catch {
+            if (!disposed && target === key) setResizeError("窗口尺寸调整失败");
+          }
+        });
       }, 250);
     });
     observer.observe(video);
@@ -146,7 +155,7 @@ export function HyperConnectScreenWindow({
       window.clearTimeout(timer);
       observer.disconnect();
     };
-  }, [client, compact, minimized, resizable, screen.deviceId, screen.streamId]);
+  }, [client, compact, minimized, resizable, resizeAttempt, screen.deviceId, screen.streamId]);
 
   const playbackFailed = rtcState === "error";
 
@@ -648,6 +657,10 @@ export function HyperConnectScreenWindow({
           {dropNotice || resizeError ? (
             <div className="pointer-events-none absolute bottom-3 rounded bg-black/80 px-2.5 py-1 text-xs text-white">
               {dropNotice || resizeError}
+              {!dropNotice && resizeError && (
+                <button type="button" className="pointer-events-auto ml-2 underline" aria-label="重试调整窗口尺寸"
+                  onClick={() => setResizeAttempt(value => value + 1)}>重试</button>
+              )}
             </div>
           ) : null}
           {rtcState !== "connected" ? (

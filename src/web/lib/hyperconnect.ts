@@ -118,6 +118,7 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(10_000),
           body: JSON.stringify(size),
         },
       ),

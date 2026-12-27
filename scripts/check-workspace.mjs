@@ -541,7 +541,11 @@ async function checkHyperConnect(browser, url) {
     await page.getByRole("menuitem", { name: label, exact: true }).click();
     return (await resized).postDataJSON();
   };
+  await page.route("**/screens/app/resize", route => route.fulfill({ status: 503, json: {} }), { times: 1 });
   const compact = await changeScale("紧凑显示");
+  const retrySize = page.waitForRequest(req => req.url().endsWith("/app/resize"));
+  await click("重试调整窗口尺寸");
+  assert.deepEqual((await retrySize).postDataJSON(), compact);
   assert(Math.abs(compact.width / size.width - 1.5) < 0.01);
   assert(Math.abs(compact.height / size.height - 1.5) < 0.01);
   assert.equal(compact.density, size.density);
