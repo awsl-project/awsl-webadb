@@ -3,45 +3,49 @@ import { readFile } from "node:fs/promises";
 const [tag, checksums] = process.argv.slice(2);
 if (!/^v\d+\.\d+\.\d+$/.test(tag || "") || !checksums)
   throw new Error("Usage: node scripts/homebrew-formula.mjs vX.Y.Z SHA256SUMS");
-const [major, minor, patch] = tag.slice(1).split(".").map(Number);
-const legacy = major === 0 && (minor < 8 || (minor === 8 && patch < 16));
+const linuxOnly = /^v0\.8\.1[678]$/.test(tag);
+const platforms = linuxOnly ? ["linux"] : ["macos", "linux"];
 const hashes = new Map();
 for (const line of (await readFile(checksums, "utf8")).trim().split(/\r?\n/)) {
-  if (legacy && /^[a-f0-9]{64}\s+\*?awsl-webadb-macos-(amd64|arm64)$/.test(line)) continue;
-  const match = line.match(/^([a-f0-9]{64})\s+\*?awsl-webadb-linux-(amd64|arm64)$/);
-  if (!match || hashes.has(match[2])) throw new Error("Invalid or duplicate release checksum");
+  const match = line.match(/^([a-f0-9]{64})\s+\*?(awsl-webadb-(linux|macos)-(amd64|arm64))$/);
+  if (!match || !platforms.includes(match[3]) || hashes.has(match[2])) throw new Error("Invalid or duplicate release checksum");
   hashes.set(match[2], match[1]);
 }
-for (const arch of ["arm64", "amd64"])
-  if (!hashes.has(arch)) throw new Error("Missing release checksum");
+for (const platform of platforms)
+  for (const arch of ["arm64", "amd64"])
+    if (!hashes.has(`awsl-webadb-${platform}-${arch}`)) throw new Error("Missing release checksum");
+const platform = (os) => `  on_${os} do
+    on_arm do
+      url "https://github.com/awsl-project/awsl-webadb/releases/download/v#{version}/awsl-webadb-${os}-arm64", using: :nounzip
+      sha256 "${hashes.get(`awsl-webadb-${os}-arm64`)}"
+    end
 
+    on_intel do
+      url "https://github.com/awsl-project/awsl-webadb/releases/download/v#{version}/awsl-webadb-${os}-amd64", using: :nounzip
+      sha256 "${hashes.get(`awsl-webadb-${os}-amd64`)}"
+    end
+  end`;
 console.log(`class AwslWebadb < Formula
   desc "Android app control, shared web sessions and background camera streaming"
   homepage "https://github.com/awsl-project/awsl-webadb"
   version "${tag.slice(1)}"
 
-  on_arm do
-    url "https://github.com/awsl-project/awsl-webadb/releases/download/v#{version}/awsl-webadb-linux-arm64", using: :nounzip
-    sha256 "${hashes.get("arm64")}"
-  end
+${platforms.map(platform).join("\n\n")}
 
-  on_intel do
-    url "https://github.com/awsl-project/awsl-webadb/releases/download/v#{version}/awsl-webadb-linux-amd64", using: :nounzip
-    sha256 "${hashes.get("amd64")}"
-  end
-
-  depends_on :linux
-  depends_on "ffmpeg"
+${linuxOnly ? "  depends_on :linux\n" : ""}  depends_on "ffmpeg"
 
   def install
+    os = OS.mac? ? "macos" : "linux"
     arch = Hardware::CPU.arm? ? "arm64" : "amd64"
-    bin.install "awsl-webadb-linux-#{arch}" => "awsl-webadb"
+    bin.install "awsl-webadb-#{os}-#{arch}" => "awsl-webadb"
     (bin/"awsl-webadb").chmod 0755
   end
 
   def caveats
     <<~EOS
-      Install adb using your Linux distribution's package manager.
+      Requires an ADB server. Install Android Platform Tools separately:
+        macOS: brew install --cask android-platform-tools
+        Linux: install adb using your distribution's package manager.
       Start ADB with: adb start-server
       Run the service with: awsl-webadb serve
       Or use: brew services start awsl-webadb

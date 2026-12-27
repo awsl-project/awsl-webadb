@@ -5,7 +5,7 @@ export interface VideoStats {
   debug?: boolean;
   h264?: boolean;
   /** How app window video arrives. */
-  transport?: "WebRTC" | "ADB";
+  transport?: "WebRTC" | "ADB" | "WebSocket";
   tiles?: number;
   rendered?: () => number;
   video?: HTMLVideoElement;

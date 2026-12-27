@@ -50,7 +50,9 @@ jobs:
         if: steps.formula.outputs.formula_only != 'true'
       - run: bun run pwa:check
         if: steps.formula.outputs.formula_only != 'true'
-      - run: node scripts/smoke-binary.mjs bin/awsl-webadb
+      - run: CHECK_WORKSPACE=1 node scripts/smoke-binary.mjs bin/awsl-webadb
+        if: steps.formula.outputs.formula_only != 'true'
+      - uses: ./.github/actions/build-macos
         if: steps.formula.outputs.formula_only != 'true'
 
   hyperconnect-bridge:

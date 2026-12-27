@@ -12,9 +12,11 @@ export type ScreenRequest = { kind: "desktop" | "attach" } | { kind: "app"; app:
 
 interface ScreenWindow {
   id: string;
+  request: ScreenRequest;
   screen: HyperConnectScreen;
   app: LauncherApp;
   minimized: boolean;
+  debugVideo?: boolean;
   zIndex: number;
 }
 
@@ -32,6 +34,8 @@ export function useHyperConnectWindows(
 ) {
   const client = useMemo(() => createHyperConnectClient(nodeId), [nodeId]);
   const [windows, setWindows] = useState<ScreenWindow[]>([]);
+  const [retry, setRetry] = useState<{ request: ScreenRequest; message: string }>();
+  const [openingName, setOpeningName] = useState("");
   const windowsRef = useRef(windows);
   const pending = useRef(new Set<string>());
   const update = useCallback((items: ScreenWindow[]) => {
@@ -45,13 +49,21 @@ export function useHyperConnectWindows(
 
   useEffect(() => {
     update([]);
+    setRetry(undefined);
+    setOpeningName("");
     if (!deviceId) return;
     const events = new EventSource(nodeApiPath(nodeId, "/api/hyperconnect/events"));
     events.onmessage = event => {
       let msg;
       try { msg = JSON.parse(event.data); } catch { return; }
       if (msg.type === "screen_closed" && msg.device_id === deviceId) {
+        const closed = windowsRef.current.find(win => win.id === msg.stream_id);
+        if (!closed) return;
         update(windowsRef.current.filter(win => win.id !== msg.stream_id));
+        if (closed.minimized || msg.reason === "closed by client") return;
+        if (closed.request.kind !== "attach") {
+          setRetry({ request: closed.request, message: `${closed.app.name} · 投屏已结束` });
+        }
       } else if (msg.type === "screen_updated" && msg.screen?.deviceId === deviceId) {
         patch(msg.screen.streamId, { screen: msg.screen });
       }
@@ -80,6 +92,7 @@ export function useHyperConnectWindows(
       return onMessage("澎湃互联仅支持按主用户应用包名启动");
     }
     const key = app?.packageName ?? kind;
+    setRetry(undefined);
     const existing = windowsRef.current.find(win =>
       kind === "desktop" ? win.screen.kind === "desktop" : app && win.screen.packageName === key,
     );
@@ -88,7 +101,7 @@ export function useHyperConnectWindows(
     if (opening.has(key)) return;
     opening.add(key);
     try {
-      onMessage(app ? `正在打开 ${app.name}` : "正在请求手机投屏");
+      setOpeningName(app?.name ?? "手机投屏");
       const screen = await client.openScreen(deviceId, app
         ? { kind, packageName: app.packageName }
         : { kind });
@@ -100,16 +113,19 @@ export function useHyperConnectWindows(
         ? internalApps.find(item => item.tool === "mirror")!
         : phoneApp(screen.packageName || "", screen.appName || "应用投送"));
       update([...windowsRef.current, {
-        id: screen.streamId, screen, app: item, minimized: false, zIndex: nextZIndex(),
+        id: screen.streamId, screen, request, app: item, minimized: false, zIndex: nextZIndex(),
       }]);
     } catch (err) {
       if (opening !== pending.current) return;
       const message = formatError(err);
-      onMessage(message.includes("timed out waiting for phone to create screen")
-        ? "等待手机创建投屏超时，请解锁手机后重试，并留意手机上的投屏授权提示。"
-        : message);
+      if (/timed out waiting for phone to create (app )?screen/.test(message)) {
+        setRetry({ request, message: app ? `${app.name} · 打开超时` : "等待手机镜像超时" });
+        return;
+      }
+      onMessage(message);
     } finally {
       opening.delete(key);
+      if (opening === pending.current && !opening.size) setOpeningName("");
     }
   }, [client, deviceId, device?.capabilities?.appWindows, device?.capabilities?.mirror, focusWindow, nextZIndex, onMessage, update]);
 
@@ -124,6 +140,9 @@ export function useHyperConnectWindows(
   const active = windows.filter(win => !win.minimized).sort((a, b) => b.zIndex - a.zIndex)[0];
   return {
     windows, open, close, focusWindow, minimizeAll, activeId: active?.id ?? "",
+    openingName, retry, dismissRetry: () => setRetry(undefined),
+    setDebugVideo: (id: string, debugVideo: boolean) => patch(id, { debugVideo }),
+    resetDebugVideo: () => update(windowsRef.current.map(win => ({ ...win, debugVideo: undefined }))),
     minimizeWindow: (id: string) => patch(id, { minimized: true }),
   };
 }

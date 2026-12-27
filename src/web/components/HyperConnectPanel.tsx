@@ -248,8 +248,8 @@ export function HyperConnectPanel({
     }
   };
 
-  const handleConnectManual = async () => {
-    const trimmed = manualAddress.trim();
+  const handleConnectManual = async (address = manualAddress, accountId?: string) => {
+    const trimmed = address.trim();
     const match = /^(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?$/.exec(trimmed);
     if (!match || match[1]!.split(".").some((part) => Number(part) > 255)) {
       setError("请输入手机 IPv4 地址，可选填端口，如 192.168.1.50");
@@ -263,7 +263,7 @@ export function HyperConnectPanel({
     setBusy(true);
     setError("");
     try {
-      const dev = await client.connectDevice({ ip: match[1]!, port });
+      const dev = await client.connectDevice({ accountId, ip: match[1]!, port });
       setManualAddress("");
       onUse(nodeId, dev);
     } catch (err) {
@@ -725,6 +725,29 @@ export function HyperConnectPanel({
           })}
         </div>
       ) : null}
+
+      {accounts.map(account => {
+        const saved = account.rememberedDevices?.filter(item =>
+          !devices.some(d => d.accountId === account.id && d.ip === item.ip));
+        if (!saved?.length) return null;
+        return (
+          <div className="space-y-2" key={account.id}>
+            <div className="text-xs font-medium text-muted-foreground">
+              已记住的设备{accounts.length > 1 ? ` · ${account.displayName}` : ""}
+            </div>
+            {saved.map(item => (
+              <div key={item.ip} className="flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-xs">
+                <div className="min-w-0">
+                  <div className="truncate font-medium">{item.name || item.ip}</div>
+                  <span className="text-muted-foreground">{item.ip} · {item.paused ? "已暂停自动重连" : "未连接"}</span>
+                </div>
+                <Button size="xs" variant="outline" disabled={busy} type="button"
+                  onClick={() => void handleConnectManual(item.ip, account.id)}>重新连接</Button>
+              </div>
+            ))}
+          </div>
+        );
+      })}
 
       {/* Discovered LAN Devices */}
       <div className="space-y-2">

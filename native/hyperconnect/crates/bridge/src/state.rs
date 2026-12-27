@@ -38,6 +38,15 @@ pub struct AccountDto {
     pub region: String,
     pub profile: String,
     pub active: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remembered_devices: Vec<RememberedDeviceDto>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RememberedDeviceDto {
+    name: String,
+    ip: String,
+    paused: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -359,6 +368,7 @@ impl BridgeState {
     pub async fn list_accounts(&self, owner_id: &str) -> Result<Vec<AccountDto>> {
         let active_id = self.store.active_id()?;
         let records = self.store.list()?;
+        let remembered = self.remembered.read().await;
         let owners = self.account_owners.read().await;
         Ok(records
             .into_iter()
@@ -368,7 +378,20 @@ impl BridgeState {
                     .map(|o| o == owner_id)
                     .unwrap_or(owner_id == "default")
             })
-            .map(|r| account_to_dto(&r, active_id.as_deref() == Some(r.id.as_str())))
+            .map(|r| {
+                let mut account = account_to_dto(&r, active_id.as_deref() == Some(r.id.as_str()));
+                account.remembered_devices = remembered
+                    .iter()
+                    .rev()
+                    .filter(|device| device.account_id == r.id && !device.ip.is_empty())
+                    .map(|device| RememberedDeviceDto {
+                        name: device.name.clone(),
+                        ip: device.ip.clone(),
+                        paused: device.paused,
+                    })
+                    .collect();
+                account
+            })
             .collect())
     }
 
@@ -1331,6 +1354,7 @@ fn account_to_dto(r: &AccountRecord, active: bool) -> AccountDto {
         region: r.region.slug().to_string(),
         profile: r.profile.slug().to_string(),
         active,
+        remembered_devices: Vec::new(),
     }
 }
 

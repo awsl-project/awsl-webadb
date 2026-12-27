@@ -3,9 +3,10 @@ import { nodeFetch } from "../lib/node-transport";
 import { audioOutputLevel } from "../lib/scrcpy-audio-player";
 import { formatRate, videoStats } from "../lib/video-stats";
 
-export function VideoStatsOverlay({ canvasRef, mirrorNode }: {
+export function VideoStatsOverlay({ canvasRef, mirrorNode, hyperConnectNode }: {
   canvasRef: RefObject<HTMLCanvasElement | null>;
   mirrorNode?: string;
+  hyperConnectNode?: string;
 }) {
   const [label, setLabel] = useState("正在采样…");
   useEffect(() => {
@@ -19,10 +20,11 @@ export function VideoStatsOverlay({ canvasRef, mirrorNode }: {
     let bytes = stats.bytes;
     const controller = new AbortController();
     const ping = async () => {
-      if (!mirrorNode || document.hidden || !canvas.clientWidth) return;
+      const node = mirrorNode ?? hyperConnectNode;
+      if (!node || document.hidden || !canvas.clientWidth) return;
       const start = performance.now();
       try {
-        const response = await nodeFetch(mirrorNode, "/api/health", {
+        const response = await nodeFetch(node, hyperConnectNode ? "/api/hyperconnect/status" : "/api/health", {
           cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(3800)]),
         });
         await response.arrayBuffer();
@@ -31,7 +33,7 @@ export function VideoStatsOverlay({ canvasRef, mirrorNode }: {
         if (!controller.signal.aborted) stats.latency = undefined;
       }
     };
-    const probe = mirrorNode ? window.setInterval(ping, 5000) : undefined;
+    const probe = mirrorNode || hyperConnectNode ? window.setInterval(ping, 5000) : undefined;
     void ping();
     const timer = window.setInterval(() => {
       const now = performance.now();
@@ -46,7 +48,7 @@ export function VideoStatsOverlay({ canvasRef, mirrorNode }: {
       const resolution = video?.videoWidth
         ? `${video.videoWidth}×${video.videoHeight}`
         : `${canvas.width}×${canvas.height}`;
-      const level = mirrorNode ? "" : audioOutputLevel();
+      const level = mirrorNode || hyperConnectNode ? "" : audioOutputLevel();
       setLabel(`${codec} · ${resolution} · ${latency} ms · ↓ ${speed} · ${fps.toFixed(1)} FPS${level ? " · " + level : ""}`);
       last = now;
       bytes = stats.bytes;
@@ -58,7 +60,7 @@ export function VideoStatsOverlay({ canvasRef, mirrorNode }: {
       clearInterval(timer);
       clearInterval(probe);
     };
-  }, [canvasRef, mirrorNode]);
+  }, [canvasRef, mirrorNode, hyperConnectNode]);
 
   return <span className="video-stats" aria-label="视频传输统计">{label}</span>;
 }
