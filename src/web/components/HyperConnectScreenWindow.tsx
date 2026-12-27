@@ -81,6 +81,7 @@ export function HyperConnectScreenWindow({
   const lastMoveRef = useRef(0);
   const [compact, setCompact] = useState(false);
   const resizeQueue = useRef(Promise.resolve());
+  const resizeSequence = useRef(0);
   const [resizeAttempt, setResizeAttempt] = useState(0);
   const [resizeError, setResizeError] = useState("");
   const [rtcState, setRtcState] = useState<"connecting" | "connected" | "error">(
@@ -136,15 +137,18 @@ export function HyperConnectScreenWindow({
       const key = `${size.width}x${size.height}@${size.density}`;
       if (target === key) return;
       target = key;
+      const sequence = ++resizeSequence.current;
       window.clearTimeout(timer);
       setResizeError("");
       timer = window.setTimeout(() => {
         resizeQueue.current = resizeQueue.current.then(async () => {
-          if (disposed || target !== key) return;
+          const current = () => !disposed && target === key && resizeSequence.current === sequence;
+          if (!current()) return;
           try {
-            await client.resizeScreen(screen.deviceId, screen.streamId, size);
+            await client.resizeScreen(screen.deviceId, screen.streamId, { ...size, sequence });
+            if (current()) setResizeError("");
           } catch {
-            if (!disposed && target === key) setResizeError("窗口尺寸调整失败");
+            if (current()) setResizeError("窗口尺寸调整失败");
           }
         });
       }, 250);
