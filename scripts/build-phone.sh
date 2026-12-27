@@ -12,7 +12,7 @@ build_dir="$(mktemp -d)"
 trap 'rm -rf "$build_dir"' EXIT
 mkdir -p "$build_dir/classes" "$build_dir/tests" "$build_dir/dex" "$project_dir/src/web/public/phone"
 find "$project_dir/native/android/phone/src" -name '*.java' -print > "$build_dir/sources"
-"$phone_javac" --release 17 -cp "$CAMERA_ANDROID_JAR" -d "$build_dir/classes" @"$build_dir/sources"
+"$phone_javac" --release 17 -Xlint:deprecation -cp "$CAMERA_ANDROID_JAR" -d "$build_dir/classes" @"$build_dir/sources"
 "$phone_javac" --release 17 -cp "$build_dir/classes:$CAMERA_ANDROID_JAR" \
   -d "$build_dir/tests" "$project_dir/native/android/phone/test/com/webadb/phone/AudioPolicyRouteTest.java"
 "$phone_java" -cp "$build_dir/tests:$build_dir/classes:$CAMERA_ANDROID_JAR" com.webadb.phone.AudioPolicyRouteTest
