@@ -43,6 +43,6 @@ export function useSavedConnections(nodes: NodeSummary[], refreshing = false) {
 
   return {
     saved: saved.filter(item => nodes.some(node => node.id === item.nodeId && (node.local || node.status === "online"))),
-    loading,
+    loading: nodes.length > 0 && loading,
   };
 }

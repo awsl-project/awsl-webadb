@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 
 export async function checkWorkspace(url) {
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await chromium.launch(process.env.GITHUB_ACTIONS ? {} : { channel: "chrome" });
   try {
     await checkHyperConnect(browser, url);
     for (const [width, height] of [[1360, 850], [390, 844], [320, 590], [812, 375]]) {
@@ -522,10 +522,6 @@ async function checkHyperConnect(browser, url) {
   await click("设备状态与快捷控制");
   const switcher = page.getByRole("region", { name: "切换设备" });
   await switcher.getByRole("button", { name: /ADB/, pressed: true }).waitFor();
-  if (process.env.WORKSPACE_SCREENSHOT) {
-    await page.getByRole("dialog", { name: "设备状态与快捷控制" })
-      .screenshot({ path: process.env.WORKSPACE_SCREENSHOT, animations: "disabled" });
-  }
   adbSelected = false;
   await switcher.getByRole("button", { name: /Hyper Connect/ }).click();
   await page.getByRole("button", { name: "打开地图" }).waitFor();

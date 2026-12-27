@@ -15,11 +15,13 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Verify Formula-only changes
         id: formula
         env:
@@ -50,36 +52,18 @@ jobs:
         if: steps.formula.outputs.formula_only != 'true'
       - run: bun run pwa:check
         if: steps.formula.outputs.formula_only != 'true'
-      - run: CHECK_WORKSPACE=1 node scripts/smoke-binary.mjs bin/awsl-webadb
-        env:
-          WORKSPACE_SCREENSHOT: ${{ github.event_name == 'pull_request' && 'device-switcher.png' || '' }}
+      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
         if: steps.formula.outputs.formula_only != 'true'
-      - uses: actions/upload-artifact@v7
-        if: github.event_name == 'pull_request' && steps.formula.outputs.formula_only != 'true'
-        with:
-          name: workspace-preview
-          path: device-switcher.png
-          retention-days: 3
-      - uses: ./.github/actions/build-macos
+      - run: CHECK_WORKSPACE=1 node scripts/smoke-binary.mjs bin/awsl-webadb
+        if: steps.formula.outputs.formula_only != 'true'
+      - name: Package macOS Intel
+        if: steps.formula.outputs.formula_only != 'true'
+        uses: ./.github/actions/build-macos
         with:
           platform: macos-amd64
+      - name: Build macOS ARM64 with iDroid AOT
         if: steps.formula.outputs.formula_only != 'true'
-
-  macos-arm64:
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !startsWith(github.ref_name, 'automation/homebrew-'))
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - uses: ./.github/actions/build-camera
-      - run: bun run build
-      - uses: ./.github/actions/build-macos
+        uses: ./.github/actions/build-macos
         with:
           platform: macos-arm64
 

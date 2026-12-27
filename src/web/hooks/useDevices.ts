@@ -79,7 +79,6 @@ export function useDevices(
 ) {
   const [devices, setDevices] = useState<DeviceRecord[]>([]);
   const [selection, setSelection] = useState<DeviceSelection>();
-  const [initialPreference] = useState(readPreference);
   const selectedSerial = selection?.serial ?? "";
   const [pendingAction, setPendingAction] = useState("");
   const [connectionError, setConnectionError] =
@@ -200,9 +199,10 @@ export function useDevices(
               ? localHealthError
               : null,
           );
+          const preference = readPreference();
           setSelection(current => {
-            if (current || !initialPreference) return reconcileSelection(aggregated, current);
-            const matches = aggregated.filter(item => deviceKey(item) === initialPreference);
+            if (current || !preference) return reconcileSelection(aggregated, current);
+            const matches = aggregated.filter(item => deviceKey(item) === preference);
             if (matches.length !== 1 || matches[0]?.state !== "device") return undefined;
             return reconcileSelection(aggregated, matches[0]);
           });
@@ -230,7 +230,7 @@ export function useDevices(
       });
       return task;
     },
-    [initialPreference, onMessage, selectedNodeId],
+    [onMessage, selectedNodeId],
   );
 
   const selectDevice = useCallback(
