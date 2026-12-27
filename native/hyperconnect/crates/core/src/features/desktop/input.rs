@@ -24,6 +24,10 @@ pub enum MouseAction {
 impl Screen {
     /// Resize a standalone app virtual display while preserving phone-native DPI (`density = 0`).
     pub async fn resize_app(&self, width: u32, height: u32) -> Result<()> {
+        self.resize_app_with_density(width, height, 0).await
+    }
+
+    pub async fn resize_app_with_density(&self, width: u32, height: u32, density: u32) -> Result<()> {
         let Some(package) = &self.inner.package else {
             return Ok(());
         };
@@ -35,7 +39,7 @@ impl Screen {
             package: package.clone(),
             width,
             height,
-            density: 0,
+            density,
             screen_id: cfg.screen_id,
             resize: true,
             prefer_phone_ime: false,

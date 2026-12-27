@@ -341,29 +341,6 @@ textarea:focus-visible {
   background: #17191e;
 }
 
-.screen-sidebar {
-  border-color: rgba(171, 178, 191, 0.14);
-  background: var(--oh-bg-deep);
-}
-
-.screen-icon-button {
-  color: var(--oh-muted);
-}
-
-.screen-sidebar-group + .screen-sidebar-group {
-  border-color: rgba(171, 178, 191, 0.14);
-}
-
-.screen-icon-button:hover:not(:disabled) {
-  color: var(--oh-text);
-  background: var(--oh-hover);
-}
-
-.screen-shell .screen-icon-button.active {
-  color: var(--oh-blue);
-  background: var(--primary-soft);
-}
-
 @media (max-width: 900px) {
   .mobile-shell .desktop-window,
   .mobile-shell .desktop-window.active {

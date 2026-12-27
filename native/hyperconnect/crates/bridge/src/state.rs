@@ -1045,14 +1045,27 @@ impl BridgeState {
             .map(|(_, s)| Arc::clone(s))
     }
 
-    pub async fn resize_screen(&self, stream_id: &str, width: u32, height: u32) -> Result<()> {
+    pub async fn resize_screen(
+        &self,
+        stream_id: &str,
+        width: u32,
+        height: u32,
+        density: Option<u32>,
+    ) -> Result<()> {
         let open = self
             .get_screen(stream_id)
             .await
             .ok_or_else(|| anyhow!("screen not found: {stream_id}"))?;
         let w = (width.clamp(320, 4096)) & !1;
         let h = (height.clamp(320, 4096)) & !1;
-        open.screen.resize_app(w, h).await
+        match density {
+            Some(dpi) if dpi > 0 => {
+                open.screen
+                    .resize_app_with_density(w, h, dpi.clamp(120, 640))
+                    .await
+            }
+            _ => open.screen.resize_app(w, h).await,
+        }
     }
 
     pub async fn send_mouse(

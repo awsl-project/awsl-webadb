@@ -471,16 +471,25 @@ async function checkHyperConnect(browser, url) {
   assert.equal(await win.evaluate(el => getComputedStyle(el).resize), "none");
   assert.equal(await win.locator(".cursor-nwse-resize > span").count(), 0);
   assert.equal(await win.getByTitle("刷新画面关键帧").count(), 0);
-  const navigation = async mirror => {
-    const sidebar = mirror.locator(".screen-sidebar");
+  const navigation = async (mirror, adb = false) => {
+    assert.equal(await mirror.locator(".screen-sidebar").count(), 0);
+    await mirror.getByRole("button", { name: "更多操作" }).click();
+    const menu = page.locator('[data-slot="dropdown-menu-content"].app-window-menu');
     for (const name of ["返回 (Esc)", "主页 (Home)", "最近任务"]) {
-      await sidebar.getByRole("button", { name, exact: true }).waitFor();
+      await menu.getByRole("menuitem", { name, exact: true }).waitFor();
     }
+    if (adb) {
+      await menu.getByRole("menuitem", { name: /画质/ }).click();
+      await page.getByRole("menuitemradio", { name: "流畅" }).waitFor();
+    }
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
   };
   await navigation(win);
   const display = win.locator(".hyperconnect-display");
   await win.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
   const beforeResize = await display.boundingBox();
+  assert.equal(beforeResize.width, (await win.locator(".window-body").boundingBox()).width);
   const grip = await win.locator(".cursor-nwse-resize").boundingBox();
   await page.mouse.move(grip.x + 10, grip.y + 10);
   await page.mouse.down();
@@ -521,6 +530,7 @@ async function checkHyperConnect(browser, url) {
   const size = (await landscape).postDataJSON();
   assert(Math.abs(size.width / size.height - 1.5) < 0.01);
   const body = await win.locator(".window-body").boundingBox();
+  assert(Math.abs(size.density - 160 * size.width / body.width) <= 1);
   assert.equal((await display.boundingBox()).height, body.height);
   await click("等比最大化地图");
   const fitted = await display.boundingBox();
@@ -546,7 +556,7 @@ async function checkHyperConnect(browser, url) {
   await click("最近应用");
   await click("地图");
   await win.waitFor();
-  assert.deepEqual(screens, [{ kind: "desktop" }, { kind: "app", packageName: app.packageName }]);
+  assert.deepEqual(screens, [{ kind: "desktop" }, { kind: "app", packageName: app.packageName, density: 320 }]);
   const closed = page.waitForRequest(req => req.method() === "DELETE" && req.url().endsWith("/screens/app"));
   await win.getByRole("button", { name: /关闭地图/ }).click();
   await closed;
@@ -555,11 +565,11 @@ async function checkHyperConnect(browser, url) {
   adbSelected = true;
   await page.locator(".device-card").filter({ hasText: ":5555" }).click();
   await desktopClosed;
-  const mirror = page.locator(".mirror-window-layout:visible");
+  const mirror = page.locator(".mirror-manager-window:visible");
   assert.equal(await mirror.count(), 0);
   await click("打开手机镜像");
   await mirror.waitFor();
-  await navigation(mirror);
+  await navigation(mirror, true);
   await click("显示桌面");
   await click("全部应用");
   const drawer = page.locator(".app-drawer:visible");

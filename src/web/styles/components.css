@@ -8,36 +8,6 @@
   background: rgba(53, 95, 189, 0.08);
 }
 
-.screen-icon-button {
-  width: 100%;
-  min-width: 0;
-  min-height: 42px;
-  padding: 0;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  color: var(--ink);
-  background: transparent;
-  box-shadow: none;
-  transition:
-    background 160ms ease,
-    color 160ms ease;
-}
-
-.screen-icon-button:hover:not(:disabled) {
-  transform: none;
-  background: rgba(53, 95, 189, 0.06);
-}
-
-.screen-icon-button:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: -2px;
-}
-
-.screen-icon-button .ui-icon {
-  font-size: 20px;
-}
-
 .icon-only-button {
   width: 40px;
   min-width: 40px;

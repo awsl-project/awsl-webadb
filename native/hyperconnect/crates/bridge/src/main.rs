@@ -319,6 +319,7 @@ async fn open_screen(
 struct ResizeBody {
     width: u32,
     height: u32,
+    density: Option<u32>,
 }
 
 async fn resize_screen(
@@ -332,7 +333,7 @@ async fn resize_screen(
     }
     match app
         .bridge
-        .resize_screen(&stream_id, body.width, body.height)
+        .resize_screen(&stream_id, body.width, body.height, body.density)
         .await
     {
         Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))),

@@ -1,11 +1,9 @@
+import { WindowMenuItem, WindowSubmenu } from "./AppWindowTools";
 import { VideoStatsOverlay } from "./VideoStatsOverlay";
 import { Icon } from "@/components/Icon";
 import { Spinner } from "./ui/loading";
 import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
 } from "@/components/ui/dropdown-menu";
@@ -22,261 +20,72 @@ import type { MirrorViewport, MirrorQuality } from "../types";
 import { MIRROR_QUALITY_CONFIG } from "../types";
 import type { PointerEvent as ReactPointerEvent } from "react";
 
-interface MirrorSidebarProps {
+export function MirrorNavigation({ onBack, onHome, onRecent, disabled }: {
+  onBack: () => void;
+  onHome: () => void;
+  onRecent: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <>
+      <WindowMenuItem icon="arrow_back" onSelect={onBack} disabled={disabled}>返回 (Esc)</WindowMenuItem>
+      <WindowMenuItem icon="home" onSelect={onHome} disabled={disabled}>主页 (Home)</WindowMenuItem>
+      <WindowMenuItem icon="apps" onSelect={onRecent} disabled={disabled}>最近任务</WindowMenuItem>
+      <div className="mx-2 my-1 border-t" />
+    </>
+  );
+}
+
+const deviceCommands = [
+  { label: "音量减", icon: "volume_down", command: ["input", "keyevent", "25"] },
+  { label: "静音", icon: "volume_off", command: ["input", "keyevent", "164"] },
+  { label: "音量加", icon: "volume_up", command: ["input", "keyevent", "24"] },
+  { label: "电源键", icon: "power_settings_new", command: ["input", "keyevent", "26"] },
+  { label: "通知栏", icon: "notifications", command: ["cmd", "statusbar", "expand-notifications"] },
+  { label: "快捷设置", icon: "instant_mix", command: ["cmd", "statusbar", "expand-settings"] },
+];
+
+export function MirrorTools({
+  onEnterFullscreen, mirrorPending, mirrorRunning, mirrorQuality, pendingAction, onRequestStart,
+  onStop, onUpdateQuality, controlPending, onControlCommand, onScreenshot,
+}: {
   onEnterFullscreen: () => void;
   mirrorPending: string;
   mirrorRunning: boolean;
   mirrorQuality: MirrorQuality;
-  mirrorQualityMenuOpen: boolean;
-  setMirrorQualityMenuOpen: (open: boolean) => void;
   pendingAction: string;
-  selectedDevice: { serial: string } | null;
   onRequestStart: () => void;
   onStop: () => void;
   onUpdateQuality: (quality: MirrorQuality) => void;
-  onPressBack: () => void;
-  onPressHome: () => void;
-  onPressAppSwitch: () => void;
-  onRotate: () => void;
   controlPending: string;
   onControlCommand: (label: string, command: readonly string[]) => void;
   onScreenshot: () => void;
-}
-
-export function MirrorNavigation({
-  mirrorRunning, onPressBack, onPressHome, onPressAppSwitch, onRotate, onInput,
-}: Pick<MirrorSidebarProps, "mirrorRunning" | "onPressBack" | "onPressHome" | "onPressAppSwitch"> & {
-  onRotate?: () => void;
-  onInput?: () => void;
 }) {
-  const actions = [
-    { label: "返回 (Esc)", icon: "arrow_back", run: onPressBack },
-    { label: "主页 (Home)", icon: "home", run: onPressHome },
-    { label: "最近任务", icon: "apps", run: onPressAppSwitch },
-    { label: "旋转", icon: "screen_rotation", run: onRotate },
-    { label: "输入文字", icon: "keyboard", run: onInput },
-  ];
-  return (
-    <div className="screen-sidebar-group">
-      <div className="screen-icon-column">
-        {actions.map(({ label, icon, run }) => run && (
-          <Button key={icon} variant="unstyled" size="unstyled" className="ghost-button screen-icon-button"
-            disabled={!mirrorRunning} aria-label={label} title={label} onClick={run}>
-            <Icon name={icon} />
-          </Button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function MirrorSidebar({
-  onEnterFullscreen,
-  mirrorPending,
-  mirrorRunning,
-  mirrorQuality,
-  mirrorQualityMenuOpen,
-  setMirrorQualityMenuOpen,
-  pendingAction,
-  selectedDevice,
-  onRequestStart,
-  onStop,
-  onUpdateQuality,
-  onPressBack,
-  onPressHome,
-  onPressAppSwitch,
-  onRotate,
-  controlPending,
-  onControlCommand,
-  onScreenshot,
-}: MirrorSidebarProps) {
-  const mirrorQualityConfig = MIRROR_QUALITY_CONFIG[mirrorQuality];
-
+  const quality = MIRROR_QUALITY_CONFIG[mirrorQuality];
   return (
     <>
-      <div className="screen-sidebar-group">
-        <div className="screen-icon-column">
-          <Button
-            variant="unstyled"
-            size="unstyled"
-            className="ghost-button screen-icon-button"
-            onClick={onEnterFullscreen}
-            aria-label="全屏镜像"
-            title="全屏镜像"
-            type="button"
-          >
-            <Icon
-              aria-hidden="true"
-              className="ui-icon"
-              name="open_in_full"
-            />
-          </Button>
-          <Button
-            variant="unstyled"
-            size="unstyled"
-            className="screen-icon-button"
-            loading={Boolean(mirrorPending)}
-            onClick={onRequestStart}
-            disabled={
-              Boolean(mirrorPending) ||
-              Boolean(pendingAction) ||
-              !selectedDevice
-            }
-            aria-label={mirrorRunning ? "重新连接镜像" : "开始镜像"}
-            title={mirrorRunning ? "重新连接镜像" : "开始镜像"}
-          >
-            <Icon
-              aria-hidden="true"
-              className="ui-icon"
-              name="play_arrow"
-            />
-          </Button>
-          <Button
-            variant="unstyled"
-            size="unstyled"
-            className="ghost-button screen-icon-button"
-            onClick={onStop}
-            disabled={!mirrorRunning && !mirrorPending}
-            aria-label="停止"
-            title="停止"
-          >
-            <Icon aria-hidden="true" className="ui-icon" name="stop" />
-          </Button>
-          <DropdownMenu
-            open={mirrorQualityMenuOpen}
-            onOpenChange={setMirrorQualityMenuOpen}
-          >
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="unstyled"
-                size="unstyled"
-                className={`ghost-button screen-icon-button ${
-                  mirrorQualityMenuOpen ? "active" : ""
-                }`}
-                disabled={Boolean(mirrorPending)}
-                aria-label={`画质 ${mirrorQualityConfig.label}`}
-                title={`画质 ${mirrorQualityConfig.label}`}
-              >
-                <Icon
-                  aria-hidden="true"
-                  className="ui-icon"
-                  name={mirrorQualityConfig.icon}
-                />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              side="right"
-              align="start"
-              collisionPadding={8}
-              aria-label="镜像画质"
-            >
-              <DropdownMenuRadioGroup
-                value={mirrorQuality}
-                onValueChange={(quality) =>
-                  onUpdateQuality(quality as MirrorQuality)
-                }
-              >
-                {(
-                  Object.entries(MIRROR_QUALITY_CONFIG) as Array<
-                    [
-                      MirrorQuality,
-                      (typeof MIRROR_QUALITY_CONFIG)[MirrorQuality],
-                    ]
-                  >
-                ).map(([quality, config]) => (
-                  <DropdownMenuRadioItem
-                    key={quality}
-                    value={quality}
-                    disabled={Boolean(mirrorPending)}
-                  >
-                    <Icon
-                      aria-hidden="true"
-                      className="ui-icon"
-                      name={config.icon}
-                    />
-                    <span>{config.label}</span>
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
-
-      <MirrorNavigation
-        mirrorRunning={mirrorRunning}
-        onPressBack={onPressBack}
-        onPressHome={onPressHome}
-        onPressAppSwitch={onPressAppSwitch}
-        onRotate={onRotate}
-      />
-
-      <div className="screen-sidebar-group">
-        <div className="screen-icon-column">
-          {[
-            {
-              label: "音量减",
-              icon: "volume_down",
-              command: ["input", "keyevent", "25"],
-            },
-            {
-              label: "静音",
-              icon: "volume_off",
-              command: ["input", "keyevent", "164"],
-            },
-            {
-              label: "音量加",
-              icon: "volume_up",
-              command: ["input", "keyevent", "24"],
-            },
-            {
-              label: "电源键",
-              icon: "power_settings_new",
-              command: ["input", "keyevent", "26"],
-            },
-            {
-              label: "通知栏",
-              icon: "notifications",
-              command: ["cmd", "statusbar", "expand-notifications"],
-            },
-            {
-              label: "快捷设置",
-              icon: "instant_mix",
-              command: ["cmd", "statusbar", "expand-settings"],
-            },
-          ].map((action) => (
-            <Button
-              variant="unstyled"
-              size="unstyled"
-              key={action.label}
-              className="ghost-button screen-icon-button"
-              onClick={() => onControlCommand(action.label, action.command)}
-              disabled={!selectedDevice || Boolean(controlPending)}
-              aria-label={action.label}
-              title={action.label}
-              type="button"
-            >
-              <Icon aria-hidden="true" className="ui-icon" name={action.icon} />
-            </Button>
+      <WindowMenuItem icon="open_in_full" onSelect={onEnterFullscreen}>全屏镜像</WindowMenuItem>
+      <WindowSubmenu icon={quality.icon} label={`画质 · ${quality.label}`} disabled={Boolean(mirrorPending)}>
+        <DropdownMenuRadioGroup value={mirrorQuality} onValueChange={value => onUpdateQuality(value as MirrorQuality)}>
+          {Object.entries(MIRROR_QUALITY_CONFIG).map(([value, config]) => (
+            <DropdownMenuRadioItem key={value} value={value}>
+              <Icon name={config.icon} />
+              <span>{config.label}</span>
+            </DropdownMenuRadioItem>
           ))}
-          <Button
-            variant="unstyled"
-            size="unstyled"
-            className="ghost-button screen-icon-button"
-            onClick={onScreenshot}
-            disabled={!selectedDevice || Boolean(controlPending)}
-            aria-label="设备截图"
-            title="设备截图"
-            type="button"
-          >
-            <Icon
-              aria-hidden="true"
-              className="ui-icon"
-              name="screenshot_monitor"
-            />
-          </Button>
-        </div>
-      </div>
+        </DropdownMenuRadioGroup>
+      </WindowSubmenu>
+      <WindowMenuItem icon="screenshot_monitor" onSelect={onScreenshot} disabled={Boolean(controlPending)}>设备截图</WindowMenuItem>
+      <WindowSubmenu icon="tune" label="设备控制" disabled={Boolean(controlPending)}>
+        {deviceCommands.map(({ label, icon, command }) => (
+          <WindowMenuItem key={label} icon={icon} onSelect={() => onControlCommand(label, command)}>{label}</WindowMenuItem>
+        ))}
+      </WindowSubmenu>
+      <div className="mx-2 my-1 border-t" />
+      <WindowMenuItem icon="play_arrow" onSelect={onRequestStart} disabled={Boolean(mirrorPending || pendingAction)}>
+        {mirrorRunning ? "重新连接镜像" : "开始镜像"}
+      </WindowMenuItem>
+      <WindowMenuItem icon="stop" onSelect={onStop} disabled={!mirrorRunning && !mirrorPending}>停止镜像</WindowMenuItem>
     </>
   );
 }

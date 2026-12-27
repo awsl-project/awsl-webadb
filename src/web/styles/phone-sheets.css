@@ -409,16 +409,8 @@
 }
 
 .window-title { font-size: 15px; font-weight: 500; }
-.window-action, .screen-sidebar .screen-icon-button {
+.window-action {
   border-radius: 50px;
-}
-.mirror-window-layout .screen-sidebar {
-  background: #101b20;
-  border: none;
-}
-.screen-sidebar .screen-icon-button.active {
-  color: #b4f3e5;
-  background: #223d3e;
 }
 .mirror-display:has(.mirror-empty)::after { display: none; }
 .mirror-display .mirror-empty {

@@ -51,7 +51,7 @@ import {
   DesktopWindow,
   type DesktopWindowState,
 } from "./components/DesktopWindow";
-import { MirrorDisplay, MirrorSidebar } from "./components/MirrorView";
+import { MirrorDisplay, MirrorNavigation, MirrorTools } from "./components/MirrorView";
 import { Toast } from "./components/Toast";
 import { PairingApprovalDialog } from "./components/PairingApprovalDialog";
 import { UploadDialog } from "./components/UploadDialog";
@@ -223,6 +223,7 @@ export default function App() {
     () => window.matchMedia(mobileLayoutQuery).matches,
   );
   const [debugVideo, setDebugVideo] = useState(false);
+  const [mirrorDebugVideo, setMirrorDebugVideo] = useState<boolean>();
   const [message, setMessage] = useState("正在连接后端 bridge。");
   const [panels, setPanels] = useState<Panel[]>([]);
   const activePanel = panels.at(-1);
@@ -487,10 +488,8 @@ export default function App() {
   }, [desktopPreferences]);
 
   useEffect(() => {
-    if (frontWindow !== "mirror" || activePanel || appWindows.activeId) {
-      mirror.setMirrorQualityMenuOpen(false);
-    }
-  }, [frontWindow, activePanel, appWindows.activeId]);
+    setMirrorDebugVideo(undefined);
+  }, [desktopDeviceId, mirrorWindow.open]);
 
   useEffect(() => {
     if (!filesVisible || !adbTransportId) {
@@ -641,41 +640,8 @@ export default function App() {
     <DevicePrompt description="连接后可查看手机画面，使用鼠标和键盘操控手机。" onConnect={() => focusWindow("connect")} />
   ) : isHyperConnectSelected ? null : (
     <div className="mirror-window-layout">
-      <aside className="screen-sidebar">
-        <MirrorSidebar
-          onEnterFullscreen={() => {
-            mirror.setMirrorQualityMenuOpen(false);
-            mirrorFullscreen.toggleFullscreen();
-          }}
-          mirrorPending={mirror.mirrorPending}
-          mirrorRunning={mirror.mirrorRunning}
-          mirrorQuality={mirror.mirrorQuality}
-          mirrorQualityMenuOpen={mirror.mirrorQualityMenuOpen}
-          setMirrorQualityMenuOpen={mirror.setMirrorQualityMenuOpen}
-          pendingAction={devicesHook.pendingAction}
-          selectedDevice={devicesHook.selectedDevice}
-          onRequestStart={handleRequestMirrorStart}
-          onStop={() => void mirror.stopMirrorSession()}
-          onUpdateQuality={mirror.updateMirrorQuality}
-          onPressBack={() =>
-            void mirror.pressAndroidKey(AndroidKeyCode.AndroidBack)
-          }
-          onPressHome={() =>
-            void mirror.pressAndroidKey(AndroidKeyCode.AndroidHome)
-          }
-          onPressAppSwitch={() =>
-            void mirror.pressAndroidKey(AndroidKeyCode.AndroidAppSwitch)
-          }
-          onRotate={mirror.rotateDevice}
-          controlPending={controls.controlsPending}
-          onControlCommand={(label, command) =>
-            void controls.runControl(label, command)
-          }
-          onScreenshot={() => void controls.captureScreenshot()}
-        />
-      </aside>
       <MirrorDisplay
-        debugVideo={debugVideo && !mirrorWindow.minimized}
+        debugVideo={(mirrorDebugVideo ?? debugVideo) && !mirrorWindow.minimized}
         mirrorNode={selectedNodeId}
         canvasRef={mirror.canvasRef}
         activeMirrorViewport={mirror.activeMirrorViewport}
@@ -1182,6 +1148,7 @@ export default function App() {
           debugVideo={debugVideo}
           onDebugVideo={(enabled) => {
             setDebugVideo(enabled);
+            setMirrorDebugVideo(undefined);
             // The device menu covers every window, including ones switched on their own.
             for (const { id } of appWindows.windows) appWindows.patchWindow(id, { debugVideo: undefined });
             if (hyperConnectDevice) hyperConnectWindows.resetDebugVideo();
@@ -1265,6 +1232,30 @@ export default function App() {
           showResizeGrip={false}
           title="手机镜像"
           icon="phone_android"
+          appControls={devicesHook.selectedDevice && !isHyperConnectSelected ? {
+            navigation: <MirrorNavigation
+              disabled={!mirror.mirrorRunning}
+              onBack={() => void mirror.pressAndroidKey(AndroidKeyCode.AndroidBack)}
+              onHome={() => void mirror.pressAndroidKey(AndroidKeyCode.AndroidHome)}
+              onRecent={() => void mirror.pressAndroidKey(AndroidKeyCode.AndroidAppSwitch)}
+            />,
+            debugVideo: mirrorDebugVideo ?? debugVideo,
+            onDebugVideo: setMirrorDebugVideo,
+            tools: <MirrorTools
+              onEnterFullscreen={mirrorFullscreen.toggleFullscreen}
+              mirrorPending={mirror.mirrorPending}
+              mirrorRunning={mirror.mirrorRunning}
+              mirrorQuality={mirror.mirrorQuality}
+              pendingAction={devicesHook.pendingAction}
+              onRequestStart={handleRequestMirrorStart}
+              onStop={() => void mirror.stopMirrorSession()}
+              onUpdateQuality={mirror.updateMirrorQuality}
+              controlPending={controls.controlsPending}
+              onControlCommand={(label, command) => void controls.runControl(label, command)}
+              onScreenshot={() => void controls.captureScreenshot()}
+            />,
+          } : undefined}
+          onRotate={mirror.mirrorRunning ? mirror.rotateDevice : undefined}
           active={activeTool === "mirror"}
           className={`mirror-manager-window ${mirrorFullscreen.fullscreen ? "mirror-fullscreen" : ""}`}
           canMaximize={!isMobileLayout}

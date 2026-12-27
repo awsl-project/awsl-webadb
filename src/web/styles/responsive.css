@@ -10,7 +10,7 @@
   }
 
   .utility-page {
-    padding: 14px 14px 14px calc(var(--screen-sidebar-overlay-width) + 14px);
+    padding: 14px;
     gap: 12px;
   }
 
