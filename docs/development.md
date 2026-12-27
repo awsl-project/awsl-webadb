@@ -44,7 +44,7 @@ WebADB 的网页、服务端和命令行使用同一份 `package.json` 和 `bun.
 
 | 改动 | 入口 | 需要关注 |
 | --- | --- | --- |
-| 桌面、工具、弹层 | [App](../src/web/App.tsx)、[Launcher](../src/web/components/Launcher.tsx)、[通用组件](../src/web/components/ui) | 手机与桌面布局、旧收藏、键盘焦点、明暗主题 |
+| 桌面、工具、弹层 | [App](../src/web/App.tsx)、[Launcher](../src/web/components/Launcher.tsx)、[通用组件](../src/web/components/ui) | 按连接能力加载工具、手机与桌面布局、旧收藏、键盘焦点、明暗主题 |
 | 应用窗口 | [前端会话](../src/web/hooks/useAppWindows.ts)、[服务端会话](../src/server/app-sessions.ts)、[共享类型](../src/shared/sessions.ts) | 用户隔离、会话复用、窗口关闭与资源释放 |
 | 手机镜像与推流 | [窗口预览](../src/web/lib/app-preview.ts)、[推流面板](../src/web/components/FileCameraPanel.tsx)、[浏览器采集](../src/web/lib/browser-camera.ts) | 区分窗口下行与摄像头上行，检查重连与回退 |
 | WebADB 电话 | [面板](../src/web/components/PhoneLinkPanel.tsx)、[实时桥接](../src/server/phone-bridge.ts)、[共享解析](../src/shared/phone.ts)、[Android 端](../native/android/phone) | 实时事件与轮询、来电校验、双卡、发送回执和语音路由 |

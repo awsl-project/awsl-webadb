@@ -36,9 +36,11 @@ export const internalApps = builtins.map(tool => ({
 }));
 
 export function workspacePlugins(phone?: HyperConnectDevice) {
-  const capabilities: DeviceCapabilities = phone
-    ? { ...HYPERCONNECT_CAPABILITIES, ...phone.capabilities }
-    : ADB_CAPABILITIES;
+  const capabilities = { ...(phone ? HYPERCONNECT_CAPABILITIES : ADB_CAPABILITIES) };
+  const reported: Partial<DeviceCapabilities> = phone?.capabilities ?? {};
+  for (const key of Object.keys(capabilities) as (keyof DeviceCapabilities)[]) {
+    if (reported[key] === false) capabilities[key] = false;
+  }
   const supports = (id: WorkspaceTool) => {
     const plugin = tools[id];
     return !("requires" in plugin) || capabilities[plugin.requires];

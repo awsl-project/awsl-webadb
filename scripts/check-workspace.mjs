@@ -392,7 +392,13 @@ async function checkHyperConnect(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1360, height: 850 }, serviceWorkers: "block" });
   page.setDefaultTimeout(6000);
   const click = name => page.getByRole("button", { name, exact: true }).click();
-  const device = { id: "demo", accountId: "example", ip: "192.0.2.1", name: "示例手机", state: "device" };
+  const device = {
+    id: "demo", accountId: "example", ip: "192.0.2.1", name: "示例手机", state: "device",
+    capabilities: {
+      mirror: true, appWindows: true, recentApps: true, clipboard: true, mishare: true,
+      filesSync: true, shell: true, camera: true, phoneLink: true,
+    },
+  };
   const app = {
     packageName: "org.example.maps", name: "地图",
     iconBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
