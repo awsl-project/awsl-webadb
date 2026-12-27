@@ -9,7 +9,8 @@ import {
   type PointerEvent,
   type WheelEvent,
 } from "react";
-import { ArrowLeft, Home, Keyboard, RefreshCw, Square } from "lucide-react";
+import { ArrowLeft, Gauge, Home, Keyboard, Square } from "lucide-react";
+import { VideoStatsOverlay } from "./VideoStatsOverlay";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DesktopWindow, type DesktopWindowState } from "./DesktopWindow";
@@ -17,7 +18,7 @@ import { createHyperConnectClient } from "../lib/hyperconnect";
 import { displaySize } from "../hooks/useHyperConnectWindows";
 import { ANDROID_KEYS } from "../lib/android-input";
 import { DEFAULT_ICE_SERVERS } from "../../shared/mesh/protocol";
-import { mediaSocket, playHyperConnectVideo } from "../lib/hyperconnect-video";
+import { mediaSocket, monitorHyperConnectVideo, playHyperConnectVideo } from "../lib/hyperconnect-video";
 import type { HyperConnectScreen } from "../../shared/hyperconnect";
 
 export interface HyperConnectScreenWindowProps {
@@ -29,6 +30,8 @@ export interface HyperConnectScreenWindowProps {
   onMinimize: () => void;
   zIndex: number;
   active: boolean;
+  debugVideo: boolean;
+  onDebugVideo: (enabled: boolean) => void;
   onFocus: () => void;
   onClose: () => void;
 }
@@ -58,6 +61,7 @@ export function HyperConnectScreenWindow({
   screen, name, mobile, minimized, onMinimize,
   zIndex,
   active,
+  debugVideo, onDebugVideo,
   onFocus,
   onClose,
 }: HyperConnectScreenWindowProps) {
@@ -65,12 +69,21 @@ export function HyperConnectScreenWindow({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [fallback, setFallback] = useState(false);
+  const lastKeyframe = useRef(-Infinity);
+  const requestKeyframe = useCallback(() => {
+    const now = performance.now();
+    if (document.hidden || !videoRef.current?.clientWidth || now - lastKeyframe.current < 1200) return;
+    lastKeyframe.current = now;
+    void client.requestKeyframe(screen.deviceId, screen.streamId).catch(() => {});
+  }, [client, screen.deviceId, screen.streamId]);
   const lastMoveRef = useRef(0);
   const [resizeError, setResizeError] = useState("");
   const [rtcState, setRtcState] = useState<"connecting" | "connected" | "error">(
     "connecting",
   );
   const [rtcError, setRtcError] = useState("");
+  const [unlockHint, setUnlockHint] = useState(true);
+  const [attempt, setAttempt] = useState(0);
   const [audioMuted, setAudioMuted] = useState(true);
   const [textOpen, setTextOpen] = useState(false);
   const [textDraft, setTextDraft] = useState("");
@@ -128,10 +141,43 @@ export function HyperConnectScreenWindow({
     };
   }, [client, minimized, resizable, screen.deviceId, screen.streamId]);
 
+  const playbackFailed = rtcState === "error";
+  useEffect(() => {
+    if (!unlockHint || rtcState !== "connected") return;
+    const timer = window.setTimeout(() => setUnlockHint(false), 6000);
+    return () => window.clearTimeout(timer);
+  }, [rtcState, unlockHint]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || minimized || playbackFailed) return;
+    const resume = () => {
+      if (document.hidden) return;
+      if (video.srcObject && video.paused) void video.play().catch(() => {});
+      requestKeyframe();
+    };
+    resume();
+    document.addEventListener("visibilitychange", resume);
+    video.addEventListener("waiting", requestKeyframe);
+    video.addEventListener("stalled", requestKeyframe);
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      video.removeEventListener("waiting", requestKeyframe);
+      video.removeEventListener("stalled", requestKeyframe);
+    };
+  }, [minimized, requestKeyframe, playbackFailed]);
+
+  useEffect(() => {
+    if (minimized || rtcState !== "connecting") return;
+    const timer = window.setTimeout(requestKeyframe, 2500);
+    return () => window.clearTimeout(timer);
+  }, [minimized, requestKeyframe, rtcState, fallback]);
+
   // WebRTC H.264 video session
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    const canvas = canvasRef.current;
+    if (!video || !canvas) return;
     const ready = () => {
       setRtcState("connected");
       setRtcError("");
@@ -140,8 +186,14 @@ export function HyperConnectScreenWindow({
       setRtcState("error");
       setRtcError(message);
     };
-    if (fallback && canvasRef.current) {
-      return playHyperConnectVideo(mediaSocket(nodeId, screen.streamId), canvasRef.current, ready, error);
+    if (fallback) {
+      const stop = playHyperConnectVideo(mediaSocket(nodeId, screen.streamId), canvas, ready, error, requestKeyframe);
+      const unwatch = monitorHyperConnectVideo(video, canvas, undefined, requestKeyframe);
+      return () => {
+        unwatch();
+        stop();
+        canvas.width = canvas.height = 0;
+      };
     }
     const switchStream = (message: string) => {
       if (!window.VideoDecoder) return error(message);
@@ -157,6 +209,7 @@ export function HyperConnectScreenWindow({
     };
     video.addEventListener("playing", playing);
     const pc = new RTCPeerConnection({ iceServers: DEFAULT_ICE_SERVERS });
+    const unwatch = monitorHyperConnectVideo(video, canvas, pc, requestKeyframe);
     const transceiver = pc.addTransceiver("video", { direction: "recvonly" });
     const caps = RTCRtpReceiver.getCapabilities?.("video")?.codecs ?? [];
     const h264 = caps.filter(
@@ -215,12 +268,13 @@ export function HyperConnectScreenWindow({
 
     return () => {
       disposed = true;
+      unwatch();
       window.clearTimeout(timeout);
       video.removeEventListener("playing", playing);
       video.srcObject = null;
       pc.close();
     };
-  }, [client, fallback, nodeId, screen.deviceId, screen.streamId]);
+  }, [attempt, client, fallback, nodeId, requestKeyframe, screen.deviceId, screen.streamId]);
 
   // Optional AAC audio over media WebSocket when unmuted (local & remote LAN nodes)
   useEffect(() => {
@@ -316,6 +370,7 @@ export function HyperConnectScreenWindow({
   );
 
   const handlePointerDown = (event: PointerEvent<HTMLVideoElement>) => {
+    setUnlockHint(false);
     onFocus();
     event.currentTarget.setPointerCapture(event.pointerId);
     const pt = toPhoneCoords(event);
@@ -514,7 +569,7 @@ export function HyperConnectScreenWindow({
         onDragLeave={() => setDragOver(false)}
         onDrop={handleDrop}
       >
-        <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
+        <div className="hyperconnect-display relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
           <video
             ref={videoRef}
             autoPlay
@@ -527,16 +582,17 @@ export function HyperConnectScreenWindow({
             onWheel={handleWheel}
             onContextMenu={(e) => e.preventDefault()}
           />
-          {fallback && <canvas ref={canvasRef} width={0} height={0}
-            className="pointer-events-none absolute inset-0 h-full w-full object-contain" />}
+          <canvas ref={canvasRef} width={0} height={0}
+            className="pointer-events-none absolute inset-0 h-full w-full object-contain" />
+          {debugVideo && !minimized && <VideoStatsOverlay canvasRef={canvasRef} hyperConnectNode={nodeId} />}
           {dragOver ? (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center border-2 border-dashed border-sky-400 bg-sky-500/20 text-xs font-medium text-white">
               释放以通过 MiShare 发送文件到设备
             </div>
           ) : null}
-          {dropNotice || resizeError ? (
+          {dropNotice || resizeError || (unlockHint && rtcState === "connected") ? (
             <div className="pointer-events-none absolute bottom-3 rounded bg-black/80 px-2.5 py-1 text-xs text-white">
-              {dropNotice || resizeError}
+              {dropNotice || resizeError || "若只看到锁屏时钟，请在手机上解锁"}
             </div>
           ) : null}
           {rtcState !== "connected" ? (
@@ -546,6 +602,14 @@ export function HyperConnectScreenWindow({
                   ? "正在连接手机画面…"
                   : rtcError || "画面连接失败"}
               </span>
+              <span className="px-3 text-center">若手机已锁屏，请在手机上解锁并确认投屏</span>
+              {playbackFailed && (
+                <Button size="sm" className="pointer-events-auto" onClick={() => {
+                  setRtcState("connecting");
+                  setFallback(false);
+                  setAttempt(value => value + 1);
+                }}>重试画面</Button>
+              )}
             </div>
           ) : null}
         </div>
@@ -611,20 +675,18 @@ export function HyperConnectScreenWindow({
             >
               <Keyboard className="size-4" />
             </Button>
-            <Button
+            {screen.kind === "app" && <Button
               size="icon"
               variant="ghost"
-              className="size-7 text-zinc-300"
-              onClick={() =>
-                void client
-                  .requestKeyframe(screen.deviceId, screen.streamId)
-                  .catch(() => undefined)
-              }
-              title="刷新画面关键帧"
+              className="size-7 text-zinc-300 aria-pressed:text-blue-400"
+              onClick={() => onDebugVideo(!debugVideo)}
+              title="显示编码、分辨率、延迟、速率和帧率"
+              aria-label="视频调试信息"
+              aria-pressed={debugVideo}
               type="button"
             >
-              <RefreshCw className="size-3.5" />
-            </Button>
+              <Gauge className="size-4" />
+            </Button>}
           </div>
         </div>
       </div>

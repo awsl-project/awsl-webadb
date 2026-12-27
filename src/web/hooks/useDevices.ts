@@ -22,6 +22,13 @@ import {
 import type { HyperConnectDevice } from "../../shared/hyperconnect";
 import { createHyperConnectClient } from "../lib/hyperconnect";
 
+const LAST_PHONE = "webadb.hyperconnect.last-phone";
+
+function phoneKey(device: DeviceRecord) {
+  const phone = device.hyperConnect;
+  return phone && JSON.stringify([device.nodeId, phone.accountId, phone.ip]);
+}
+
 function hyperConnectTransportId(deviceId: string): bigint {
   let hash = 2166136261n;
   for (let i = 0; i < deviceId.length; i++) {
@@ -87,6 +94,14 @@ export function useDevices(
         device.state === "device",
     ) ?? null;
   const selectedTransportId = selectedDevice?.transportId.toString() ?? "";
+  const selectedPhone = selectedDevice && phoneKey(selectedDevice);
+  useEffect(() => {
+    if (!selectedTransportId) return;
+    try {
+      if (selectedPhone) localStorage.setItem(LAST_PHONE, selectedPhone);
+      else localStorage.removeItem(LAST_PHONE);
+    } catch {}
+  }, [selectedPhone, selectedTransportId]);
 
   const refreshDevices = useCallback(
     (silent = false) => {
@@ -204,7 +219,12 @@ export function useDevices(
               ? localHealthError
               : null,
           );
-          setSelection((current) => reconcileSelection(aggregated, current));
+          let previous: DeviceRecord | undefined;
+          try {
+            const key = localStorage.getItem(LAST_PHONE);
+            if (key) previous = aggregated.find(item => item.state === "device" && phoneKey(item) === key);
+          } catch {}
+          setSelection(current => reconcileSelection(aggregated, current ?? previous));
           if (!silent) onMessage(`已同步 ${aggregated.length} 台设备`);
         } catch (error) {
           if (!mountedRef.current || refreshGenRef.current !== gen) return;

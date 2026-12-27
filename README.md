@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | NAS 或已有 Docker 的主机 | [启动容器](#docker) | 无线调试或小米澎湃互联 |
 | Linux 电脑 | [下载独立程序](docs/deployment.md#独立程序) 或 [Homebrew](docs/deployment.md#homebrew) | USB 或无线调试 |
-| macOS 电脑 | [克隆仓库，本机编译](#macos-源码构建) | USB 或无线调试 |
+| macOS 电脑 | [Homebrew](docs/deployment.md#homebrew)、[独立程序](docs/deployment.md#独立程序) 或 [本机编译](#macos-源码构建) | USB 或无线调试 |
 
 ### Docker
 

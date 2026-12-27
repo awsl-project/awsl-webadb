@@ -1257,6 +1257,7 @@ export default function App() {
             setDebugVideo(enabled);
             // The device menu covers every window, including ones switched on their own.
             for (const { id } of appWindows.windows) appWindows.patchWindow(id, { debugVideo: undefined });
+            if (hyperConnectDevice) hyperConnectWindows.resetDebugVideo();
           }}
           wireless={isHyperConnectSelected || isNetworkDevice(selectedRawSerial)}
           deviceName={selectedDeviceName ?? undefined}
@@ -1427,6 +1428,8 @@ export default function App() {
             minimized={win.minimized}
             zIndex={win.zIndex}
             active={hyperConnectWindows.activeId === win.id}
+            debugVideo={win.debugVideo ?? debugVideo}
+            onDebugVideo={enabled => hyperConnectWindows.setDebugVideo(win.id, enabled)}
             onFocus={() => hyperConnectWindows.focusWindow(win.id)}
             onMinimize={() => hyperConnectWindows.minimizeWindow(win.id)}
             onClose={() => hyperConnectWindows.close(win.id)}
@@ -1448,6 +1451,24 @@ export default function App() {
       ) : null}
 
       {overwrite.dialog}
+      {hyperConnectDevice && (hyperConnectWindows.retry || hyperConnectWindows.openingName) && (
+        <div className="update-notice" role="status">
+          <div className="min-w-0 py-1">
+            <div className="truncate font-medium">
+              {hyperConnectWindows.retry?.message ?? `正在打开 ${hyperConnectWindows.openingName}`}
+            </div>
+            <div className="text-xs opacity-80">若已锁屏，请在手机上解锁</div>
+          </div>
+          {hyperConnectWindows.retry && <>
+            <button type="button" onClick={() => {
+              if (hyperConnectWindows.retry) void hyperConnectWindows.open(hyperConnectWindows.retry.request);
+            }}>已解锁，重试</button>
+            <button type="button" aria-label="关闭投屏提示" onClick={hyperConnectWindows.dismissRetry}>
+              <Icon name="close" />
+            </button>
+          </>}
+        </div>
+      )}
       <Toast toast={toast} onDismiss={dismissToast} />
     </main>
   );

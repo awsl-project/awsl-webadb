@@ -103,7 +103,8 @@
   backdrop-filter: blur(10px);
 }
 
-.mirror-display > .video-stats {
+.mirror-display > .video-stats,
+.hyperconnect-display > .video-stats {
   position: absolute;
   top: 8px;
   left: 8px;

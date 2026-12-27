@@ -397,6 +397,7 @@ async function checkHyperConnect(browser, url) {
   let connected = false;
   let adbOffline = false;
   let adbSelected = false;
+  let failApp = true;
   const adbApp = { packageName: "org.example.adb", name: "ADB 应用", userId: 0, system: false, metadataReady: true };
   const screens = [];
   const errors = [];
@@ -416,7 +417,10 @@ async function checkHyperConnect(browser, url) {
     if (path.endsWith("/events")) return route.fulfill({ status: 204 });
     let json = [];
     if (path.endsWith("/status")) json = { available: true, running: true };
-    if (path.endsWith("/accounts")) json = [{ id: "example", region: "cn", active: true, displayName: "示例账号" }];
+    if (path.endsWith("/accounts")) json = [{
+      id: "example", region: "cn", active: true, displayName: "示例账号",
+      rememberedDevices: [{ name: device.name, ip: device.ip, paused: true }],
+    }];
     if (path.endsWith("/devices/connect")) {
       connected = true;
       json = device;
@@ -429,6 +433,10 @@ async function checkHyperConnect(browser, url) {
     }
     if (path.endsWith("/screens")) {
       const request = route.request().postDataJSON();
+      if (request.kind === "app" && failApp) {
+        failApp = false;
+        return route.fulfill({ status: 504, json: { message: "timed out waiting for phone to create app screen" } });
+      }
       screens.push(request);
       json = { ...request, deviceId: device.id, streamId: request.kind, width: 720, height: 1280 };
     }
@@ -438,13 +446,18 @@ async function checkHyperConnect(browser, url) {
   await page.goto(url);
   await click("打开设备连接");
   await click("澎湃互联");
+  await page.getByText(/已暂停自动重连/).waitFor();
   await page.getByPlaceholder(/手机 IP/).fill(device.ip);
   await click("直连");
   await page.getByRole("button", { name: "打开音乐" }).waitFor();
-  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.reload();
+  await page.getByRole("button", { name: "打开音乐" }).waitFor();
+  const keyframe = page.waitForRequest(req => req.url().endsWith("/desktop/keyframe"));
   await click("打开手机镜像");
+  await keyframe;
   const win = page.locator(".desktop-window:visible");
   await win.waitFor();
+  assert.equal(await win.getByTitle("刷新画面关键帧").count(), 0);
   await win.locator("video").click();
   await page.getByRole("button", { name: "打开地图" }).waitFor({ timeout: 8000 });
   await click("显示桌面");
@@ -461,7 +474,10 @@ async function checkHyperConnect(browser, url) {
   assert.deepEqual(await results.allTextContents(), ["地图"]);
   await search.fill("");
   await list.getByRole("button", { name: "打开地图" }).click();
+  await click("已解锁，重试");
   await win.waitFor();
+  await win.getByRole("button", { name: "视频调试信息" }).click();
+  await win.locator(".video-stats").filter({ hasText: /H.264 .*FPS/ }).waitFor();
   const landscape = page.waitForRequest(request => {
     if (!request.url().endsWith("/resize")) return false;
     const { width, height } = request.postDataJSON();

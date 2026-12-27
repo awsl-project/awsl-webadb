@@ -13,8 +13,8 @@ Run WebADB on a machine that can reach your phone. Open the [local desktop](http
 | Host | Install | Connect |
 | --- | --- | --- |
 | NAS or Docker host | [Docker](#docker-and-wireless-debugging) | Wireless debugging or Xiaomi Hyper Connect |
-| Linux | [Binary or Homebrew](#install-on-linux) | USB or wireless debugging |
-| macOS | [Clone and build locally](#build-on-macos) | USB or wireless debugging |
+| Linux | [Binary or Homebrew](#install-on-linux-or-macos) | USB or wireless debugging |
+| macOS | [Binary or Homebrew](#install-on-linux-or-macos), [build locally](#build-on-macos) | USB or wireless debugging |
 
 ### Docker and wireless debugging
 
@@ -29,22 +29,27 @@ docker run --rm --name webadb \
 
 The container runs its own ADB server and FFmpeg. The command keeps pairing keys in a named volume and does not pass through USB. Enable Wireless debugging on the phone. In **设备连接 → ADB 无线**, use the pairing dialog’s address and code first, then connect to the address on the main Wireless debugging screen. The two ports usually differ. Verify with `docker exec webadb /app/awsl-webadb devices -f table`.
 
-### Install on Linux
+### Install on Linux or macOS
 
 <details>
 <summary>Standalone binary</summary>
 
-On Linux, download the matching file and `SHA256SUMS` from the [same release](https://github.com/awsl-project/awsl-webadb/releases/latest). Install [ADB](https://developer.android.com/tools/releases/platform-tools) separately. File and URL camera sources also require [FFmpeg](https://ffmpeg.org/download.html) on the server.
+Download the matching file and `SHA256SUMS` from the [same release](https://github.com/awsl-project/awsl-webadb/releases/latest). Install [ADB](https://developer.android.com/tools/releases/platform-tools) separately. File and URL camera sources also require [FFmpeg](https://ffmpeg.org/download.html) on the server.
 
 | Host | x86-64 | ARM64 |
 | --- | --- | --- |
 | Linux | `awsl-webadb-linux-amd64` | `awsl-webadb-linux-arm64` |
+| macOS | `awsl-webadb-macos-amd64` | `awsl-webadb-macos-arm64` |
 
 In the download directory, set `file` to the name above. Continue only after the check reports `OK`.
 
 ```bash
 file=awsl-webadb-linux-amd64
-grep "  $file$" SHA256SUMS | sha256sum -c -
+if [ "$(uname)" = Darwin ]; then
+  grep "  $file$" SHA256SUMS | shasum -a 256 -c -
+else
+  grep "  $file$" SHA256SUMS | sha256sum -c -
+fi
 ```
 
 ```bash
@@ -58,9 +63,9 @@ awsl-webadb serve
 </details>
 
 <details>
-<summary>Linux Homebrew and USB</summary>
+<summary>Homebrew and USB</summary>
 
-On Linux, install ADB with your distribution’s package manager. The Homebrew formula installs FFmpeg. Enable USB debugging in Developer options and connect your phone with a data cable.
+On macOS, run `brew install --cask android-platform-tools`. On Linux, install ADB with your distribution’s package manager. The Homebrew formula installs FFmpeg. Enable USB debugging in Developer options and connect your phone with a data cable.
 
 ```bash
 brew tap awsl-project/webadb https://github.com/awsl-project/awsl-webadb.git
@@ -81,7 +86,7 @@ Open the **[local desktop](http://127.0.0.1:3000)**, select the phone in **设�
 
 ### Build on macOS
 
-Starting with v0.8.16, macOS users build WebADB from source. Install Git, Node.js, the Bun version specified in [package.json](package.json) and [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools). Add `adb` to your PATH. File and URL camera sources require FFmpeg. Stop any older Homebrew service before starting the new server.
+For a native AOT build, follow these steps. Install Git, Node.js, the Bun version specified in [package.json](package.json) and [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools). Add `adb` to your PATH. File and URL camera sources require FFmpeg. Stop any older Homebrew service before starting the new server.
 
 ```bash
 git clone https://github.com/awsl-project/awsl-webadb.git

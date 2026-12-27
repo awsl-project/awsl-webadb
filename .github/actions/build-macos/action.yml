@@ -1,0 +1,21 @@
+name: Build macOS binaries
+description: Cross-compile the standalone CLI and check both Mach-O architectures on Linux
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p bin
+        args=(--compile --minify --format=esm --asset ./dist src/cli/index.ts)
+        bun build "${args[@]}" --target=bun-darwin-arm64 --outfile bin/awsl-webadb-macos-arm64
+        bun build "${args[@]}" --target=bun-darwin-x64-baseline --outfile bin/awsl-webadb-macos-amd64
+    - uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/verify@cdab9a9dba1b7651d394ddbd1918b5661d36f173
+      with:
+        path: bin/awsl-webadb-macos-arm64
+        arches: arm64
+        require-signed: "true"
+    - uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/verify@cdab9a9dba1b7651d394ddbd1918b5661d36f173
+      with:
+        path: bin/awsl-webadb-macos-amd64
+        arches: x86_64

@@ -64,6 +64,7 @@ export interface HyperConnectAccount {
   region: string;
   profile: string;
   active: boolean;
+  rememberedDevices?: { name: string; ip: string; paused: boolean }[];
 }
 
 export interface HyperConnectQrState {
