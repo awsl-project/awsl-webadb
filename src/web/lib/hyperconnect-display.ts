@@ -1,5 +1,7 @@
 import { fittedWindowSize, windowBorder, windowChrome } from "./window-frame";
 
+export const defaultAppCompact = true;
+
 export function initialSize(resizable: boolean, sourceAspect: number) {
   const aspect = !resizable ? sourceAspect : sourceAspect > 1 ? 3 / 2 : Math.max(9 / 16, sourceAspect);
   return fittedWindowSize(
@@ -15,7 +17,7 @@ export function initialAppDisplay(mobile: boolean) {
   return displaySize(frame.width - windowBorder, frame.height - windowChrome);
 }
 
-export function displaySize(width: number, height: number, compact = false) {
+export function displaySize(width: number, height: number, compact = defaultAppCompact) {
   const long = Math.max(width, height);
   const short = Math.min(width, height);
   const scale = Math.min(2560 / long, Math.max(720 / short, window.devicePixelRatio || 1));

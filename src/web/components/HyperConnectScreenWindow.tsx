@@ -16,7 +16,7 @@ import { WindowMenuItem, WindowTextDialog } from "./AppWindowTools";
 import { windowBorder, windowChrome } from "../lib/window-frame";
 import { DesktopWindow, type DesktopWindowState } from "./DesktopWindow";
 import { createHyperConnectClient } from "../lib/hyperconnect";
-import { displaySize, initialSize } from "../lib/hyperconnect-display";
+import { defaultAppCompact, displaySize, initialSize } from "../lib/hyperconnect-display";
 import { ANDROID_KEYS } from "../lib/android-input";
 import { DEFAULT_ICE_SERVERS } from "../../shared/mesh/protocol";
 import { mediaSocket, monitorHyperConnectVideo, playHyperConnectVideo } from "../lib/hyperconnect-video";
@@ -79,7 +79,6 @@ export function HyperConnectScreenWindow({
     void client.requestKeyframe(screen.deviceId, screen.streamId).catch(() => {});
   }, [client, screen.deviceId, screen.streamId]);
   const lastMoveRef = useRef(0);
-  const [compact, setCompact] = useState(false);
   const resizeQueue = useRef(Promise.resolve());
   const resizeSequence = useRef(0);
   const [resizeAttempt, setResizeAttempt] = useState(0);
@@ -98,6 +97,7 @@ export function HyperConnectScreenWindow({
   const [dropNotice, setDropNotice] = useState("");
   const isApp = screen.kind === "app";
   const resizable = isApp && Boolean(screen.packageName);
+  const [compact, setCompact] = useState(resizable && defaultAppCompact);
   const [fill, setFill] = useState(false);
   const filled = resizable && !mobile && fill;
   const w = screen.width || screen.realWidth || 9;
