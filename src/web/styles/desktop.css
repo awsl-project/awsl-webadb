@@ -383,10 +383,6 @@ input:focus-visible {
   background: #d55245;
 }
 
-.window-action.stop-app:hover:not(:disabled) {
-  background: #d9823f;
-}
-
 .window-action .ui-icon {
   font-size: 17px;
 }

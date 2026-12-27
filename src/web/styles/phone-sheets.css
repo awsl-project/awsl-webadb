@@ -409,15 +409,14 @@
 }
 
 .window-title { font-size: 15px; font-weight: 500; }
-.window-action, .screen-sidebar .screen-icon-button, .app-stream-navigation button {
+.window-action, .screen-sidebar .screen-icon-button {
   border-radius: 50px;
 }
-.mirror-window-layout .screen-sidebar, .app-stream-navigation {
+.mirror-window-layout .screen-sidebar {
   background: #101b20;
   border: none;
 }
-.screen-sidebar .screen-icon-button.active,
-.app-stream-navigation button.active {
+.screen-sidebar .screen-icon-button.active {
   color: #b4f3e5;
   background: #223d3e;
 }

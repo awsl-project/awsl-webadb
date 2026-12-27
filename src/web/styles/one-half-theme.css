@@ -222,11 +222,6 @@ textarea:focus-visible {
   background: var(--oh-hover);
 }
 
-.window-action.stop-app:hover:not(:disabled) {
-  color: var(--oh-amber);
-  background: rgba(229, 192, 123, 0.12);
-}
-
 .window-action.close:hover:not(:disabled) {
   color: #fff;
   background: var(--oh-red);
@@ -346,14 +341,12 @@ textarea:focus-visible {
   background: #17191e;
 }
 
-.screen-sidebar,
-.app-stream-navigation {
+.screen-sidebar {
   border-color: rgba(171, 178, 191, 0.14);
   background: var(--oh-bg-deep);
 }
 
-.screen-icon-button,
-.app-stream-navigation button {
+.screen-icon-button {
   color: var(--oh-muted);
 }
 
@@ -361,14 +354,12 @@ textarea:focus-visible {
   border-color: rgba(171, 178, 191, 0.14);
 }
 
-.screen-icon-button:hover:not(:disabled),
-.app-stream-navigation button:hover {
+.screen-icon-button:hover:not(:disabled) {
   color: var(--oh-text);
   background: var(--oh-hover);
 }
 
-.screen-shell .screen-icon-button.active,
-.app-stream-navigation button.active {
+.screen-shell .screen-icon-button.active {
   color: var(--oh-blue);
   background: var(--primary-soft);
 }

@@ -394,7 +394,7 @@ button:disabled {
   position: absolute;
   top: 0;
   right: 0;
-  bottom: calc(48px + env(safe-area-inset-bottom));
+  bottom: 0;
   z-index: 3;
   width: min(340px, 100%);
   display: flex;

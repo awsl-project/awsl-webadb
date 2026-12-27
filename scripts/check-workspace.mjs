@@ -351,14 +351,17 @@ export async function checkWorkspace(url) {
         const resize = () => page.waitForRequest(req =>
           req.method() === "PATCH" && req.url().endsWith("/api/app-sessions/scroll"));
         const filling = resize();
-        await click("铺满工作区Beta");
+        await click("更多操作");
+        await page.getByRole("menuitem", { name: "铺满工作区" }).click();
         assert.equal((await filling).postDataJSON().width, 1920);
         assert.equal((await page.locator(".desktop-window.filled").boundingBox()).width, width);
         const restoring = resize();
-        await click("还原Beta");
+        await click("更多操作");
+        await page.getByRole("menuitem", { name: "还原", exact: true }).click();
         assert.deepEqual((await restoring).postDataJSON(), { width: 1080, height: 1920 });
         assert.equal(actions[0].fling, false);
-        await click("输入文字");
+        await click("更多操作");
+        await page.getByRole("menuitem", { name: "输入文字" }).click();
         const dialog = page.getByRole("dialog");
         const input = dialog.getByRole("textbox");
         await input.fill("中文测试");
@@ -367,7 +370,7 @@ export async function checkWorkspace(url) {
         await input.press("Enter");
         await dialog.waitFor({ state: "hidden" });
         assert.deepEqual(actions.slice(3), [{ type: "setText", value: "中文测试" }]);
-        await click("键盘模式，当前为电脑键盘");
+        await click("更多操作");
         const phoneKeyboard = page.waitForRequest(req =>
           req.method() === "PATCH" && req.url().endsWith("/api/app-sessions/scroll") &&
           req.postDataJSON().nativeKeyboard === true);
@@ -467,6 +470,17 @@ async function checkHyperConnect(browser, url) {
   assert.equal(await win.evaluate(el => getComputedStyle(el).resize), "none");
   assert.equal(await win.locator(".cursor-nwse-resize > span").count(), 0);
   assert.equal(await win.getByTitle("刷新画面关键帧").count(), 0);
+  const display = win.locator(".hyperconnect-display");
+  await win.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+  const beforeResize = await display.boundingBox();
+  const grip = await win.locator(".cursor-nwse-resize").boundingBox();
+  await page.mouse.move(grip.x + 10, grip.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(grip.x - 40, grip.y + 10);
+  await page.mouse.up();
+  const afterResize = await display.boundingBox();
+  assert(afterResize.width < beforeResize.width - 40);
+  assert(Math.abs(afterResize.width / afterResize.height - 720 / 1280) < 0.005);
   await win.locator("video").click();
   await page.getByRole("button", { name: "打开地图" }).waitFor({ timeout: 8000 });
   await click("显示桌面");
@@ -485,15 +499,21 @@ async function checkHyperConnect(browser, url) {
   await list.getByRole("button", { name: "打开地图" }).click();
   await click("重试投屏");
   await win.waitFor();
-  await win.getByRole("button", { name: "视频调试信息" }).click();
+  assert.equal(await win.locator(".window-title").innerText(), "地图");
+  await win.getByRole("button", { name: "更多操作" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "视频调试信息" }).click();
   await win.locator(".video-stats").filter({ hasText: /H.264 .*FPS/ }).waitFor();
   const landscape = page.waitForRequest(request => {
     if (!request.url().endsWith("/resize")) return false;
     const { width, height } = request.postDataJSON();
     return width > height;
   });
-  await win.getByRole("button", { name: /旋转/ }).click();
-  await landscape;
+  await win.getByRole("button", { name: "更多操作" }).click();
+  await page.getByRole("menuitem", { name: "旋转为横屏" }).click();
+  const size = (await landscape).postDataJSON();
+  assert(Math.abs(size.width / size.height - 1.5) < 0.01);
+  const body = await win.locator(".window-body").boundingBox();
+  assert.equal((await display.boundingBox()).height, body.height);
   await click("显示桌面");
   await click("打开设备连接");
   await click("澎湃互联");

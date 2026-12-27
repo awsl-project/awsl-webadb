@@ -3,15 +3,8 @@ import { DevicePrompt } from "./components/DevicePrompt";
 import { LakeWallpaper } from "./components/LakeWallpaper";
 import { Icon } from "@/components/Icon";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
+import { WindowMenuItem, WindowTextDialog } from "./components/AppWindowTools";
+import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu";
 import {
   lazy,
   Suspense,
@@ -45,7 +38,7 @@ import { WorkspacePanel } from "./components/WorkspacePanel";
 import { internalApps, launcherKey, type LauncherApp, type Panel, type WorkspaceTool } from "./components/Launcher";
 import type { ListMemory } from "./hooks/useListPage";
 import { useConfirmation } from "./components/ui/confirmation";
-import { Loading, Spinner } from "./components/ui/loading";
+import { Loading } from "./components/ui/loading";
 import { reloginHref } from "./lib/device-health";
 import { formatError, isNetworkDevice } from "./utils";
 
@@ -1043,7 +1036,46 @@ export default function App() {
       }
       onMinimize={() => appWindows.minimizeWindow(appWindow.id)}
       onMaximize={() => appWindows.setWindowMode(appWindow, appWindow.maximized ? "normal" : "fit")}
-      onStopApp={() => handleStopApp(appWindow.app)}
+      appControls={{
+        onBack: () => void appWindows.pressBack(appWindow.id),
+        onInput: () => appWindows.patchWindow(appWindow.id, { textDialogOpen: true }),
+        debugVideo: appWindow.debugVideo ?? debugVideo,
+        onDebugVideo: enabled => appWindows.patchWindow(appWindow.id, { debugVideo: enabled }),
+        microphoneActive: appWindow.microphone === "active",
+        tools: <>
+          {appWindow.running && (
+            <WindowMenuItem
+              icon={appWindow.microphone === "active" ? "mic" : "mic_off"}
+              disabled={isMeshNodeId(selectedNodeId)}
+              title={isMeshNodeId(selectedNodeId) ? "Mesh 暂不支持实时麦克风，请使用本机或 HTTP 节点" : undefined}
+              onSelect={() => appWindows.toggleMicrophone(appWindow.id)}
+            >
+              {appWindow.microphone === "active" ? "关闭本机麦克风"
+                : appWindow.microphone === "pending" ? "取消连接麦克风" : "开启本机麦克风"}
+            </WindowMenuItem>
+          )}
+          <WindowMenuItem icon="code" onSelect={() => appWindows.patchWindow(appWindow.id, { inspectorOpen: !appWindow.inspectorOpen })}>
+            {appWindow.inspectorOpen ? "关闭界面检查器" : "读取应用页面与元素"}
+          </WindowMenuItem>
+          <div className="px-3 pt-2 pb-1 text-xs text-muted-foreground">
+            键盘模式 · 当前为{appWindow.nativeKeyboard ? "手机软键盘" : "电脑键盘"}
+          </div>
+          <DropdownMenuRadioGroup
+            aria-label="键盘模式"
+            value={appWindow.keyboardMode}
+            onValueChange={mode => {
+              if (mode === "auto" || mode === "phone" || mode === "computer")
+                appWindows.patchWindow(appWindow.id, { keyboardMode: mode });
+            }}
+          >
+            <DropdownMenuRadioItem value="auto">自动跟随设备</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="phone">手机软键盘</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="computer">电脑键盘</DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+          <div className="mx-2 my-1 border-t" />
+          <WindowMenuItem icon="stop_circle" onSelect={() => handleStopApp(appWindow.app)}>结束 Android 应用</WindowMenuItem>
+        </>,
+      }}
       onClose={() => appWindows.closeWindow(appWindow.id)}
     >
       <div
@@ -1087,138 +1119,16 @@ export default function App() {
             />
           </Suspense>
         ) : null}
-        <nav className="app-stream-navigation" aria-label="Android 导航">
-          <Button
-            variant="unstyled"
-            size="unstyled"
-            onClick={() => void appWindows.pressBack(appWindow.id)}
-            aria-label="返回"
-            type="button"
-          >
-            <Icon aria-hidden="true" className="ui-icon" name="arrow_back" />
-          </Button>
-          {appWindow.running && (
-            <Button
-              variant="unstyled"
-              size="unstyled"
-              className={appWindow.microphone === "active" ? "active" : ""}
-              disabled={isMeshNodeId(selectedNodeId)}
-              onClick={() => appWindows.toggleMicrophone(appWindow.id)}
-              aria-label={`${appLabel(appWindow.app)}的本机麦克风`}
-              aria-pressed={appWindow.microphone === "active"}
-              title={isMeshNodeId(selectedNodeId) ? "Mesh 暂不支持实时麦克风，请使用本机或 HTTP 节点" : appWindow.microphone === "active"
-                ? "关闭本机麦克风"
-                : appWindow.microphone === "pending" ? "取消连接麦克风" : "开启本机麦克风"}
-              type="button"
-            >
-              {appWindow.microphone === "pending" ? <Spinner /> : (
-                <Icon name={appWindow.microphone === "active" ? "mic" : "mic_off"} />
-              )}
-            </Button>
-          )}
-          <Dialog
-            open={appWindow.textDialogOpen}
-            onOpenChange={(open) => appWindows.patchWindow(appWindow.id, { textDialogOpen: open })}
-          >
-            <DialogTrigger asChild>
-              <Button variant="unstyled" size="unstyled" aria-label="输入文字" title="输入文字">
-                <Icon aria-hidden="true" className="ui-icon" name="edit_note" />
-              </Button>
-            </DialogTrigger>
-            <DialogContent
-              showCloseButton={false}
-              aria-describedby={undefined}
-              className="top-[calc(var(--app-viewport-height,100dvh)/2)] max-h-[var(--app-viewport-height,100dvh)] overflow-y-auto bg-card sm:max-w-sm"
-            >
-              <DialogTitle className="truncate leading-normal">
-                向{appLabel(appWindow.app)}输入文字
-              </DialogTitle>
-              <Input
-                autoFocus
-                aria-label="输入文字"
-                placeholder="输入后回车发送"
-                maxLength={4096}
-                readOnly={appWindow.inputPending}
-                value={appWindow.textInput}
-                onChange={(event) => appWindows.patchWindow(appWindow.id, { textInput: event.currentTarget.value })}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
-                  event.preventDefault();
-                  if (appWindow.inputPending) return;
-                  if (!appWindow.textInput) return void appWindows.pressEnter(appWindow.id);
-                  void appWindows.inputText(appWindow.id, appWindow.textInput);
-                }}
-              />
-              <div className="flex justify-end gap-2">
-                <DialogClose asChild>
-                  <Button variant="ghost">取消</Button>
-                </DialogClose>
-                <Button
-                  loading={appWindow.inputPending}
-                  disabled={!appWindow.textInput}
-                  onClick={() => void appWindows.inputText(appWindow.id, appWindow.textInput)}
-                >
-                  发送
-                </Button>
-              </div>
-            </DialogContent>
-          </Dialog>
-          <Button
-            variant="unstyled"
-            size="unstyled"
-            type="button"
-            onClick={() =>
-              appWindows.patchWindow(appWindow.id, {
-                inspectorOpen: !appWindow.inspectorOpen,
-              })
-            }
-            aria-label="读取应用页面与元素"
-            title="截图、XML、元素和坐标操作"
-          >
-            <Icon aria-hidden="true" className="ui-icon" name="code" />
-          </Button>
-          <Button
-            variant="unstyled"
-            size="unstyled"
-            type="button"
-            className={appWindow.debugVideo ?? debugVideo ? "active" : ""}
-            onClick={() => appWindows.patchWindow(appWindow.id, {
-              debugVideo: !(appWindow.debugVideo ?? debugVideo),
-            })}
-            aria-label="视频调试信息"
-            aria-pressed={appWindow.debugVideo ?? debugVideo}
-            title="显示编码、分辨率、延迟、速率和帧率"
-          >
-            <Icon aria-hidden="true" className="ui-icon" name="speed" />
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="unstyled"
-                size="unstyled"
-                className="keyboard-mode"
-                aria-label={appWindow.nativeKeyboard ? "键盘模式，当前为手机软键盘" : "键盘模式，当前为电脑键盘"}
-                title="切换键盘模式"
-              >
-                <Icon name="keyboard" />
-                {appWindow.nativeKeyboard ? "手机" : "电脑"}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" side="top" aria-label="键盘模式">
-              <DropdownMenuRadioGroup
-                value={appWindow.keyboardMode}
-                onValueChange={(mode) => {
-                  if (mode === "auto" || mode === "phone" || mode === "computer")
-                    appWindows.patchWindow(appWindow.id, { keyboardMode: mode });
-                }}
-              >
-                <DropdownMenuRadioItem value="auto">自动跟随设备</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="phone">手机软键盘</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="computer">电脑键盘</DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </nav>
+        <WindowTextDialog
+          open={appWindow.textDialogOpen}
+          onOpenChange={open => appWindows.patchWindow(appWindow.id, { textDialogOpen: open })}
+          title={appLabel(appWindow.app)}
+          value={appWindow.textInput}
+          onChange={textInput => appWindows.patchWindow(appWindow.id, { textInput })}
+          pending={appWindow.inputPending}
+          onSend={() => void appWindows.inputText(appWindow.id, appWindow.textInput)}
+          onEnter={() => void appWindows.pressEnter(appWindow.id)}
+        />
       </div>
     </DesktopWindow>
   ));
@@ -1442,6 +1352,7 @@ export default function App() {
             nodeId={selectedNodeId}
             screen={win.screen}
             name={win.app.name}
+            iconUrl={"tool" in win.app ? undefined : win.app.iconUrl}
             mobile={isMobileLayout}
             minimized={win.minimized}
             zIndex={win.zIndex}

@@ -9,10 +9,11 @@ import {
   type PointerEvent,
   type WheelEvent,
 } from "react";
-import { ArrowLeft, Gauge, Home, Keyboard, Square } from "lucide-react";
+import { ArrowLeft, Home, Keyboard, Square } from "lucide-react";
 import { VideoStatsOverlay } from "./VideoStatsOverlay";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { WindowMenuItem, WindowTextDialog } from "./AppWindowTools";
+import { fittedWindowSize, windowBorder, windowChrome } from "../lib/window-frame";
 import { DesktopWindow, type DesktopWindowState } from "./DesktopWindow";
 import { createHyperConnectClient } from "../lib/hyperconnect";
 import { displaySize } from "../hooks/useHyperConnectWindows";
@@ -25,6 +26,7 @@ export interface HyperConnectScreenWindowProps {
   nodeId: string;
   screen: HyperConnectScreen;
   name: string;
+  iconUrl?: string;
   mobile: boolean;
   minimized: boolean;
   onMinimize: () => void;
@@ -56,9 +58,19 @@ function modifierMeta(event: KeyboardEvent): number {
   return meta;
 }
 
+function initialSize(resizable: boolean, sourceAspect: number, chrome: number) {
+  const aspect = !resizable ? sourceAspect : sourceAspect > 1 ? 3 / 2 : Math.max(9 / 16, sourceAspect);
+  return fittedWindowSize(
+    Math.min(window.innerWidth, 1060),
+    Math.max(260, Math.min(720 + chrome, window.innerHeight - 116)),
+    aspect,
+    chrome,
+  );
+}
+
 export function HyperConnectScreenWindow({
   nodeId,
-  screen, name, mobile, minimized, onMinimize,
+  screen, name, iconUrl, mobile, minimized, onMinimize,
   zIndex,
   active,
   debugVideo, onDebugVideo,
@@ -85,22 +97,27 @@ export function HyperConnectScreenWindow({
   const [attempt, setAttempt] = useState(0);
   const [audioMuted, setAudioMuted] = useState(true);
   const [textOpen, setTextOpen] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState("");
   const [textDraft, setTextDraft] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const [dropNotice, setDropNotice] = useState("");
+  const isApp = screen.kind === "app";
+  const resizable = isApp && Boolean(screen.packageName);
+  const chrome = windowChrome + (isApp ? 0 : 40);
+  const w = screen.width || screen.realWidth || 9;
+  const h = screen.height || screen.realHeight || 18;
+  const sourceAspect = screen.landscape && h > w ? h / w : w / h;
+  const [frameAspect, setFrameAspect] = useState(0);
+  const aspect = frameAspect || sourceAspect;
   const [winState, setWinState] = useState<DesktopWindowState>(() => {
-    const w = screen.width || screen.realWidth || 9;
-    const h = screen.height || screen.realHeight || 18;
-    const aspect = screen.landscape && h > w ? h / w : w / h;
-    const available = Math.max(234, Math.min(720, window.innerHeight - 210));
-    const width = Math.round(Math.min(window.innerWidth, 1060, Math.max(320, available * aspect + 2)));
-    const height = Math.round(Math.min(available, (width - 2) / aspect)) + 84;
+    const { width, height } = initialSize(resizable, sourceAspect, chrome);
     return {
       id: `hyperconnect-${screen.streamId}`,
       open: true,
       minimized: false,
       maximized: false,
-      x: Math.max(24, Math.round((window.innerWidth - width) / 2)),
+      x: Math.max(0, Math.round((window.innerWidth - width) / 2)),
       y: 68,
       width,
       height,
@@ -108,7 +125,23 @@ export function HyperConnectScreenWindow({
     };
   });
 
-  const resizable = screen.kind === "app" && Boolean(screen.packageName);
+  useEffect(() => {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    if (resizable || !video || !canvas) return;
+    const update = () => {
+      const width = canvas.width || video.videoWidth;
+      const height = canvas.height || video.videoHeight;
+      if (width && height) setFrameAspect(width / height);
+    };
+    video.addEventListener("resize", update);
+    const observer = new MutationObserver(update);
+    observer.observe(canvas, { attributes: true, attributeFilter: ["width", "height"] });
+    return () => {
+      observer.disconnect();
+      video.removeEventListener("resize", update);
+    };
+  }, [resizable]);
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !resizable || minimized) return;
@@ -456,22 +489,28 @@ export function HyperConnectScreenWindow({
       .catch(() => undefined);
   };
 
+  const landscape = winState.width - windowBorder > winState.height - chrome;
   const rotate = () => {
-    setWinState(prev => {
-      const width = Math.max(260, Math.min(window.innerWidth, prev.height - 82));
-      const height = Math.min(window.innerHeight - 100, prev.width + 82);
-      const x = Math.max(0, Math.min(prev.x, window.innerWidth - width));
-      return { ...prev, width, height, x };
-    });
+    const size = initialSize(true, landscape ? 9 / 16 : 3 / 2, chrome);
+    setWinState(prev => ({
+      ...prev, ...size,
+      x: Math.max(0, Math.min(prev.x + (prev.width - size.width) / 2, window.innerWidth - size.width)),
+    }));
   };
 
-  const handleSendText = () => {
-    const value = textDraft.trim();
-    if (!value) return;
-    setTextDraft("");
-    void client
-      .sendText(screen.deviceId, screen.streamId, value)
-      .catch(() => undefined);
+  const handleSendText = async () => {
+    if (!textDraft || sending) return;
+    setSending(true);
+    setSendError("");
+    try {
+      await client.sendText(screen.deviceId, screen.streamId, textDraft);
+      setTextDraft("");
+      setTextOpen(false);
+    } catch {
+      setSendError("文字发送失败，请重试");
+    } finally {
+      setSending(false);
+    }
   };
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
@@ -529,26 +568,46 @@ export function HyperConnectScreenWindow({
   const title =
     screen.kind === "desktop"
       ? "手机镜像 · Hyper Connect"
-      : `${screen.appName || name || screen.packageName || "独立应用"} · Hyper Connect`;
+      : screen.appName || name || screen.packageName || "独立应用";
 
   return (
     <DesktopWindow
       state={{ ...winState, zIndex, minimized }}
       showResizeGrip={false}
-      className={mobile ? "android-app-stream-window" : ""}
+      className={isApp ? "android-app-stream-window" : "hyperconnect-mirror"}
+      contentAspect={resizable || mobile ? undefined : aspect}
+      maximizeLabel={resizable ? "最大化" : "等比最大化"}
+      iconUrl={isApp ? iconUrl : undefined}
+      appControls={isApp ? {
+        onBack: () => sendNavKey(4),
+        onInput: () => setTextOpen(true),
+        debugVideo,
+        onDebugVideo,
+        tools: <>
+          <WindowMenuItem icon="home" onSelect={() => sendNavKey(3)}>主页</WindowMenuItem>
+          <WindowMenuItem icon="crop_square" onSelect={() => sendNavKey(187)}>多任务</WindowMenuItem>
+        </>,
+      } : undefined}
       canMaximize={!mobile}
       title={title}
       icon={screen.kind === "desktop" ? "smartphone" : "apps"}
       active={active}
       onFocus={onFocus}
-      onMove={(x, y) => setWinState((prev) => ({ ...prev, x, y }))}
+      onMove={(x, y) => setWinState(prev => prev.maximized
+        ? { ...prev, fitPosition: { x, y } } : { ...prev, x, y })}
       onMinimize={onMinimize}
+      rotateLabel={landscape ? "旋转为竖屏" : "旋转为横屏"}
       onRotate={resizable && !mobile && !winState.maximized ? rotate : undefined}
       onMaximize={() =>
         setWinState((prev) => ({ ...prev, maximized: !prev.maximized }))
       }
-      onResize={mobile || winState.maximized ? undefined : (width, height) =>
-        setWinState(prev => ({ ...prev, width, height }))}
+      onResize={mobile || winState.maximized ? undefined : (width, height, byWidth) => {
+        if (!resizable) {
+          const target = byWidth ? (width - windowBorder) / aspect + chrome : height;
+          height = Math.round(Math.min(window.innerHeight, Math.max(180 + chrome, 190 / aspect + chrome, target)));
+        }
+        setWinState(prev => ({ ...prev, width, height }));
+      }}
       onClose={onClose}
       audioAvailable={typeof AudioDecoder !== "undefined"}
       audioMuted={audioMuted}
@@ -607,81 +666,60 @@ export function HyperConnectScreenWindow({
           ) : null}
         </div>
 
-        {textOpen ? (
-          <div className="flex items-center gap-1.5 border-t border-white/10 bg-zinc-900 px-2 py-1.5">
-            <Input
-              value={textDraft}
-              onChange={(e) => setTextDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") handleSendText();
-              }}
-              placeholder="输入文本并回车发送到手机…"
-              className="h-7 bg-zinc-800 text-xs text-white"
-            />
-            <Button size="xs" onClick={handleSendText} type="button">
-              发送
-            </Button>
+        <WindowTextDialog
+          title={title} open={textOpen && !minimized}
+          onOpenChange={open => { setTextOpen(open); setSendError(""); }}
+          value={textDraft} onChange={setTextDraft}
+          pending={sending} onSend={handleSendText} error={sendError}
+        />
+        {!isApp && (
+          <div className="flex h-[calc(40px+env(safe-area-inset-bottom))] shrink-0 items-center justify-between border-t border-white/10 bg-zinc-950 px-2 pb-[env(safe-area-inset-bottom)] text-zinc-300">
+            <div className="flex items-center gap-1">
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-7 text-zinc-300"
+                onClick={() => sendNavKey(4)}
+                title="返回"
+                type="button"
+              >
+                <ArrowLeft className="size-4" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-7 text-zinc-300"
+                onClick={() => sendNavKey(3)}
+                title="主页"
+                type="button"
+              >
+                <Home className="size-4" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-7 text-zinc-300"
+                onClick={() => sendNavKey(187)}
+                title="多任务"
+                type="button"
+              >
+                <Square className="size-3.5" />
+              </Button>
+            </div>
+            <div className="flex items-center gap-1">
+              <Button
+                size="icon"
+                variant={textOpen ? "default" : "ghost"}
+                className="size-7 text-zinc-300"
+                onClick={() => setTextOpen((v) => !v)}
+                title="发送中文 / IME 文本"
+                type="button"
+              >
+                <Keyboard className="size-4" />
+              </Button>
+            </div>
           </div>
-        ) : null}
-
-        <div className="flex h-[calc(2.5rem+env(safe-area-inset-bottom))] shrink-0 items-center justify-between border-t border-white/10 bg-zinc-950 px-2 pb-[env(safe-area-inset-bottom)] text-zinc-300">
-          <div className="flex items-center gap-1">
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-7 text-zinc-300"
-              onClick={() => sendNavKey(4)}
-              title="返回"
-              type="button"
-            >
-              <ArrowLeft className="size-4" />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-7 text-zinc-300"
-              onClick={() => sendNavKey(3)}
-              title="主页"
-              type="button"
-            >
-              <Home className="size-4" />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-7 text-zinc-300"
-              onClick={() => sendNavKey(187)}
-              title="多任务"
-              type="button"
-            >
-              <Square className="size-3.5" />
-            </Button>
-          </div>
-          <div className="flex items-center gap-1">
-            <Button
-              size="icon"
-              variant={textOpen ? "default" : "ghost"}
-              className="size-7 text-zinc-300"
-              onClick={() => setTextOpen((v) => !v)}
-              title="发送中文 / IME 文本"
-              type="button"
-            >
-              <Keyboard className="size-4" />
-            </Button>
-            {screen.kind === "app" && <Button
-              size="icon"
-              variant="ghost"
-              className="size-7 text-zinc-300 aria-pressed:text-blue-400"
-              onClick={() => onDebugVideo(!debugVideo)}
-              title="显示编码、分辨率、延迟、速率和帧率"
-              aria-label="视频调试信息"
-              aria-pressed={debugVideo}
-              type="button"
-            >
-              <Gauge className="size-4" />
-            </Button>}
-          </div>
-        </div>
+        )}
       </div>
     </DesktopWindow>
   );

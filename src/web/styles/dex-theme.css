@@ -14,8 +14,8 @@
   background: #050708;
 }
 
-.desktop-shell .android-app-stream-window:not(.filled) {
-  --chrome-height: calc(42px + 48px + 2px + env(safe-area-inset-bottom));
+.desktop-shell .aspect-window:not(.filled) {
+  --chrome-height: calc(44px + var(--mirror-nav, 0px));
   --available-height: min(var(--window-height), var(--window-limit));
   --content-height: min(
     var(--available-height) - var(--chrome-height),
@@ -29,7 +29,7 @@
   resize: none;
 }
 
-.desktop-shell .android-app-stream-window.maximized:not(.filled) {
+.desktop-shell .aspect-window.maximized:not(.filled) {
   --available-height: var(--window-limit);
   --room-x: calc(100% - var(--fitted-width));
   --room-y: calc(var(--window-limit) - var(--content-height) - var(--chrome-height));
@@ -37,7 +37,33 @@
   top: clamp(var(--phone-statusbar-height), var(--fit-y, var(--phone-statusbar-height) + var(--room-y) / 2), var(--phone-statusbar-height) + var(--room-y)) !important;
 }
 
-.desktop-shell .android-app-stream-window {
+.hyperconnect-mirror {
+  --mirror-nav: calc(40px + env(safe-area-inset-bottom));
+}
+
+.app-window .window-titlebar {
+  gap: 4px;
+  padding-inline: 5px;
+}
+
+.app-window .window-title {
+  flex: 1;
+  gap: 6px;
+}
+
+.app-window-menu.choice-menu {
+  min-width: 204px;
+  max-height: min(560px, var(--radix-dropdown-menu-content-available-height));
+}
+
+@media (pointer: fine) {
+  .app-window-menu .choice-option {
+    min-height: 36px;
+    padding-block: 6px;
+  }
+}
+
+.desktop-shell :is(.android-app-stream-window, .hyperconnect-mirror) {
   container-type: inline-size;
 }
 
@@ -46,10 +72,14 @@
 }
 
 @container (width < 355px) {
-  .freeform .window-action {
+  :is(.app-window, .hyperconnect-mirror) .window-action {
     min-width: 0;
-    width: clamp(20px, 10cqw, 32px);
+    width: clamp(26px, 11cqw, 32px);
   }
+}
+
+@container (width < 235px) {
+  .app-window .window-title-icon { display: none; }
 }
 
 .android-app-stream-window .window-action:disabled {
@@ -76,44 +106,8 @@
 
 .app-stream-layout .mirror-display {
   --screen-side-gutter: 0px;
-  padding: 0 0 calc(48px + env(safe-area-inset-bottom));
-  background: #050708;
-}
-
-.app-stream-navigation {
-  position: absolute;
-  inset: auto 0 0;
-  z-index: 3;
-  height: calc(48px + env(safe-area-inset-bottom));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  container-type: inline-size;
-  gap: 4px;
-  padding: 0 max(10px, env(safe-area-inset-right)) env(safe-area-inset-bottom)
-    max(10px, env(safe-area-inset-left));
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.app-stream-navigation button {
-  /* Six buttons, five gaps; the keyboard menu takes 66px. */
-  width: min(44px, (100cqw - 86px) / 5);
   padding: 0;
-  min-height: 36px;
-  display: grid;
-  place-items: center;
-  border-radius: 8px;
-  background: transparent;
-  box-shadow: none;
-}
-
-.app-stream-navigation .keyboard-mode {
-  display: flex;
-  justify-content: center;
-  gap: 5px;
-  width: 66px;
-  font-size: 13px;
-  white-space: nowrap;
+  background: #050708;
 }
 
 .mobile-shell {
@@ -142,6 +136,7 @@
 
   .mobile-shell .desktop-window.file-manager-window,
   .mobile-shell .desktop-window.mirror-manager-window,
+  .mobile-shell .desktop-window.hyperconnect-mirror,
   .mobile-shell .desktop-window.android-app-stream-window {
     position: fixed;
     inset: 0 0 0 !important;
@@ -157,25 +152,12 @@
     translate: none;
   }
 
-  .mobile-shell .android-app-stream-window {
-    --title-height: calc(48px + env(safe-area-inset-top));
-    --nav-height: calc(48px + env(safe-area-inset-bottom));
-    --content-height: min(
-      var(--app-viewport-height, 100dvh) - var(--title-height) - var(--nav-height),
-      100vw / var(--content-aspect)
-    );
-    grid-template-rows: var(--title-height) calc(var(--content-height) + var(--nav-height));
-    align-content: center;
+  .mobile-shell .android-app-stream-window .window-body {
+    padding-bottom: env(safe-area-inset-bottom);
     background: var(--oh-bg-deep);
   }
-
-  .mobile-shell .app-stream-layout {
-    background: var(--oh-bg-deep);
-  }
-
-  .mobile-shell .app-stream-layout .mirror-display {
-    width: calc(var(--content-height) * var(--content-aspect));
-    margin-inline: auto;
+  .mobile-shell .app-window .window-titlebar {
+    padding-left: max(4px, env(safe-area-inset-left));
   }
 }
 
