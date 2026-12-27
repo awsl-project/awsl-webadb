@@ -2,7 +2,6 @@ import { appKey, appLabel, MAX_DESKTOP_APPS } from "../shared/apps";
 import { DevicePrompt } from "./components/DevicePrompt";
 import { LakeWallpaper } from "./components/LakeWallpaper";
 import { Icon } from "@/components/Icon";
-import { Button } from "@/components/ui/button";
 import { WindowMenuItem, WindowTextDialog } from "./components/AppWindowTools";
 import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@/components/ui/dropdown-menu";
 import {

@@ -127,23 +127,6 @@ export function HyperConnectScreenWindow({
 
   useEffect(() => {
     const video = videoRef.current;
-    const canvas = canvasRef.current;
-    if (resizable || !video || !canvas) return;
-    const update = () => {
-      const width = canvas.width || video.videoWidth;
-      const height = canvas.height || video.videoHeight;
-      if (width && height) setFrameAspect(width / height);
-    };
-    video.addEventListener("resize", update);
-    const observer = new MutationObserver(update);
-    observer.observe(canvas, { attributes: true, attributeFilter: ["width", "height"] });
-    return () => {
-      observer.disconnect();
-      video.removeEventListener("resize", update);
-    };
-  }, [resizable]);
-  useEffect(() => {
-    const video = videoRef.current;
     if (!video || !resizable || minimized) return;
     let timer = 0;
     let disposed = false;
@@ -205,6 +188,7 @@ export function HyperConnectScreenWindow({
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video || !canvas) return;
+    setFrameAspect(0);
     const ready = () => {
       setRtcState("connected");
       setRtcError("");
@@ -213,8 +197,13 @@ export function HyperConnectScreenWindow({
       setRtcState("error");
       setRtcError(message);
     };
+    const trackAspect = (width: number, height: number) => {
+      if (width && height) setFrameAspect(width / height);
+    };
     if (fallback) {
-      const stop = playHyperConnectVideo(mediaSocket(nodeId, screen.streamId), canvas, ready, error, requestKeyframe);
+      const stop = playHyperConnectVideo(
+        mediaSocket(nodeId, screen.streamId), canvas, ready, error, requestKeyframe, trackAspect,
+      );
       const unwatch = monitorHyperConnectVideo(video, canvas, undefined, requestKeyframe);
       return () => {
         unwatch();
@@ -234,6 +223,8 @@ export function HyperConnectScreenWindow({
       window.clearTimeout(timeout);
       ready();
     };
+    const resized = () => trackAspect(video.videoWidth, video.videoHeight);
+    video.addEventListener("resize", resized);
     video.addEventListener("playing", playing);
     const pc = new RTCPeerConnection({ iceServers: DEFAULT_ICE_SERVERS });
     const unwatch = monitorHyperConnectVideo(video, canvas, pc, requestKeyframe);
@@ -297,6 +288,7 @@ export function HyperConnectScreenWindow({
       disposed = true;
       unwatch();
       window.clearTimeout(timeout);
+      video.removeEventListener("resize", resized);
       video.removeEventListener("playing", playing);
       video.srcObject = null;
       pc.close();
@@ -372,8 +364,8 @@ export function HyperConnectScreenWindow({
       if (!video) return null;
       const rect = video.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
-      const vw = canvasRef.current?.width || video.videoWidth || screen.width || 1080;
-      const vh = canvasRef.current?.height || video.videoHeight || screen.height || 2400;
+      const vw = (fallback ? canvasRef.current?.width : video.videoWidth) || screen.width || 1080;
+      const vh = (fallback ? canvasRef.current?.height : video.videoHeight) || screen.height || 2400;
       // Account for object-contain letterboxing inside the video element box
       const scale = Math.min(rect.width / vw, rect.height / vh);
       const renderedW = vw * scale;
@@ -393,7 +385,7 @@ export function HyperConnectScreenWindow({
         y: Math.round(ry * vh),
       };
     },
-    [screen.height, screen.width],
+    [fallback, screen.height, screen.width],
   );
 
   const handlePointerDown = (event: PointerEvent<HTMLVideoElement>) => {

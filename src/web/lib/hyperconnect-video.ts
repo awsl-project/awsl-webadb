@@ -77,6 +77,7 @@ export function playHyperConnectVideo(
   onReady: () => void,
   onError: (message: string) => void,
   requestKeyframe: () => void,
+  onResize: (width: number, height: number) => void,
 ) {
   const context = canvas.getContext("2d");
   const stats = videoStats(canvas);
@@ -105,6 +106,7 @@ export function playHyperConnectVideo(
         if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
           canvas.width = frame.displayWidth;
           canvas.height = frame.displayHeight;
+          onResize(canvas.width, canvas.height);
         }
         context?.drawImage(frame, 0, 0);
         stats.frames++;

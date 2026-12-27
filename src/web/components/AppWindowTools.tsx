@@ -35,7 +35,7 @@ export function AppWindowMenu({ controls, children }: { controls: AppControls; c
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="window-action" aria-label="更多操作" title="更多操作">
+        <Button variant="ghost" size="icon" className="window-action size-8 max-[900px]:size-11" aria-label="更多操作" title="更多操作">
           <Ellipsis />
         </Button>
       </DropdownMenuTrigger>

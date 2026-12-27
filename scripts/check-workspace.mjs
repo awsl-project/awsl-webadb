@@ -322,9 +322,10 @@ export async function checkWorkspace(url) {
         });
         const title = page.locator(".maximized .window-titlebar");
         const before = await title.boundingBox();
-        await page.mouse.move(before.x + 48, before.y + 20);
+        const drag = await title.locator(".window-title").boundingBox();
+        await page.mouse.move(drag.x + 10, drag.y + 20);
         await page.mouse.down();
-        await page.mouse.move(before.x + 148, before.y + 70);
+        await page.mouse.move(drag.x + 110, drag.y + 70);
         await page.mouse.up();
         const after = await title.boundingBox();
         assert.equal(after.x, before.x + 100);
@@ -514,6 +515,14 @@ async function checkHyperConnect(browser, url) {
   assert(Math.abs(size.width / size.height - 1.5) < 0.01);
   const body = await win.locator(".window-body").boundingBox();
   assert.equal((await display.boundingBox()).height, body.height);
+  await page.setViewportSize({ width: 320, height: 590 });
+  await page.locator(".mobile-shell .app-window:visible").waitFor();
+  await win.getByRole("button", { name: "更多操作" }).click();
+  await page.getByRole("menuitem", { name: "输入文字" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "取消" }).click();
+  assert.equal(await win.locator(".window-titlebar").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await page.setViewportSize({ width: 1360, height: 850 });
+  await page.locator(".desktop-shell .app-window:visible").waitFor();
   await click("显示桌面");
   await click("打开设备连接");
   await click("澎湃互联");

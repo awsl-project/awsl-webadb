@@ -295,7 +295,7 @@ export function DesktopWindow({
         onPointerCancel={stopDragging}
       >
         {appControls && (
-          <Button variant="ghost" size="icon" className="window-action" aria-label="返回" title="返回" onClick={appControls.onBack}>
+          <Button variant="ghost" size="icon" className="window-action size-8 max-[900px]:size-11" aria-label="返回" title="返回" onClick={appControls.onBack}>
             <Icon name="arrow_back" />
           </Button>
         )}
