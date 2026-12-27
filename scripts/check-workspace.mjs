@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 
 export async function checkWorkspace(url) {
-  const browser = await chromium.launch(process.env.GITHUB_ACTIONS ? {} : { channel: "chrome" });
+  const browser = await chromium.launch({ channel: "chrome" });
   try {
     await checkHyperConnect(browser, url);
     for (const [width, height] of [[1360, 850], [390, 844], [320, 590], [812, 375]]) {
