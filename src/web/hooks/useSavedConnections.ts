@@ -21,11 +21,17 @@ export function useSavedConnections(nodes: NodeSummary[], refreshing = false) {
     const ids: string[] = JSON.parse(nodeKey);
     let cancelled = false;
     let pending = false;
+    let queued = false;
     setLoading(ids.length > 0);
     setSaved(previous => previous.filter(item => ids.includes(item.nodeId)));
     refresh.current = () => {
-      if (pending || !ids.length) return;
+      if (!ids.length || cancelled) return;
+      if (pending) {
+        queued = true;
+        return;
+      }
       pending = true;
+      queued = false;
       const requests = ids.flatMap(nodeId => {
         const update = (phones: boolean, items: SavedConnection[]) => {
           if (cancelled) return;
@@ -45,17 +51,18 @@ export function useSavedConnections(nodes: NodeSummary[], refreshing = false) {
         ];
       });
       void Promise.allSettled(requests).then(() => {
+        if (cancelled) return;
         pending = false;
-        if (!cancelled) setLoading(false);
+        setLoading(false);
+        if (queued) refresh.current();
       });
     };
-    refresh.current();
     return () => { cancelled = true; };
   }, [nodeKey]);
 
   useEffect(() => {
     if (!refreshing) refresh.current();
-  }, [refreshing]);
+  }, [nodeKey, refreshing]);
 
   return { saved: saved.filter(item => active.includes(item.nodeId)), loading };
 }
