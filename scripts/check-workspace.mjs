@@ -408,7 +408,7 @@ async function checkHyperConnect(browser, url) {
   let connected = false;
   let adbOffline = false;
   let adbSelected = false;
-  let failApp = true;
+  let firstAppRequest;
   let busyMirrorReplies = 0;
   const adbApp = { packageName: "org.example.adb", name: "ADB 应用", userId: 0, system: false, metadataReady: true };
   const screens = [];
@@ -449,8 +449,8 @@ async function checkHyperConnect(browser, url) {
         busyMirrorReplies--;
         return route.fulfill({ status: 400, json: { message: "this app or desktop mirror is already open; close the existing window first" } });
       }
-      if (request.kind === "app" && failApp) {
-        failApp = false;
+      if (request.kind === "app" && !firstAppRequest) {
+        firstAppRequest = request;
         return route.fulfill({ status: 504, json: { message: "timed out waiting for phone to create app screen" } });
       }
       screens.push(request);
@@ -539,6 +539,9 @@ async function checkHyperConnect(browser, url) {
   await search.fill("");
   await list.getByRole("button", { name: "打开地图" }).click();
   await click("重试投屏");
+  assert.equal(firstAppRequest.width, 720);
+  assert(Math.abs(firstAppRequest.height / firstAppRequest.width - 16 / 9) < 0.01);
+  assert.equal(firstAppRequest.density, 274);
   await win.waitFor();
   assert.equal(await win.locator(".window-title").innerText(), "地图");
   await win.getByRole("button", { name: "更多操作" }).click();
@@ -556,6 +559,27 @@ async function checkHyperConnect(browser, url) {
   const body = await win.locator(".window-body").boundingBox();
   assert(Math.abs(size.density - 160 * size.width / body.width) <= 1);
   assert.equal((await display.boundingBox()).height, body.height);
+  const changeScale = async label => {
+    const resized = page.waitForRequest(req => req.url().endsWith("/app/resize"));
+    await win.getByRole("button", { name: "更多操作" }).click();
+    await page.getByRole("menuitem", { name: label, exact: true }).click();
+    return (await resized).postDataJSON();
+  };
+  await page.route("**/screens/app/resize", route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  const compact = await changeScale("紧凑显示");
+  const retrySize = page.waitForRequest(req => req.url().endsWith("/app/resize"));
+  await click("重试调整窗口尺寸");
+  const retried = (await retrySize).postDataJSON();
+  assert(size.sequence < compact.sequence && compact.sequence < retried.sequence);
+  assert.deepEqual(retried, { ...compact, sequence: retried.sequence });
+  await page.getByRole("button", { name: "重试调整窗口尺寸" }).waitFor({ state: "hidden" });
+  assert(Math.abs(compact.width / size.width - 1.5) < 0.01);
+  assert(Math.abs(compact.height / size.height - 1.5) < 0.01);
+  assert.equal(compact.density, size.density);
+  assert.deepEqual(await win.locator(".window-body").boundingBox(), body);
+  const restored = await changeScale("恢复标准显示");
+  assert(restored.sequence > retried.sequence);
+  assert.deepEqual(restored, { ...size, sequence: restored.sequence });
   await click("等比最大化地图");
   const fitted = await display.boundingBox();
   assert(Math.abs(fitted.width / fitted.height - 1.5) < 0.01);
@@ -580,7 +604,7 @@ async function checkHyperConnect(browser, url) {
   await click("最近应用");
   await click("地图");
   await win.waitFor();
-  assert.deepEqual(screens, [{ kind: "desktop" }, { kind: "app", packageName: app.packageName, density: 320 }]);
+  assert.deepEqual(screens, [{ kind: "desktop" }, { kind: "app", packageName: app.packageName }]);
   const closed = page.waitForRequest(req => req.method() === "DELETE" && req.url().endsWith("/screens/app"));
   await win.getByRole("button", { name: /关闭地图/ }).click();
   await closed;

@@ -260,6 +260,7 @@ pub enum BridgeEvent {
 pub struct OpenScreen {
     pub info: RwLock<ScreenDto>,
     pub screen: Screen,
+    resize_sequence: Mutex<u64>,
     pub wfd: Arc<Mutex<WfdStream>>,
 }
 
@@ -940,6 +941,7 @@ impl BridgeState {
         let dto = config_to_dto(&stream_id, device_id, &resolved_kind, pkg.clone(), &cfg);
         let open = Arc::new(OpenScreen {
             info: RwLock::new(dto.clone()),
+            resize_sequence: Mutex::new(0),
             screen,
             wfd: wfd.clone(),
         });
@@ -1051,11 +1053,20 @@ impl BridgeState {
         width: u32,
         height: u32,
         density: Option<u32>,
+        sequence: Option<u64>,
     ) -> Result<()> {
         let open = self
             .get_screen(stream_id)
             .await
             .ok_or_else(|| anyhow!("screen not found: {stream_id}"))?;
+        // Keep the lock through the send. A timed-out browser request can still arrive late.
+        let mut latest = open.resize_sequence.lock().await;
+        if let Some(sequence) = sequence {
+            if sequence <= *latest {
+                return Ok(());
+            }
+            *latest = sequence;
+        }
         let w = (width.clamp(320, 4096)) & !1;
         let h = (height.clamp(320, 4096)) & !1;
         match density {

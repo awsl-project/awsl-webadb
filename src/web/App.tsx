@@ -347,7 +347,7 @@ export default function App() {
       : null;
 
   const adbApps = useApps(adbTransportId, devicesHook.withDevice, showMessage, selectedNodeId);
-  const hyperConnectWindows = useHyperConnectWindows(selectedNodeId, hyperConnectDevice, nextZIndex, showMessage);
+  const hyperConnectWindows = useHyperConnectWindows(selectedNodeId, hyperConnectDevice, isMobileLayout, nextZIndex, showMessage);
   const hyperConnectApps = useHyperConnectApps(
     selectedNodeId, hyperConnectDevice, desktopPackages, hyperConnectWindows.activeId, launcherOpen,
   );

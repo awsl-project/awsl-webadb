@@ -13,10 +13,10 @@ import { MirrorNavigation } from "./MirrorView";
 import { VideoStatsOverlay } from "./VideoStatsOverlay";
 import { Button } from "@/components/ui/button";
 import { WindowMenuItem, WindowTextDialog } from "./AppWindowTools";
-import { fittedWindowSize, windowBorder, windowChrome } from "../lib/window-frame";
+import { windowBorder, windowChrome } from "../lib/window-frame";
 import { DesktopWindow, type DesktopWindowState } from "./DesktopWindow";
 import { createHyperConnectClient } from "../lib/hyperconnect";
-import { displaySize } from "../hooks/useHyperConnectWindows";
+import { displaySize, initialSize } from "../lib/hyperconnect-display";
 import { ANDROID_KEYS } from "../lib/android-input";
 import { DEFAULT_ICE_SERVERS } from "../../shared/mesh/protocol";
 import { mediaSocket, monitorHyperConnectVideo, playHyperConnectVideo } from "../lib/hyperconnect-video";
@@ -58,15 +58,6 @@ function modifierMeta(event: KeyboardEvent): number {
   return meta;
 }
 
-function initialSize(resizable: boolean, sourceAspect: number) {
-  const aspect = !resizable ? sourceAspect : sourceAspect > 1 ? 3 / 2 : Math.max(9 / 16, sourceAspect);
-  return fittedWindowSize(
-    Math.min(window.innerWidth, 1060),
-    Math.max(260, Math.min(720 + windowChrome, window.innerHeight - 116)),
-    aspect,
-  );
-}
-
 export function HyperConnectScreenWindow({
   nodeId,
   screen, name, iconUrl, mobile, minimized, onMinimize,
@@ -88,6 +79,10 @@ export function HyperConnectScreenWindow({
     void client.requestKeyframe(screen.deviceId, screen.streamId).catch(() => {});
   }, [client, screen.deviceId, screen.streamId]);
   const lastMoveRef = useRef(0);
+  const [compact, setCompact] = useState(false);
+  const resizeQueue = useRef(Promise.resolve());
+  const resizeSequence = useRef(0);
+  const [resizeAttempt, setResizeAttempt] = useState(0);
   const [resizeError, setResizeError] = useState("");
   const [rtcState, setRtcState] = useState<"connecting" | "connected" | "error">(
     "connecting",
@@ -130,22 +125,32 @@ export function HyperConnectScreenWindow({
     if (!video || !resizable || minimized) return;
     let timer = 0;
     let disposed = false;
-    let previous = "";
+    let target = "";
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
-      window.clearTimeout(timer);
-      if (!width || !height) return;
-      const size = displaySize(width, height);
+      if (!width || !height) {
+        window.clearTimeout(timer);
+        target = "";
+        return;
+      }
+      const size = displaySize(width, height, compact);
       const key = `${size.width}x${size.height}@${size.density}`;
-      if (previous === key) return;
-      timer = window.setTimeout(async () => {
-        previous = key;
-        try {
-          await client.resizeScreen(screen.deviceId, screen.streamId, size);
-          if (!disposed) setResizeError("");
-        } catch {
-          if (!disposed) setResizeError("手机未能调整窗口尺寸，已保留原画面");
-        }
+      if (target === key) return;
+      target = key;
+      const sequence = ++resizeSequence.current;
+      window.clearTimeout(timer);
+      setResizeError("");
+      timer = window.setTimeout(() => {
+        resizeQueue.current = resizeQueue.current.then(async () => {
+          const current = () => !disposed && target === key && resizeSequence.current === sequence;
+          if (!current()) return;
+          try {
+            await client.resizeScreen(screen.deviceId, screen.streamId, { ...size, sequence });
+            if (current()) setResizeError("");
+          } catch {
+            if (current()) setResizeError("窗口尺寸调整失败");
+          }
+        });
       }, 250);
     });
     observer.observe(video);
@@ -154,7 +159,7 @@ export function HyperConnectScreenWindow({
       window.clearTimeout(timer);
       observer.disconnect();
     };
-  }, [client, minimized, resizable, screen.deviceId, screen.streamId]);
+  }, [client, compact, minimized, resizable, resizeAttempt, screen.deviceId, screen.streamId]);
 
   const playbackFailed = rtcState === "error";
 
@@ -588,6 +593,11 @@ export function HyperConnectScreenWindow({
         debugVideo,
         onDebugVideo,
         tools: isApp && <>
+          {resizable && (
+            <WindowMenuItem icon="high_quality" onSelect={() => setCompact(value => !value)}>
+              {compact ? "恢复标准显示" : "紧凑显示"}
+            </WindowMenuItem>
+          )}
           <WindowMenuItem icon="home" onSelect={() => sendNavKey(3)}>主页</WindowMenuItem>
           <WindowMenuItem icon="crop_square" onSelect={() => sendNavKey(187)}>多任务</WindowMenuItem>
         </>,
@@ -651,6 +661,10 @@ export function HyperConnectScreenWindow({
           {dropNotice || resizeError ? (
             <div className="pointer-events-none absolute bottom-3 rounded bg-black/80 px-2.5 py-1 text-xs text-white">
               {dropNotice || resizeError}
+              {!dropNotice && resizeError && (
+                <button type="button" className="pointer-events-auto ml-2 underline" aria-label="重试调整窗口尺寸"
+                  onClick={() => setResizeAttempt(value => value + 1)}>重试</button>
+              )}
             </div>
           ) : null}
           {rtcState !== "connected" ? (

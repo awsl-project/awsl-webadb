@@ -110,7 +110,7 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
     resizeScreen: (
       deviceId: string,
       streamId: string,
-      size: { width: number; height: number; density: number },
+      size: { width: number; height: number; density: number; sequence: number },
     ) =>
       hyperConnectRequest<{ ok: boolean }>(
         nodeId,
@@ -118,6 +118,7 @@ export function createHyperConnectClient(nodeId = LOCAL_NODE_ID) {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(10_000),
           body: JSON.stringify(size),
         },
       ),
