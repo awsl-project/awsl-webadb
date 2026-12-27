@@ -82,7 +82,7 @@ public final class PhoneBridge implements AutoCloseable {
         this.phone = platform.context.getSystemService(TelephonyManager.class);
         this.telecom = platform.context.getSystemService(TelecomManager.class);
         this.subscriptionManager = platform.context.getSystemService(SubscriptionManager.class);
-        signals.coarse(phone != null ? phone.getCallState() : 0, "");
+        signals.coarse(currentCallState(), "");
         call = callSnapshot();
         try {
             lastSms = highestSms();
@@ -95,24 +95,40 @@ public final class PhoneBridge implements AutoCloseable {
         } catch (Throwable ignored) {}
         if (phone != null) {
             try {
-                @SuppressWarnings("deprecation")
-                PhoneStateListener listener = new PhoneStateListener() {
-                    @Override public void onCallStateChanged(int value, String number) {
-                        synchronized (signals) {
-                            signals.coarse(value, number);
-                            call = callSnapshot();
-                        }
-                        callChanged(true);
-                    }
-                };
-                @SuppressWarnings("deprecation")
-                int events = PhoneStateListener.LISTEN_CALL_STATE;
-                phone.listen(listener, events);
+                listenForCalls();
             } catch (Throwable ignored) {}
         }
         syncPreciseListeners();
         worker.scheduleWithFixedDelay(this::pollSms, 2, 2, TimeUnit.SECONDS);
         worker.scheduleWithFixedDelay(this::emitAudioDiagnostics, 1, 1, TimeUnit.SECONDS);
+    }
+
+    @SuppressWarnings("deprecation") // Keep the existing device-wide state across all subscriptions.
+    private int currentCallState() {
+        return phone == null ? TelephonyManager.CALL_STATE_IDLE : phone.getCallState();
+    }
+
+    @SuppressWarnings("deprecation") // TelephonyCallback omits the incoming number.
+    private void listenForCalls() {
+        phone.listen(new PhoneStateListener() {
+            @Override public void onCallStateChanged(int value, String number) {
+                synchronized (signals) {
+                    signals.coarse(value, number);
+                    call = callSnapshot();
+                }
+                callChanged(true);
+            }
+        }, PhoneStateListener.LISTEN_CALL_STATE);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean registered(NetworkRegistrationInfo info) {
+        return Build.VERSION.SDK_INT >= 34 ? info.isNetworkRegistered() : info.isRegistered();
+    }
+
+    @SuppressWarnings("deprecation") // The shell bridge is not an InCallService.
+    private void acceptRingingCall() {
+        telecom.acceptRingingCall();
     }
 
     private static JSONObject json(Object... pairs) {
@@ -545,10 +561,11 @@ public final class PhoneBridge implements AutoCloseable {
                         boolean foundIwlan = false;
                         int wwanTech = TelephonyManager.NETWORK_TYPE_UNKNOWN;
                         for (NetworkRegistrationInfo nri : ss.getNetworkRegistrationInfoList()) {
-                            if (nri.getTransportType() == AccessNetworkConstants.TRANSPORT_TYPE_WLAN && nri.isRegistered()) {
+                            if (!registered(nri)) continue;
+                            if (nri.getTransportType() == AccessNetworkConstants.TRANSPORT_TYPE_WLAN) {
                                 foundIwlan = true;
                             }
-                            if (nri.getTransportType() == AccessNetworkConstants.TRANSPORT_TYPE_WWAN && nri.isRegistered()
+                            if (nri.getTransportType() == AccessNetworkConstants.TRANSPORT_TYPE_WWAN
                                 && nri.getAccessNetworkTechnology() > 0) {
                                 wwanTech = nri.getAccessNetworkTechnology();
                             }
@@ -649,7 +666,7 @@ public final class PhoneBridge implements AutoCloseable {
         if (op.equals("status")) {
             syncPreciseListeners();
             if (phone != null) {
-                int current = phone.getCallState();
+                int current = currentCallState();
                 if (current != signals.coarse) {
                     synchronized (signals) {
                         signals.coarse(current, "");
@@ -836,7 +853,7 @@ public final class PhoneBridge implements AutoCloseable {
             if (!canAcceptCall(state, currentCallId, expectedCallId)) {
                 throw new IllegalStateException("来电标识缺失或已变更，已取消接听");
             }
-            telecom.acceptRingingCall();
+            acceptRingingCall();
             return json("accepted", true);
         }
 

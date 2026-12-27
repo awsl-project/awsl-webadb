@@ -217,14 +217,16 @@ public final class CameraServer implements AutoCloseable {
         try {
             // A nonzero top inset keeps apps from using the physical phone's status-bar height.
             android.view.DisplayCutout cutout = new android.view.DisplayCutout(
-                    new android.graphics.Rect(0, 1, 0, 0),
-                    java.util.List.of(new android.graphics.Rect(width / 2 - 1, 0, width / 2 + 1, 1)));
+                    android.graphics.Insets.of(0, 1, 0, 0), null,
+                    new android.graphics.Rect(width / 2 - 1, 0, width / 2 + 1, 1), null, null);
             android.hardware.display.VirtualDisplayConfig config = new android.hardware.display.VirtualDisplayConfig.Builder(
                     "WebADB", width, height, 320).setSurface(surface).setFlags(flags).setDisplayCutout(cutout)
                     .setRequestedRefreshRate(panelRefreshRate()).build();
             return device.createVirtualDisplay(config, Runnable::run, null);
         } catch (NoSuchMethodError unsupported) {
-            return device.createVirtualDisplay(width, height, 320, surface, flags, Runnable::run, null);
+            @SuppressWarnings("deprecation")
+            VirtualDisplay legacy = device.createVirtualDisplay(width, height, 320, surface, flags, Runnable::run, null);
+            return legacy;
         }
     }
 

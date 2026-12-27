@@ -407,7 +407,7 @@ describe("browser microphone shared mode handshake", () => {
       });
       globalThis.AudioContext = MockAudioContext as unknown as typeof AudioContext;
       globalThis.AudioWorkletNode = MockWorkletNode as unknown as typeof AudioWorkletNode;
-      globalThis.WebSocket = FakeClientWebSocket as unknown as typeof WebSocket;
+      globalThis.WebSocket = FakeClientWebSocket as unknown as typeof globalThis.WebSocket;
       globalThis.window = { AudioWorkletNode: MockWorkletNode } as unknown as Window &
         typeof globalThis;
       globalThis.location = new URL("https://adb.example/") as unknown as Location;

@@ -81,6 +81,11 @@ final class PhonePlatform {
         }
     }
 
+    @SuppressWarnings("deprecation") // app_process has no framework-created main looper.
+    private static void prepareShellLooper() {
+        if (Looper.getMainLooper() == null) Looper.prepareMainLooper();
+    }
+
     private static Context createShellContext() throws Exception {
         initSharedMemory();
         try {
@@ -88,7 +93,7 @@ final class PhonePlatform {
                 TelephonyFrameworkInitializer.setTelephonyServiceManager(new TelephonyServiceManager());
             }
         } catch (LinkageError | SecurityException ignored) {}
-        if (Looper.getMainLooper() == null) Looper.prepareMainLooper();
+        prepareShellLooper();
         Class<?> threadClass = Class.forName("android.app.ActivityThread");
         Object thread = threadClass.getMethod("systemMain").invoke(null);
         Context system = (Context) threadClass.getMethod("getSystemContext").invoke(thread);

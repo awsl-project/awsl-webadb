@@ -242,7 +242,11 @@ export class AdbServerWebSocketConnector
           socket.close(4013, "send queue overflow");
           throw new Error("ADB bridge send queue overflow");
         }
-        socket.send(chunk);
+        socket.send(
+          chunk.buffer instanceof ArrayBuffer
+            ? new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+            : new Uint8Array(chunk),
+        );
         if (socket.bufferedAmount <= SOCKET_BACKPRESSURE_BYTES) {
           return;
         }
