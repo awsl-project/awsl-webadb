@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, EllipsisVertical, LoaderCircle, Pencil, Pin, PinOff, RefreshCw, X } from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
-import { internalApps, launcherKey, launcherLabel, launcherName, launcherDetail, LauncherIcon, type LauncherApp } from "./Launcher";
+import { type WorkspacePlugins, launcherKey, launcherLabel, launcherName, launcherDetail, LauncherIcon, type LauncherApp } from "./Launcher";
 import { useListPage, type ListMemory } from "../hooks/useListPage";
 import type { InstalledApp } from "../types";
 import { Button } from "./ui/button";
@@ -20,7 +20,8 @@ const categories = [
 const names = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
 
 interface AppsViewProps {
-  hyperConnect?: { recentCount: number; canLaunch: boolean };
+  plugins: WorkspacePlugins;
+  recentCount: number;
   apps: InstalledApp[];
   error: string;
   pending: string;
@@ -39,7 +40,7 @@ interface AppsViewProps {
 }
 
 export function AppsView({
-  hyperConnect, apps,
+  plugins, recentCount, apps,
   error,
   pending,
   hasDevice,
@@ -64,14 +65,16 @@ export function AppsView({
     if (memory) Object.assign(memory, { query, filter });
   }, [memory, query, filter]);
 
-  const showRecent = hyperConnect?.canLaunch && filter === "all" && !query.trim();
+  const { apps: internalApps, capabilities } = plugins;
+  const canLaunchByPackage = !capabilities.allApps && capabilities.appWindows;
+  const showRecent = capabilities.recentApps && capabilities.appWindows && filter === "all" && !query.trim();
   const sorted = useMemo(() => {
     if (showRecent) return [...apps, ...internalApps];
     const list: LauncherApp[] = hasDevice ? [...internalApps, ...apps] : [...internalApps];
     if (!order) return list.sort((a, b) => names.compare(launcherName(a), launcherName(b)));
     const position = (app: LauncherApp) => order.get(launcherKey(app)) ?? order.size;
     return list.sort((a, b) => position(a) - position(b));
-  }, [apps, hasDevice, order, showRecent]);
+  }, [apps, hasDevice, order, showRecent, internalApps]);
 
   const visible = useMemo(() => {
     const search = query.trim().toLocaleLowerCase();
@@ -84,7 +87,7 @@ export function AppsView({
     });
     if (!search) return matches;
     const pkg = query.trim();
-    if (hyperConnect?.canLaunch && filter === "all" && PACKAGE_PATTERN.test(pkg)) {
+    if (canLaunchByPackage && filter === "all" && PACKAGE_PATTERN.test(pkg)) {
       const exact = matches.findIndex(app => !("tool" in app) && app.packageName === pkg);
       const target = exact < 0 ? phoneApp(pkg, "按包名打开") : matches.splice(exact, 1)[0];
       return [target, ...matches];
@@ -94,7 +97,7 @@ export function AppsView({
       return name === search ? 0 : name.startsWith(search) ? 1 : name.includes(search) ? 2 : 3;
     };
     return matches.sort((a, b) => rank(a) - rank(b));
-  }, [sorted, query, filter, desktopPackages, hyperConnect?.canLaunch]);
+  }, [sorted, query, filter, desktopPackages, canLaunchByPackage]);
 
   const { root, more, limit, loadMore } = useListPage(memory, filter + query, visible.length, !hasDevice || apps.length > 0);
   const idleTimer = useRef(0);
@@ -191,7 +194,7 @@ export function AppsView({
               root.current?.querySelector<HTMLButtonElement>(".drawer-launch")?.focus();
             }
           }}
-          placeholder={hyperConnect?.canLaunch ? "搜索应用或输入完整包名" : "搜索应用"}
+          placeholder={canLaunchByPackage ? "搜索应用或输入完整包名" : "搜索应用"}
           aria-label="搜索应用或包名"
         />
         {query && (
@@ -211,7 +214,7 @@ export function AppsView({
             </DropdownMenu.Trigger>
             <DropdownMenuContent align="end" collisionPadding={10}>
               <DropdownMenu.RadioGroup aria-label="应用分类" value={filter} onValueChange={setFilter}>
-                {categories.filter(([value]) => !hyperConnect || (value !== "user" && value !== "system")).map(([value, label]) => (
+                {categories.filter(([value]) => capabilities.allApps || (value !== "user" && value !== "system")).map(([value, label]) => (
                   <DropdownMenuRadioItem key={value} value={value}>{label}</DropdownMenuRadioItem>
                 ))}
               </DropdownMenu.RadioGroup>
@@ -219,10 +222,10 @@ export function AppsView({
               <DropdownMenu.Item className="choice-option" onSelect={() => setEditing(true)}>
                 <Pencil size={17} />整理桌面
               </DropdownMenu.Item>
-              <DropdownMenu.Item className="choice-option data-disabled:opacity-50"
+              {(capabilities.allApps || (capabilities.appWindows && capabilities.recentApps)) && <DropdownMenu.Item className="choice-option data-disabled:opacity-50"
                 disabled={!hasDevice || Boolean(pending)} onSelect={() => { setOrder(undefined); onRefresh(); }}>
                 <RefreshCw size={17} />刷新应用列表
-              </DropdownMenu.Item>
+              </DropdownMenu.Item>}
             </DropdownMenuContent>
           </DropdownMenu.Root>
         )}
@@ -238,9 +241,6 @@ export function AppsView({
         </div>
       )}
       <div ref={root} className="drawer-scroll" onPointerDownCapture={keepOrder} onScroll={keepOrder} onWheel={keepOrder} onFocus={keepOrder}>
-        {hyperConnect && !hyperConnect.canLaunch && (
-          <p className="mb-3 text-xs text-muted-foreground">当前设备不支持独立应用窗口</p>
-        )}
         {error && (
           <div role="alert" className="mb-2 flex items-center gap-2 text-sm text-destructive">
             <span className="flex-1">{error}</span>
@@ -251,16 +251,16 @@ export function AppsView({
           <>
             <section aria-label="最近应用">
               <h3 className="mx-2 mb-1 text-sm font-medium">最近应用</h3>
-              {hyperConnect.recentCount > 0
-                ? renderGrid(visible.slice(0, hyperConnect.recentCount))
+              {recentCount > 0
+                ? renderGrid(visible.slice(0, recentCount))
                 : !pending && !error && (
                   <p className="mx-2 py-2 text-sm text-muted-foreground">在手机或镜像里打开应用后，会在这里显示。</p>
                 )}
             </section>
             <h3 className="mx-2 mt-4 mb-1 text-sm font-medium">
-              {apps.length > hyperConnect.recentCount ? "其他收藏和 WebADB 工具" : "WebADB 工具"}
+              {apps.length > recentCount ? "其他收藏和 WebADB 工具" : "WebADB 工具"}
             </h3>
-            {renderGrid(visible.slice(hyperConnect.recentCount, limit))}
+            {renderGrid(visible.slice(recentCount, limit))}
           </>
         ) : renderGrid(visible.slice(0, limit))}
         {visible.length > limit && <Button ref={more} variant="ghost" className="w-full" onClick={loadMore}>显示更多应用</Button>}

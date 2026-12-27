@@ -34,7 +34,7 @@ import { useDeviceControls } from "./hooks/useDeviceControls";
 import { useAppWindows } from "./hooks/useAppWindows";
 
 import { WorkspacePanel } from "./components/WorkspacePanel";
-import { internalApps, launcherKey, type LauncherApp, type Panel, type WorkspaceTool } from "./components/Launcher";
+import { internalApps, tools, workspacePlugins, launcherKey, type LauncherApp, type Panel, type WorkspaceTool } from "./components/Launcher";
 import type { ListMemory } from "./hooks/useListPage";
 import { useConfirmation } from "./components/ui/confirmation";
 import { Loading } from "./components/ui/loading";
@@ -62,16 +62,13 @@ import { createHyperConnectClient } from "./lib/hyperconnect";
 import { PhoneStatusBar } from "./components/PhoneStatusBar";
 import { PhoneDock } from "./components/PhoneDock";
 
-import { FilesView } from "./components/FilesView";
-import { ControlsView } from "./components/ControlsView";
 import { AppsView } from "./components/AppsView";
 import { ConnectView } from "./components/ConnectView";
 import type { HyperConnectPanelProps } from "./components/HyperConnectPanel";
 import { HyperConnectScreenWindow } from "./components/HyperConnectScreenWindow";
 import { useHyperConnectApps } from "./hooks/useHyperConnectApps";
 import { useHyperConnectWindows, type ScreenRequest } from "./hooks/useHyperConnectWindows";
-import { FileCameraPanel, type CameraPreferences } from "./components/FileCameraPanel";
-import { PhoneLinkPanel } from "./components/PhoneLinkPanel";
+import type { CameraPreferences } from "./components/FileCameraPanel";
 
 const AppInspector = lazy(() =>
   import("./components/AppInspector").then((module) => ({
@@ -83,12 +80,6 @@ interface DeviceSession {
   drawer: ListMemory;
   files: ListMemory;
   camera: CameraPreferences;
-}
-
-function shortcutPositions(keys: string[]) {
-  return keys.flatMap((key, position) =>
-    internalApps.some(app => app.key === key) ? [{ key, position }] : [],
-  );
 }
 
 const DESKTOP_APPS_STORAGE = "webadb.desktop-apps.v2";
@@ -321,11 +312,13 @@ export default function App() {
   const selectedNodeId = devicesHook.selectedNodeId;
   const hyperConnectDevice = devicesHook.selectedDevice?.hyperConnect;
   const isHyperConnectSelected = Boolean(hyperConnectDevice);
+  const plugins = useMemo(() => workspacePlugins(hyperConnectDevice), [hyperConnectDevice]);
   const adbTransportId = isHyperConnectSelected
     ? ""
     : devicesHook.selectedTransportId;
   const selectedNodeRelayed = isMeshNodeRelayed(selectedNodeId);
-  const connectionError = devicesHook.connectionError;
+  const connectionError = isHyperConnectSelected && devicesHook.connectionError?.kind === "network"
+    ? null : devicesHook.connectionError;
   const [connectionNoticeDismissed, setConnectionNoticeDismissed] = useState(false);
   useEffect(() => setConnectionNoticeDismissed(false), [connectionError?.kind]);
   const filesVisible = fileWindow.open && !fileWindow.minimized;
@@ -373,9 +366,9 @@ export default function App() {
     setMirrorWindow(prev => prev.open ? { ...prev, open: false, minimized: false } : prev);
   }, [deviceKey, isHyperConnectSelected]);
   useEffect(() => {
-    if (!isHyperConnectSelected) return;
-    setFileWindow(prev => prev.open ? { ...prev, open: false } : prev);
-  }, [isHyperConnectSelected]);
+    if (!plugins.supports("files")) setFileWindow(prev => prev.open ? { ...prev, open: false } : prev);
+    if (panels.some(id => !plugins.supports(id))) setPanels(current => current.filter(plugins.supports));
+  }, [plugins, panels]);
   useEffect(() => {
     if (!requestedScreen) return;
     setRequestedScreen(undefined);
@@ -501,14 +494,12 @@ export default function App() {
 
   const openTool = useCallback(
     (id: WorkspaceTool, toggle = false) => {
+      if (!plugins.supports(id)) return;
       setAddingApps(false);
       if (isHyperConnectSelected && id === "mirror") {
         setPanels([]);
         void hyperConnectWindows.open({ kind: "desktop" });
         return;
-      }
-      if (isHyperConnectSelected && (id === "files" || id === "camera" || id === "phone" || id === "controls")) {
-        return showMessage("此功能需要 ADB 连接，请在设备连接中选择 ADB 设备");
       }
       if (id !== "files" && id !== "mirror") {
         setPanels(current => {
@@ -523,7 +514,7 @@ export default function App() {
       const zIndex = nextZIndex();
       setWindow(current => ({ ...current, open: true, minimized: false, zIndex }));
     },
-    [nextZIndex, isHyperConnectSelected, hyperConnectWindows.open, showMessage],
+    [nextZIndex, isHyperConnectSelected, hyperConnectWindows.open, plugins],
   );
 
   const focusWindow = useCallback((id: PanelView) => openTool(id), [openTool]);
@@ -714,8 +705,18 @@ export default function App() {
       const app = internalApps.find(item => item.key === key);
       if (app) items.splice(position, 0, app);
     }
-    return items;
-  }, [desktopApps, desktopPreferences.shortcuts]);
+    return items.filter(app => !("tool" in app) || plugins.supports(app.tool));
+  }, [desktopApps, desktopPreferences.shortcuts, plugins]);
+
+  const shortcutPositions = useCallback((keys: string[]) => {
+    const ordered = [...keys];
+    for (const { key, position } of desktopPreferences.shortcuts) {
+      if (!plugins.apps.some(app => app.key === key)) ordered.splice(position, 0, key);
+    }
+    return ordered.flatMap((key, position) =>
+      internalApps.some(app => app.key === key) ? [{ key, position }] : [],
+    );
+  }, [desktopPreferences.shortcuts, plugins]);
 
   const handleToggleDesktop = useCallback(
     async (packageName: string) => {
@@ -748,7 +749,7 @@ export default function App() {
         setDesktopPreferences(current => ({ ...current, shortcuts: shortcutPositions(without) }));
       }
     },
-    [apps.apps, homeApps, defaultDesktopApps, desktopPackages, persistDesktopPackages, showMessage],
+    [apps.apps, homeApps, defaultDesktopApps, desktopPackages, persistDesktopPackages, showMessage, shortcutPositions],
   );
 
   const handleReorderDesktop = useCallback(
@@ -772,19 +773,19 @@ export default function App() {
       }
       setDesktopPreferences(current => ({ ...current, shortcuts }));
     },
-    [defaultDesktopApps, desktopPackages, persistDesktopPackages],
+    [defaultDesktopApps, desktopPackages, persistDesktopPackages, shortcutPositions],
   );
 
   const pinnedApps = useMemo(() => new Set([
     ...currentDesktopPackages, ...desktopPreferences.shortcuts.map(pin => pin.key),
   ]), [currentDesktopPackages, desktopPreferences.shortcuts]);
-  const searchableApps = useMemo(() => [...internalApps, ...apps.apps], [apps.apps]);
+  const searchableApps = useMemo(() => [...plugins.apps, ...apps.apps], [plugins, apps.apps]);
 
-  const openTools = useMemo(() => internalApps.filter(({ tool }) =>
+  const openTools = useMemo(() => plugins.apps.filter(({ tool }) =>
     (tool === "mirror" && mirrorWindow.open) ||
     (tool === "files" && fileWindow.open) ||
     (tool === "camera" && appWindows.camera?.enabled),
-  ), [mirrorWindow.open, fileWindow.open, appWindows.camera?.enabled]);
+  ), [plugins, mirrorWindow.open, fileWindow.open, appWindows.camera?.enabled]);
   const runningPackages = useMemo(() => new Set([
     ...appWindows.runningPackages, ...openTools.map(app => app.key),
     ...hyperConnectWindows.windows.map(win => launcherKey(win.app)),
@@ -794,10 +795,8 @@ export default function App() {
     apps: (
       <AppsView
         key={desktopDeviceId}
-        hyperConnect={hyperConnectDevice ? {
-          recentCount: hyperConnectApps.recentCount,
-          canLaunch: hyperConnectDevice.capabilities?.appWindows !== false,
-        } : undefined}
+        plugins={plugins}
+        recentCount={hyperConnectApps.recentCount}
         memory={session.drawer}
         startEditing={addingApps}
         onDismiss={() => setPanels([])}
@@ -817,7 +816,7 @@ export default function App() {
     ),
     mirror: mirrorContent,
     files: (
-      <FilesView
+      <tools.files.View
         key={deviceKey}
         memory={session.files}
         selectedDevice={devicesHook.selectedDevice}
@@ -879,7 +878,7 @@ export default function App() {
         }}
         onReconnect={reconnectSaved}
         onManage={devicesHook.manageConnection}
-        connectionError={connectionError}
+        connectionError={devicesHook.connectionError}
         refreshing={devicesHook.refreshing}
         onRefresh={() => {
           void nodesHook.refreshNodes().then(() => devicesHook.refreshDevices());
@@ -896,7 +895,7 @@ export default function App() {
       />
     ),
     controls: (
-      <ControlsView
+      <tools.controls.View
         hasDevice={Boolean(devicesHook.selectedDevice)}
         serial={devicesHook.selectedDevice?.serial ?? ""}
         snapshot={controls.snapshot}
@@ -919,7 +918,7 @@ export default function App() {
     ),
   };
 
-  const panelDialog = activePanel && (
+  const panelDialog = activePanel && plugins.supports(activePanel) && (
     <WorkspacePanel
       active={activePanel}
       mobile={isMobileLayout}
@@ -928,7 +927,7 @@ export default function App() {
       onClose={() => setPanels([])}
     >
       {activePanel === "camera" ? (
-        <FileCameraPanel
+        <tools.camera.View
           key={deviceKey}
           memory={session.camera}
           onConnect={() => focusWindow("connect")}
@@ -945,7 +944,7 @@ export default function App() {
           onPause={appWindows.pauseCamera}
         />
       ) : activePanel === "phone" ? (
-        <PhoneLinkPanel
+        <tools.phone.View
           key={deviceKey}
           nodeId={selectedNodeId}
           transportId={adbTransportId}
@@ -1138,6 +1137,7 @@ export default function App() {
       <section className="desktop-workspace dex-desktop">
         {desktopPreferences.wallpaper === "ocean" && <LakeWallpaper />}
         <PhoneStatusBar
+          plugins={plugins}
           switcher={{
             nodes: nodesHook.nodes,
             devices: devicesHook.devices,
@@ -1156,7 +1156,7 @@ export default function App() {
           wireless={isHyperConnectSelected || isNetworkDevice(selectedRawSerial)}
           deviceName={selectedDeviceName ?? undefined}
           snapshot={controls.snapshot}
-          connectionError={isHyperConnectSelected && connectionError?.kind === "network" ? undefined : connectionError?.kind}
+          connectionError={connectionError?.kind}
           camera={appWindows.camera}
           controlPending={controls.controlsPending}
           onShowDesktop={handleShowDesktop}
@@ -1173,7 +1173,7 @@ export default function App() {
           >
             <span>
               {connectionError.kind === "network"
-                ? isHyperConnectSelected ? "ADB 服务不可用，正在自动重试" : "连接服务不可用，正在自动重试"
+                ? "连接服务不可用，正在自动重试"
                 : connectionError.message}
             </span>
             {connectionError.kind === "login" ? (
@@ -1323,7 +1323,11 @@ export default function App() {
             }))
           }
         >
-          {contentByView.files}
+          {plugins.supports("files") && (
+            <Suspense fallback={<Loading label="正在打开文件管理" layout="files" />}>
+              {contentByView.files}
+            </Suspense>
+          )}
         </DesktopWindow>
 
         {panelDialog}

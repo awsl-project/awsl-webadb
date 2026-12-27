@@ -1,5 +1,6 @@
-import { useRef, useState, type ReactNode } from "react";
+import { Suspense, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, X } from "lucide-react";
+import { Loading } from "./ui/loading";
 import { tools, type Panel } from "./Launcher";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 
@@ -101,7 +102,9 @@ export function WorkspacePanel({ active, mobile, deviceName, onBack, onClose, ch
             pull.current = null;
             setOffset(0);
           }}
-        >{children}</div>
+        >
+          <Suspense fallback={<Loading label={`正在打开${title}`} />}>{children}</Suspense>
+        </div>
       </DialogContent>
     </Dialog>
   );
