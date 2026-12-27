@@ -13,7 +13,7 @@ import { MirrorNavigation } from "./MirrorView";
 import { VideoStatsOverlay } from "./VideoStatsOverlay";
 import { Button } from "@/components/ui/button";
 import { WindowMenuItem, WindowTextDialog } from "./AppWindowTools";
-import { fittedWindowSize, mirrorSidebarWidth, windowBorder, windowChrome } from "../lib/window-frame";
+import { fittedWindowSize, windowBorder, windowChrome } from "../lib/window-frame";
 import { DesktopWindow, type DesktopWindowState } from "./DesktopWindow";
 import { createHyperConnectClient } from "../lib/hyperconnect";
 import { displaySize } from "../hooks/useHyperConnectWindows";
@@ -58,13 +58,12 @@ function modifierMeta(event: KeyboardEvent): number {
   return meta;
 }
 
-function initialSize(resizable: boolean, sourceAspect: number, sidebar: number) {
+function initialSize(resizable: boolean, sourceAspect: number) {
   const aspect = !resizable ? sourceAspect : sourceAspect > 1 ? 3 / 2 : Math.max(9 / 16, sourceAspect);
   return fittedWindowSize(
     Math.min(window.innerWidth, 1060),
     Math.max(260, Math.min(720 + windowChrome, window.innerHeight - 116)),
     aspect,
-    sidebar,
   );
 }
 
@@ -104,7 +103,6 @@ export function HyperConnectScreenWindow({
   const [dropNotice, setDropNotice] = useState("");
   const isApp = screen.kind === "app";
   const resizable = isApp && Boolean(screen.packageName);
-  const sidebar = isApp ? 0 : mirrorSidebarWidth;
   const [fill, setFill] = useState(false);
   const filled = resizable && !mobile && fill;
   const w = screen.width || screen.realWidth || 9;
@@ -113,7 +111,7 @@ export function HyperConnectScreenWindow({
   const [frameAspect, setFrameAspect] = useState(0);
   const aspect = frameAspect || sourceAspect;
   const [winState, setWinState] = useState<DesktopWindowState>(() => {
-    const { width, height } = initialSize(resizable, sourceAspect, sidebar);
+    const { width, height } = initialSize(resizable, sourceAspect);
     return {
       id: `hyperconnect-${screen.streamId}`,
       open: true,
@@ -138,12 +136,12 @@ export function HyperConnectScreenWindow({
       window.clearTimeout(timer);
       if (!width || !height) return;
       const size = displaySize(width, height);
-      const key = `${size.width}x${size.height}`;
+      const key = `${size.width}x${size.height}@${size.density}`;
       if (previous === key) return;
       timer = window.setTimeout(async () => {
         previous = key;
         try {
-          await client.resizeScreen(screen.deviceId, screen.streamId, size.width, size.height);
+          await client.resizeScreen(screen.deviceId, screen.streamId, size);
           if (!disposed) setResizeError("");
         } catch {
           if (!disposed) setResizeError("手机未能调整窗口尺寸，已保留原画面");
@@ -487,7 +485,7 @@ export function HyperConnectScreenWindow({
     : aspect;
   const landscape = windowAspect > 1;
   const rotate = () => {
-    const size = initialSize(true, landscape ? 9 / 16 : 3 / 2, sidebar);
+    const size = initialSize(true, landscape ? 9 / 16 : 3 / 2);
     setWinState(prev => ({
       ...prev, ...size, fitPosition: undefined,
       x: Math.max(0, Math.min(prev.x + (prev.width - size.width) / 2, window.innerWidth - size.width)),
@@ -579,16 +577,21 @@ export function HyperConnectScreenWindow({
         setFill(!filled);
       } : undefined}
       iconUrl={isApp ? iconUrl : undefined}
-      appControls={isApp ? {
-        onBack: () => sendNavKey(4),
+      appControls={{
+        onBack: isApp ? () => sendNavKey(4) : undefined,
+        navigation: !isApp && <MirrorNavigation
+          onBack={() => sendNavKey(4)}
+          onHome={() => sendNavKey(3)}
+          onRecent={() => sendNavKey(187)}
+        />,
         onInput: () => setTextOpen(true),
         debugVideo,
         onDebugVideo,
-        tools: <>
+        tools: isApp && <>
           <WindowMenuItem icon="home" onSelect={() => sendNavKey(3)}>主页</WindowMenuItem>
           <WindowMenuItem icon="crop_square" onSelect={() => sendNavKey(187)}>多任务</WindowMenuItem>
         </>,
-      } : undefined}
+      }}
       canMaximize={!mobile}
       title={title}
       icon={isApp ? "apps" : "phone_android"}
@@ -605,7 +608,7 @@ export function HyperConnectScreenWindow({
       }}
       onResize={mobile || winState.maximized || filled ? undefined : (width, height, byWidth) => {
         if (!resizable) {
-          const target = byWidth ? (width - windowBorder - sidebar) / aspect + windowChrome : height;
+          const target = byWidth ? (width - windowBorder) / aspect + windowChrome : height;
           height = Math.round(Math.min(window.innerHeight, Math.max(180 + windowChrome, 190 / aspect + windowChrome, target)));
         }
         setWinState(prev => ({ ...prev, width, height }));
@@ -616,17 +619,6 @@ export function HyperConnectScreenWindow({
       onToggleAudio={() => setAudioMuted((prev) => !prev)}
     >
       <div className={isApp ? "app-stream-layout" : "mirror-window-layout"}>
-        {!isApp && (
-          <aside className="screen-sidebar">
-            <MirrorNavigation
-              mirrorRunning
-              onPressBack={() => sendNavKey(4)}
-              onPressHome={() => sendNavKey(3)}
-              onPressAppSwitch={() => sendNavKey(187)}
-              onInput={() => setTextOpen(true)}
-            />
-          </aside>
-        )}
         <div
           className="hyperconnect-display relative flex h-full min-h-0 min-w-0 items-center justify-center overflow-hidden bg-black outline-none"
           tabIndex={0}

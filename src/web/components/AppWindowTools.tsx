@@ -8,8 +8,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dro
 import { Input } from "./ui/input";
 
 export interface AppControls {
-  onBack: () => void;
-  onInput: () => void;
+  onBack?: () => void;
+  onInput?: () => void;
+  navigation?: ReactNode;
   debugVideo: boolean;
   onDebugVideo: (enabled: boolean) => void;
   microphoneActive?: boolean;
@@ -31,6 +32,28 @@ export function WindowMenuItem({ icon, children, onSelect, disabled, title }: {
   );
 }
 
+export function WindowSubmenu({ icon, label, children, disabled }: {
+  icon: string;
+  label: string;
+  children: ReactNode;
+  disabled?: boolean;
+}) {
+  return (
+    <Menu.Sub>
+      <Menu.SubTrigger className="choice-option data-disabled:opacity-50" disabled={disabled}>
+        <Icon name={icon} />
+        {label}
+        <Icon name="chevron_right" className="ml-auto" />
+      </Menu.SubTrigger>
+      <Menu.Portal>
+        <Menu.SubContent className="choice-menu app-window-menu" sideOffset={4} collisionPadding={8} aria-label={label}>
+          {children}
+        </Menu.SubContent>
+      </Menu.Portal>
+    </Menu.Sub>
+  );
+}
+
 export function AppWindowMenu({ controls, children }: { controls: AppControls; children: ReactNode }) {
   return (
     <DropdownMenu>
@@ -39,13 +62,14 @@ export function AppWindowMenu({ controls, children }: { controls: AppControls; c
           <Ellipsis />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={4} collisionPadding={8} aria-label="应用窗口操作"
+      <DropdownMenuContent align="end" sideOffset={4} collisionPadding={8} aria-label="窗口操作"
         className="app-window-menu"
         onCloseAutoFocus={event => {
           if (document.querySelector('[role="dialog"][data-state="open"]')) event.preventDefault();
         }}
       >
-        <WindowMenuItem icon="edit_note" onSelect={controls.onInput}>输入文字</WindowMenuItem>
+        {controls.navigation}
+        {controls.onInput && <WindowMenuItem icon="edit_note" onSelect={controls.onInput}>输入文字</WindowMenuItem>}
         {children}
         <Menu.CheckboxItem className="choice-option" checked={controls.debugVideo} onCheckedChange={controls.onDebugVideo}>
           <Icon name="speed" />

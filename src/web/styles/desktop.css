@@ -401,17 +401,9 @@ input:focus-visible {
   display: none;
 }
 
-.mirror-window-layout {
-  display: grid;
-  grid-template-columns: var(--mirror-sidebar-width) minmax(0, 1fr);
-}
-
-.mirror-window-layout .screen-sidebar {
-  max-width: var(--mirror-sidebar-width);
-  padding-top: 7px;
-}
-
 .mirror-window-layout .mirror-display {
+  --screen-side-gutter: 0px;
+  padding: 0;
   height: 100%;
 }
 
@@ -482,19 +474,6 @@ input:focus-visible {
   font-size: 0.68rem;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.mobile-workspace .mirror-window-layout {
-  grid-template-columns: 48px minmax(0, 1fr);
-}
-
-.mobile-workspace .screen-sidebar {
-  position: relative;
-  inset: auto;
-  z-index: 2;
-  width: 48px;
-  max-width: 48px;
-  padding: 7px 0;
 }
 
 .mobile-workspace .mirror-display {

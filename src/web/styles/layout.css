@@ -17,29 +17,6 @@
   overflow: hidden;
 }
 
-.screen-sidebar {
-  width: 100%;
-  max-width: var(--screen-sidebar-width);
-  display: grid;
-  align-content: start;
-  gap: 2px;
-  padding: 10px 0;
-  background: var(--sidebar-bg);
-  border-right: 1px solid var(--sidebar-border);
-  backdrop-filter: blur(18px);
-  overflow: hidden;
-}
-
-.screen-sidebar-group,
-.screen-icon-column {
-  display: grid;
-  gap: 0;
-}
-
-.screen-sidebar-group + .screen-sidebar-group {
-  border-top: 1px solid rgba(53, 95, 189, 0.08);
-}
-
 .utility-page {
   min-height: 0;
   height: 100%;

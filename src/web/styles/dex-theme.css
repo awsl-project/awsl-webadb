@@ -15,7 +15,7 @@
 }
 
 .desktop-shell .aspect-window:not(.filled) {
-  --frame-width: calc(2px + var(--sidebar-space, 0px));
+  --frame-width: 2px;
   --available-height: min(var(--window-height), var(--window-limit));
   --content-height: min(
     var(--available-height) - var(--chrome-height),
@@ -35,10 +35,6 @@
   --room-y: calc(var(--window-limit) - var(--content-height) - var(--chrome-height));
   left: clamp(0px, var(--fit-x, var(--room-x) / 2), var(--room-x)) !important;
   top: clamp(var(--phone-statusbar-height), var(--fit-y, var(--phone-statusbar-height) + var(--room-y) / 2), var(--phone-statusbar-height) + var(--room-y)) !important;
-}
-
-.mirror-manager-window {
-  --sidebar-space: var(--mirror-sidebar-width);
 }
 
 .app-window .window-titlebar {
@@ -158,25 +154,6 @@
   .mobile-shell .app-window .window-titlebar {
     padding-left: max(4px, env(safe-area-inset-left));
   }
-}
-
-.mirror-window-layout .screen-sidebar {
-  container-type: size;
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-
-.screen-sidebar-group + .screen-sidebar-group {
-  padding-top: 7px;
-  margin-top: 7px;
-}
-
-.screen-sidebar .screen-icon-button {
-  min-height: clamp(32px, (100cqh - 36px) / 15, 44px);
-}
-
-@media (any-pointer: coarse) {
-  .screen-sidebar .screen-icon-button { min-height: 44px; }
 }
 
 .window-title-icon {

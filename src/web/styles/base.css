@@ -22,8 +22,6 @@
   --warn-soft: rgba(163, 74, 52, 0.12);
   --shadow-1: 0 8px 24px rgba(49, 70, 105, 0.08);
   --shadow-2: 0 18px 40px rgba(49, 70, 105, 0.12);
-  --screen-sidebar-width: clamp(44px, 4.4vw, 56px);
-  --screen-sidebar-overlay-width: clamp(32px, 9vw, 38px);
   --screen-side-gutter: clamp(10px, 1vw, 16px);
 
   --sidebar-bg: rgba(244, 247, 252, 0.92);

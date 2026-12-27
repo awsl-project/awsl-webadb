@@ -239,21 +239,23 @@ mod tests {
         assert_eq!(pb_full.density, None);
         assert_eq!(pb_full.is_portrait, None);
 
-        let resize_app = ScreenCommand::App {
-            package: "com.example.app".into(),
-            width: 900,
-            height: 1600,
-            density: 0,
-            screen_id: 1,
-            resize: true,
-            prefer_phone_ime: false,
+        for (density, expected) in [(0, None), (240, Some(240))] {
+            let resize_app = ScreenCommand::App {
+                package: "com.example.app".into(),
+                width: 900,
+                height: 1600,
+                density,
+                screen_id: 1,
+                resize: true,
+                prefer_phone_ime: false,
+            }
+            .encode();
+            let frames = dec.feed(&resize_app).unwrap();
+            let pb_resize = super::mirror::AppCommandMsg::decode(frames[0].payload.as_slice()).unwrap();
+            assert_eq!(pb_resize.command, Some(2));
+            assert_eq!(pb_resize.resize, Some(true));
+            assert_eq!(pb_resize.density, expected);
         }
-        .encode();
-        let frames = dec.feed(&resize_app).unwrap();
-        let pb_resize = super::mirror::AppCommandMsg::decode(frames[0].payload.as_slice()).unwrap();
-        assert_eq!(pb_resize.command, Some(2));
-        assert_eq!(pb_resize.resize, Some(true));
-        assert_eq!(pb_resize.density, None);
 
         let destroy_cmd = ScreenCommand::Destroy {
             session_id: 9,

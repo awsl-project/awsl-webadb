@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { AppWindowMenu, WindowMenuItem, type AppControls } from "./AppWindowTools";
-import { mirrorSidebarWidth, windowChrome } from "../lib/window-frame";
+import { windowChrome } from "../lib/window-frame";
 import { AppIconImage } from "./AppIconImage";
 
 export interface DesktopWindowState {
@@ -271,7 +271,6 @@ export function DesktopWindow({
           width: contentAspect ? undefined : state.width,
           height: contentAspect ? undefined : state.height,
           zIndex: state.zIndex,
-          "--mirror-sidebar-width": mirrorSidebarWidth + "px",
           "--chrome-height": windowChrome + "px",
           "--content-aspect": contentAspect,
           "--fit-x": state.fitPosition && `${state.fitPosition.x}px`,
@@ -298,7 +297,7 @@ export function DesktopWindow({
         onPointerUp={stopDragging}
         onPointerCancel={stopDragging}
       >
-        {appControls && (
+        {appControls?.onBack && (
           <Button variant="ghost" size="icon" className="window-action size-8 max-[900px]:size-11" aria-label="返回" title="返回" onClick={appControls.onBack}>
             <Icon name="arrow_back" />
           </Button>

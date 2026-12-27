@@ -73,7 +73,6 @@ export function useMirror(
       onMessage("已切换至直连，下次启动镜像将恢复原画质");
     }
   }, [relayed]);
-  const [mirrorQualityMenuOpen, setMirrorQualityMenuOpen] = useState(false);
   const [mirrorViewport, setMirrorViewport] = useState<MirrorViewport | null>(
     null,
   );
@@ -364,13 +363,11 @@ export function useMirror(
   const updateMirrorQuality = useCallback(
     (nextQuality: MirrorQuality) => {
       if (nextQuality === mirrorQuality && (!activeQuality || activeQuality === nextQuality)) {
-        setMirrorQualityMenuOpen(false);
         return;
       }
 
       qualityBeforeRelayRef.current = null;
       setMirrorQuality(nextQuality);
-      setMirrorQualityMenuOpen(false);
       if (activeQuality && nextQuality !== activeQuality) {
         setMirrorStartRequested(true);
       }
@@ -715,8 +712,6 @@ export function useMirror(
     mirrorRunning,
     mirrorQuality: activeQuality ?? mirrorQuality,
     mirrorQualityConfig,
-    mirrorQualityMenuOpen,
-    setMirrorQualityMenuOpen,
     mirrorViewport,
     activeMirrorViewport,
     canvasRef,

@@ -20,10 +20,15 @@ interface ScreenWindow {
   zIndex: number;
 }
 
+const MAX_APP_DENSITY = 320;
+
 export function displaySize(width: number, height: number) {
   const scale = Math.min(2560 / Math.max(width, height), Math.max(720 / Math.min(width, height), window.devicePixelRatio || 1));
   const pixels = (value: number) => Math.max(320, 2 * Math.round(value * scale / 2));
-  return { width: pixels(width), height: pixels(height) };
+  // Match Android dp to CSS pixels, allowing at least 420 dp on the short edge of small windows.
+  const shortEdge = pixels(Math.min(width, height));
+  const density = Math.round(Math.max(120, Math.min(MAX_APP_DENSITY, 160 * scale, 160 * shortEdge / 420)));
+  return { width: pixels(width), height: pixels(height), density };
 }
 
 export function useHyperConnectWindows(
@@ -126,7 +131,7 @@ export function useHyperConnectWindows(
       for (let delay = 250; ; delay = Math.min(delay * 2, 1500)) {
         if (opening !== pending.current) return;
         try {
-          screen = await client.openScreen(deviceId, app ? { kind, packageName: app.packageName } : { kind });
+          screen = await client.openScreen(deviceId, app ? { kind, packageName: app.packageName, density: MAX_APP_DENSITY } : { kind });
           break;
         } catch (error) {
           if (!formatError(error).includes("app or desktop mirror is already open")) throw error;
