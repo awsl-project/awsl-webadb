@@ -103,15 +103,9 @@ public final class PhoneBridge implements AutoCloseable {
         worker.scheduleWithFixedDelay(this::emitAudioDiagnostics, 1, 1, TimeUnit.SECONDS);
     }
 
-    @SuppressWarnings("deprecation")
+    @SuppressWarnings("deprecation") // Keep the existing device-wide state across all subscriptions.
     private int currentCallState() {
-        if (phone == null) return TelephonyManager.CALL_STATE_IDLE;
-        if (Build.VERSION.SDK_INT >= 31 && telecom != null) {
-            try {
-                return telecom.getCallState();
-            } catch (LinkageError | SecurityException unavailable) {}
-        }
-        return phone.getCallState();
+        return phone == null ? TelephonyManager.CALL_STATE_IDLE : phone.getCallState();
     }
 
     @SuppressWarnings("deprecation") // TelephonyCallback omits the incoming number.
