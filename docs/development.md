@@ -44,7 +44,7 @@ WebADB 的网页、服务端和命令行使用同一份 `package.json` 和 `bun.
 
 | 改动 | 入口 | 需要关注 |
 | --- | --- | --- |
-| 桌面、工具、弹层 | [App](../src/web/App.tsx)、[Launcher](../src/web/components/Launcher.tsx)、[通用组件](../src/web/components/ui) | 手机与桌面布局、旧收藏、键盘焦点、明暗主题 |
+| 桌面、工具、弹层 | [App](../src/web/App.tsx)、[Launcher](../src/web/components/Launcher.tsx)、[通用组件](../src/web/components/ui) | 按连接能力加载工具、手机与桌面布局、旧收藏、键盘焦点、明暗主题 |
 | 应用窗口 | [前端会话](../src/web/hooks/useAppWindows.ts)、[服务端会话](../src/server/app-sessions.ts)、[共享类型](../src/shared/sessions.ts) | 用户隔离、会话复用、窗口关闭与资源释放 |
 | 手机镜像与推流 | [窗口预览](../src/web/lib/app-preview.ts)、[推流面板](../src/web/components/FileCameraPanel.tsx)、[浏览器采集](../src/web/lib/browser-camera.ts) | 区分窗口下行与摄像头上行，检查重连与回退 |
 | WebADB 电话 | [面板](../src/web/components/PhoneLinkPanel.tsx)、[实时桥接](../src/server/phone-bridge.ts)、[共享解析](../src/shared/phone.ts)、[Android 端](../native/android/phone) | 实时事件与轮询、来电校验、双卡、发送回执和语音路由 |
@@ -92,7 +92,7 @@ WebADB 在启动桥接时查找显式路径、程序同目录和源码构建目�
 
 ## 视频传输与调试
 
-从右上角设备菜单开启所有窗口的「视频调试信息」，或在独立窗口顶栏的「更多操作」中只开启当前应用的统计。先辨认传输方向，再看速率和延迟。
+点右上角设备菜单的「调试信息」可切换所有窗口的视频统计，或在独立窗口顶栏的「更多操作」中只开启当前应用的统计。先辨认传输方向，再看速率和延迟。
 
 | 路径 | 画面与传输 | 读数含义 |
 | --- | --- | --- |

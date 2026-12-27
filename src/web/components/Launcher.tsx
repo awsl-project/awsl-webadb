@@ -1,4 +1,6 @@
+import { lazy } from "react";
 import { Folder, Grid2X2, MonitorSmartphone, PhoneCall, Radio, Settings, SlidersHorizontal, Smartphone } from "lucide-react";
+import { ADB_CAPABILITIES, HYPERCONNECT_CAPABILITIES, type DeviceCapabilities, type HyperConnectDevice } from "../../shared/hyperconnect";
 import { appKey, appLabel } from "../../shared/apps";
 import type { InstalledApp, PanelView } from "../types";
 import { AppIcon } from "./AppIconImage";
@@ -8,18 +10,45 @@ export type Panel = Exclude<WorkspaceTool, "mirror" | "files">;
 export const tools = {
   apps: { title: "全部应用", icon: Grid2X2, color: "#526674" },
   connect: { title: "设备连接", icon: MonitorSmartphone, color: "#087f82" },
-  mirror: { title: "手机镜像", icon: Smartphone, color: "#3277ce" },
-  files: { title: "文件管理", icon: Folder, color: "#bf7506" },
-  controls: { title: "设备控制", icon: SlidersHorizontal, color: "#625bc9" },
-  camera: { title: "推流", icon: Radio, color: "#c94863" },
-  phone: { title: "WebADB 电话", icon: PhoneCall, color: "#16a34a" },
+  mirror: { requires: "mirror", title: "手机镜像", icon: Smartphone, color: "#3277ce" },
+  files: {
+    requires: "filesSync", title: "文件管理", icon: Folder, color: "#bf7506",
+    View: lazy(() => import("./FilesView").then(module => ({ default: module.FilesView }))),
+  },
+  controls: {
+    requires: "shell", title: "设备控制", icon: SlidersHorizontal, color: "#625bc9",
+    View: lazy(() => import("./ControlsView").then(module => ({ default: module.ControlsView }))),
+  },
+  camera: {
+    requires: "camera", title: "推流", icon: Radio, color: "#c94863",
+    View: lazy(() => import("./FileCameraPanel").then(module => ({ default: module.FileCameraPanel }))),
+  },
+  phone: {
+    requires: "phoneLink", title: "WebADB 电话", icon: PhoneCall, color: "#16a34a",
+    View: lazy(() => import("./PhoneLinkPanel").then(module => ({ default: module.PhoneLinkPanel }))),
+  },
   settings: { title: "WebADB 设置", icon: Settings, color: "#53697a" },
-};
+} as const;
 
-const builtins = ["connect", "mirror", "files", "controls", "camera", "phone", "settings"] as const;
+const builtins = (Object.keys(tools) as WorkspaceTool[]).filter(tool => tool !== "apps");
 export const internalApps = builtins.map(tool => ({
   tool, name: tools[tool].title, key: `webadb:${tool}`,
 }));
+
+export function workspacePlugins(phone?: HyperConnectDevice) {
+  const capabilities = { ...(phone ? HYPERCONNECT_CAPABILITIES : ADB_CAPABILITIES) };
+  const reported: Partial<DeviceCapabilities> = phone?.capabilities ?? {};
+  for (const key of Object.keys(capabilities) as (keyof DeviceCapabilities)[]) {
+    if (reported[key] === false) capabilities[key] = false;
+  }
+  const supports = (id: WorkspaceTool) => {
+    const plugin = tools[id];
+    return !("requires" in plugin) || capabilities[plugin.requires];
+  };
+  return { capabilities, supports, apps: internalApps.filter(app => supports(app.tool)) };
+}
+
+export type WorkspacePlugins = ReturnType<typeof workspacePlugins>;
 export type LauncherApp = InstalledApp | (typeof internalApps)[number];
 export const launcherKey = (app: LauncherApp) => "tool" in app ? app.key : appKey(app);
 const toolNames = new Set(["设置", ...internalApps.map(app => app.name)]);
