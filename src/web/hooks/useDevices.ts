@@ -20,7 +20,6 @@ import type { HyperConnectDevice } from "../../shared/hyperconnect";
 import { createHyperConnectClient } from "../lib/hyperconnect";
 
 const LAST_PHONE = "webadb.hyperconnect.last-phone";
-
 const LAST_DEVICE = "webadb.last-device";
 
 function deviceKey(device: DeviceRecord) {
@@ -106,7 +105,7 @@ export function useDevices(
   const selectedTransportId = selectedDevice?.transportId.toString() ?? "";
   const currentKey = selectedDevice && deviceKey(selectedDevice);
   useEffect(() => {
-    if (currentKey && !readPreference()) rememberDevice(currentKey);
+    if (currentKey && currentKey !== readPreference()) rememberDevice(currentKey);
   }, [currentKey]);
 
   const refreshDevices = useCallback(
@@ -237,7 +236,6 @@ export function useDevices(
   const selectDevice = useCallback(
     (device: DeviceRecord) => {
       if (device.state !== "device") return;
-      rememberDevice(deviceKey(device));
       setSelection(reconcileSelection(devices, device));
     },
     [devices],
@@ -253,7 +251,6 @@ export function useDevices(
           (!targetNode || normalizeNodeId(item.nodeId) === targetNode),
       );
       if (!device) return;
-      rememberDevice(deviceKey(device));
       setSelection(reconcileSelection(devices, device));
     },
     [devices],
@@ -263,7 +260,6 @@ export function useDevices(
     const node = nodesRef.current.find(item => item.id === nodeId);
     if (!node || device.state !== "device") return;
     const record = hyperConnectRecord(node, device);
-    rememberDevice(deviceKey(record));
     refreshGenRef.current++;
     setRefreshing(false);
     setDevices(items => [...items.filter(item => item.nodeId !== nodeId || item.hyperConnect?.id !== device.id), record]);
@@ -320,7 +316,6 @@ export function useDevices(
           (device) =>
             device.serial === parsed.address && device.state === "device",
         );
-        if (matched) rememberDevice(deviceKey(matched));
         await refreshDevices(true);
         setSelection((current) =>
           reconcileSelection(

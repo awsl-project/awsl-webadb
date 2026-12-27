@@ -522,6 +522,10 @@ async function checkHyperConnect(browser, url) {
   await click("设备状态与快捷控制");
   const switcher = page.getByRole("region", { name: "切换设备" });
   await switcher.getByRole("button", { name: /ADB/, pressed: true }).waitFor();
+  if (process.env.WORKSPACE_SCREENSHOT) {
+    await page.getByRole("dialog", { name: "设备状态与快捷控制" })
+      .screenshot({ path: process.env.WORKSPACE_SCREENSHOT, animations: "disabled" });
+  }
   adbSelected = false;
   await switcher.getByRole("button", { name: /Hyper Connect/ }).click();
   await page.getByRole("button", { name: "打开地图" }).waitFor();
