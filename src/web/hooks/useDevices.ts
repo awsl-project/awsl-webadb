@@ -5,10 +5,7 @@ import { getAdbClient } from "../lib/adb-client";
 import { checkDeviceHealth, DeviceConnectionError } from "../lib/device-health";
 import { formatError } from "../utils";
 import { sessionRequest } from "../lib/app-sessions";
-import type {
-  ConnectionAction,
-  RememberedDevice,
-} from "../../shared/remembered-devices";
+import type { ConnectionAction } from "../../shared/remembered-devices";
 import {
   reconcileSelection,
   type DeviceSelection,
@@ -23,10 +20,28 @@ import type { HyperConnectDevice } from "../../shared/hyperconnect";
 import { createHyperConnectClient } from "../lib/hyperconnect";
 
 const LAST_PHONE = "webadb.hyperconnect.last-phone";
+const LAST_DEVICE = "webadb.last-device";
 
-function phoneKey(device: DeviceRecord) {
+function deviceKey(device: DeviceRecord) {
   const phone = device.hyperConnect;
-  return phone && JSON.stringify([device.nodeId, phone.accountId, phone.ip]);
+  return JSON.stringify(phone
+    ? [device.nodeId, phone.accountId, phone.ip]
+    : [device.nodeId, device.serial]);
+}
+
+function readPreference() {
+  try {
+    return localStorage.getItem(LAST_DEVICE) ?? localStorage.getItem(LAST_PHONE);
+  } catch {
+    return null;
+  }
+}
+
+function rememberDevice(key: string) {
+  try {
+    localStorage.setItem(LAST_DEVICE, key);
+    localStorage.removeItem(LAST_PHONE);
+  } catch {}
 }
 
 function hyperConnectTransportId(deviceId: string): bigint {
@@ -63,10 +78,6 @@ export function useDevices(
   nodes: NodeSummary[] = FALLBACK_NODES,
 ) {
   const [devices, setDevices] = useState<DeviceRecord[]>([]);
-  const [rememberedState, setRememberedState] = useState<{
-    nodeId: string;
-    items: RememberedDevice[];
-  }>({ nodeId: LOCAL_NODE_ID, items: [] });
   const [selection, setSelection] = useState<DeviceSelection>();
   const selectedSerial = selection?.serial ?? "";
   const [pendingAction, setPendingAction] = useState("");
@@ -76,15 +87,12 @@ export function useDevices(
   const refreshRef = useRef<Promise<void> | null>(null);
   const refreshNodesKeyRef = useRef("");
   const refreshGenRef = useRef(0);
-  const rememberedGenRef = useRef(0);
   const actionRef = useRef(false);
   const mountedRef = useRef(false);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
 
   const selectedNodeId = normalizeNodeId(selection?.nodeId);
-  const remembered =
-    rememberedState.nodeId === selectedNodeId ? rememberedState.items : [];
   const selectedDevice =
     devices.find(
       (device) =>
@@ -94,14 +102,10 @@ export function useDevices(
         device.state === "device",
     ) ?? null;
   const selectedTransportId = selectedDevice?.transportId.toString() ?? "";
-  const selectedPhone = selectedDevice && phoneKey(selectedDevice);
+  const currentKey = selectedDevice && deviceKey(selectedDevice);
   useEffect(() => {
-    if (!selectedTransportId) return;
-    try {
-      if (selectedPhone) localStorage.setItem(LAST_PHONE, selectedPhone);
-      else localStorage.removeItem(LAST_PHONE);
-    } catch {}
-  }, [selectedPhone, selectedTransportId]);
+    if (currentKey && currentKey !== readPreference()) rememberDevice(currentKey);
+  }, [currentKey]);
 
   const refreshDevices = useCallback(
     (silent = false) => {
@@ -127,30 +131,6 @@ export function useDevices(
       const task = (async () => {
         try {
           const hasLocalNode = activeNodes.some((n) => n.local);
-          const hasSelectedNode = activeNodes.some(
-            (n) => n.id === selectedNodeId,
-          );
-          if (hasSelectedNode) {
-            const targetRememberedNode = selectedNodeId;
-            const rememberedGen = ++rememberedGenRef.current;
-            void sessionRequest<RememberedDevice[]>(
-              "/api/connections",
-              "GET",
-              undefined,
-              targetRememberedNode,
-            )
-              .then((saved) => {
-                if (
-                  mountedRef.current &&
-                  rememberedGenRef.current === rememberedGen &&
-                  saved
-                ) {
-                  setRememberedState({ nodeId: targetRememberedNode, items: saved });
-                }
-              })
-              .catch(() => undefined);
-          }
-
           let localDevices: DeviceRecord[] | undefined;
           let localHealthError: DeviceConnectionError | null = null;
           if (hasLocalNode) {
@@ -219,12 +199,13 @@ export function useDevices(
               ? localHealthError
               : null,
           );
-          let previous: DeviceRecord | undefined;
-          try {
-            const key = localStorage.getItem(LAST_PHONE);
-            if (key) previous = aggregated.find(item => item.state === "device" && phoneKey(item) === key);
-          } catch {}
-          setSelection(current => reconcileSelection(aggregated, current ?? previous));
+          const preference = readPreference();
+          setSelection(current => {
+            if (current || !preference) return reconcileSelection(aggregated, current);
+            const matches = aggregated.filter(item => deviceKey(item) === preference);
+            if (matches.length !== 1 || matches[0]?.state !== "device") return undefined;
+            return reconcileSelection(aggregated, matches[0]);
+          });
           if (!silent) onMessage(`已同步 ${aggregated.length} 台设备`);
         } catch (error) {
           if (!mountedRef.current || refreshGenRef.current !== gen) return;
@@ -429,7 +410,6 @@ export function useDevices(
     devices,
     selectedSerial,
     selectedNodeId,
-    remembered,
     manageConnection,
     selectedDevice,
     selectedTransportId,

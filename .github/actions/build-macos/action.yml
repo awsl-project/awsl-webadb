@@ -1,21 +1,48 @@
-name: Build macOS binaries
-description: Cross-compile the standalone CLI and check both Mach-O architectures on Linux
+name: Build macOS binary
+description: Build Apple Silicon with Bun AOT in iDroid or cross-package Intel on Linux
+inputs:
+  platform:
+    description: macos-arm64 or macos-amd64
+    required: true
 runs:
   using: composite
   steps:
-    - shell: bash
+    - name: Stage Darwin Bun matching the project toolchain
+      if: inputs.platform == 'macos-arm64'
+      shell: bash
       run: |
         set -euo pipefail
+        mkdir -p bin .release/darwin
+        version=$(bun --version)
+        tgz=$(npm pack --silent --pack-destination .release/darwin "@oven/bun-darwin-aarch64@$version")
+        tar xzf ".release/darwin/$tgz" -C .release/darwin --strip-components=2 package/bin/bun
+        node -p 'require("./package.json").version' > .release/darwin/version
+    - name: Compile and run the Apple Silicon CLI in iDroid
+      if: inputs.platform == 'macos-arm64'
+      uses: owngoal-dev/xcodebuild-linux-action-arm64@cdab9a9dba1b7651d394ddbd1918b5661d36f173
+      with:
+        enable-network: "false"
+        toolchain-extras-asset: ""
+        toolchain-sha256: c04a30720cd197c880d288b67346fccc023b634e8106d0053c4f115c22db745d
+        timeout: "360"
+        command: |
+          set -eu
+          cd /work/workspace
+          test "$(uname -sm)" = "Darwin arm64"
+          export PATH="$PWD/.release/darwin:$PATH"
+          binary=bin/awsl-webadb-macos-arm64
+          bun run compile:aot --outfile "$binary"
+          test "$("$binary" --version)" = "$(cat .release/darwin/version)"
+          "$binary" --help
+    - name: Cross-package the Intel CLI
+      if: inputs.platform == 'macos-amd64'
+      shell: bash
+      run: |
         mkdir -p bin
-        args=(--compile --minify --format=esm --asset ./dist src/cli/index.ts)
-        bun build "${args[@]}" --target=bun-darwin-arm64 --outfile bin/awsl-webadb-macos-arm64
-        bun build "${args[@]}" --target=bun-darwin-x64-baseline --outfile bin/awsl-webadb-macos-amd64
+        bun build --compile --minify --format=esm --asset ./dist src/cli/index.ts \
+          --target=bun-darwin-x64-baseline --outfile bin/awsl-webadb-macos-amd64
     - uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/verify@cdab9a9dba1b7651d394ddbd1918b5661d36f173
       with:
-        path: bin/awsl-webadb-macos-arm64
-        arches: arm64
-        require-signed: "true"
-    - uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/verify@cdab9a9dba1b7651d394ddbd1918b5661d36f173
-      with:
-        path: bin/awsl-webadb-macos-amd64
-        arches: x86_64
+        path: bin/awsl-webadb-${{ inputs.platform }}
+        arches: ${{ inputs.platform == 'macos-arm64' && 'arm64' || 'x86_64' }}
+        require-signed: ${{ inputs.platform == 'macos-arm64' && 'true' || 'false' }}

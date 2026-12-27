@@ -234,6 +234,10 @@ test("phone desktop home renders status bar, widgets, unified app tiles and navi
   };
   const statusHtml = renderToStaticMarkup(
     <PhoneStatusBar
+      switcher={{ nodes: [], devices: [], current: null, onSelect: () => {}, onReconnect: async () => false }}
+      wireless={false}
+      debugVideo={false}
+      onDebugVideo={() => {}}
       deviceName="Pixel 9"
       snapshot={snapshot}
       controlPending=""

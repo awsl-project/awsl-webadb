@@ -21,96 +21,12 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
-  prepare:
+  build:
     permissions:
       contents: read
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-
-      - name: Verify release tag
-        env:
-          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-        run: |
-          node -e 'const {version} = require("./package.json"); if (process.env.RELEASE_TAG !== "v" + version) throw new Error("Release tag does not match package version");'
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Type check
-        run: bun run check
-
-      - name: Install FFmpeg for media regression tests
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-
-      - name: Run regression tests
-        run: |
-          bun test
-          bun test --aot
-
-      - uses: ./.github/actions/build-camera
-
-      - name: Audit dependencies
-        run: bun audit
-
-      - name: Build frontend
-        run: bun run build
-
-      - name: Verify PWA manifest, icons and offline assets
-        run: bun run pwa:check
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: frontend
-          path: dist/
-          if-no-files-found: error
-
-  binaries:
-    needs: prepare
-    permissions:
-      contents: read
-    strategy:
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            platform: linux-amd64
-          - runner: ubuntu-24.04-arm
-            platform: linux-arm64
-          - runner: ubuntu-24.04-arm
-            platform: macos
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-      - run: bun install --frozen-lockfile
-      - uses: actions/download-artifact@v8
-        with:
-          name: frontend
-          path: dist
-      - uses: ./.github/actions/build-macos
-        if: matrix.platform == 'macos'
-      - name: Build and verify AOT binary
-        if: matrix.platform != 'macos'
-        run: |
-          binary=bin/awsl-webadb-${{ matrix.platform }}
-          bun run compile:aot --outfile "$binary"
-          node scripts/smoke-binary.mjs "$binary"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: binaries-${{ matrix.platform }}
-          path: bin/awsl-webadb-${{ matrix.platform == 'macos' && 'macos-*' || matrix.platform }}
-          if-no-files-found: error
+    uses: ./.github/workflows/check.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
 
   hyperconnect-bridge:
     permissions:
@@ -132,7 +48,7 @@ jobs:
           if-no-files-found: error
 
   build-and-push-image:
-    needs: [binaries, hyperconnect-bridge]
+    needs: [build, hyperconnect-bridge]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

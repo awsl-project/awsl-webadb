@@ -1,3 +1,9 @@
+# v0.8.20
+
+- 右上角可以直接切换 ADB 和 Hyper Connect 设备。设备菜单和连接总览都能找到已记住的无线设备并重连。
+- 网页会记住上次选择的设备和连接方式。上次使用的设备离线时，不会自动选中另一台手机。
+- macOS Apple Silicon 独立程序改用 iDroid 环境中的 Bun AOT 编译。Intel 版继续交叉打包。
+
 # v0.8.19
 
 - 恢复 macOS Apple Silicon 和 Intel 独立程序与 Homebrew 安装。由 Ubuntu ARM64 交叉打包，发布无需等待 macOS 运行器。

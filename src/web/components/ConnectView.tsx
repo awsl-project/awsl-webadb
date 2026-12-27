@@ -10,6 +10,7 @@ import type { DeviceRecord } from "../types";
 import {
   forgetBrowserNetwork, hasHiddenNodes, isMeshNodeId, restoreHiddenNodes,
 } from "../lib/node-transport";
+import { useSavedConnections, type SavedConnection } from "../hooks/useSavedConnections";
 import { isNetworkDevice } from "../utils";
 import { reloginHref, type DeviceConnectionError } from "../lib/device-health";
 import type {
@@ -54,7 +55,7 @@ export interface ConnectViewProps {
   onRetryP2p?: (nodeId: string) => Promise<boolean>;
   onUpdateNode?: (nodeId: string) => Promise<boolean>;
   devices: DeviceRecord[];
-  remembered: RememberedDevice[];
+  onReconnect: (item: SavedConnection) => Promise<boolean>;
   onManage: (
     action: ConnectionAction,
     address: string,
@@ -112,7 +113,7 @@ export function ConnectView({
   onRetryP2p,
   onUpdateNode,
   devices,
-  remembered,
+  onReconnect,
   onManage,
   selectedTransportId,
   pendingAction,
@@ -129,7 +130,9 @@ export function ConnectView({
   const [hyperConnectNodeId, setHyperConnectNodeId] = useState<string | null>(null);
   const [networkError, setNetworkError] = useState("");
   const [forgetting, setForgetting] = useState(false);
-  const busy = Boolean(pendingAction || mirrorPending || nodesBusy || forgetting);
+  const { saved: remembered } = useSavedConnections(nodes, refreshing);
+  const [reconnecting, setReconnecting] = useState(false);
+  const busy = Boolean(reconnecting || pendingAction || mirrorPending || nodesBusy || forgetting);
   const forgetNetwork = async (id: string, bound: boolean) => {
     setNetworkError("");
     setForgetting(true);
@@ -293,13 +296,11 @@ export function ConnectView({
               const nodeDevices = devicesByNode.get(node.id) ?? [];
               const isWirelessOpen = wirelessNodeId === node.id;
               const isHyperConnectOpen = hyperConnectNodeId === node.id;
-              const nodeMissingRemembered =
-                node.id === activeNodeId
-                  ? remembered.filter(
-                      ({ address }) =>
-                        !nodeDevices.some((d) => d.serial === address),
-                    )
-                  : [];
+              const savedHere = remembered.filter(item => item.nodeId === node.id);
+              const nodeMissingRemembered = savedHere.filter(item => item.accountId
+                ? !isHyperConnectOpen && !nodeDevices.some(d =>
+                    d.hyperConnect?.accountId === item.accountId && d.hyperConnect?.ip === item.address)
+                : !nodeDevices.some(d => d.serial === item.address));
 
               return (
                 <section
@@ -570,10 +571,7 @@ export function ConnectView({
                         const isSelected =
                           node.id === activeNodeId &&
                           device.transportId.toString() === selectedTransportId;
-                        const saved =
-                          node.id === activeNodeId
-                            ? remembered.find((r) => r.address === device.serial)
-                            : undefined;
+                        const saved = savedHere.find(r => !r.accountId && r.address === device.serial);
                         return (
                           <div
                             key={`${node.id}:${device.transportId.toString()}`}
@@ -663,15 +661,15 @@ export function ConnectView({
 
                       {nodeMissingRemembered.map((saved) => (
                         <div
-                          key={saved.address}
+                          key={JSON.stringify([saved.accountId, saved.address])}
                           className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-border px-3 py-2 text-xs"
                         >
                           <div>
                             <strong className="font-mono">
-                              {saved.address}
+                              {saved.accountId ? saved.name + " · Hyper Connect" : saved.address}
                             </strong>{" "}
                             <span className="text-muted-foreground">
-                              · {REMEMBERED_LABELS[saved.state]}
+                              · {saved.accountId && !saved.paused ? "离线" : REMEMBERED_LABELS[saved.state]}
                             </span>
                           </div>
                           <div className="flex gap-1.5">
@@ -679,14 +677,16 @@ export function ConnectView({
                               size="xs"
                               variant="outline"
                               disabled={busy}
-                              onClick={() =>
-                                void onConnect(saved.address, node.id)
-                              }
+                              onClick={async () => {
+                                setReconnecting(true);
+                                try { await onReconnect(saved); }
+                                finally { setReconnecting(false); }
+                              }}
                               type="button"
                             >
                               重连
                             </Button>
-                            <Button
+                            {!saved.accountId && <Button
                               size="xs"
                               variant="ghost"
                               disabled={busy}
@@ -696,7 +696,7 @@ export function ConnectView({
                               type="button"
                             >
                               移除
-                            </Button>
+                            </Button>}
                           </div>
                         </div>
                       ))}
