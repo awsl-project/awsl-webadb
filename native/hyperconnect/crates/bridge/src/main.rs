@@ -704,7 +704,12 @@ async fn handle_media_ws(mut socket: WebSocket, open: Arc<state::OpenScreen>) {
         };
         match frame {
             Ok(frame) => {
-                if socket.send(Message::Binary(frame.into())).await.is_err() {
+                let sent = tokio::select! {
+                    _ = control.wait_stopped() => break,
+                    result = socket.send(Message::Binary(frame.into())) => result,
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(8)) => break,
+                };
+                if sent.is_err() {
                     break;
                 }
             }
