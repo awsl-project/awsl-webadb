@@ -188,6 +188,7 @@ test("stopping a clone explicitly targets its Android user", async () => {
 });
 
 test("app list exposes distinct clone labels, running state and favorites", async () => {
+  const { workspacePlugins } = await import("../src/web/components/Launcher");
   const { AppsView } = await import("../src/web/components/AppsView");
   const apps = [0, 999].map((userId) => ({
     userId,
@@ -199,6 +200,8 @@ test("app list exposes distinct clone labels, running state and favorites", asyn
   }));
   const html = renderToStaticMarkup(
     <AppsView
+      plugins={workspacePlugins()}
+      recentCount={0}
       apps={apps}
       error=""
       pending=""
@@ -221,6 +224,7 @@ test("app list exposes distinct clone labels, running state and favorites", asyn
 });
 
 test("phone desktop home renders status bar, widgets, unified app tiles and navigation", async () => {
+  const { internalApps, workspacePlugins } = await import("../src/web/components/Launcher");
   const { PhoneStatusBar } = await import("../src/web/components/PhoneStatusBar");
   const { PhoneDock } = await import("../src/web/components/PhoneDock");
   const { WorkspaceHome } = await import("../src/web/components/WorkspaceHome");
@@ -234,6 +238,7 @@ test("phone desktop home renders status bar, widgets, unified app tiles and navi
   };
   const statusHtml = renderToStaticMarkup(
     <PhoneStatusBar
+      plugins={workspacePlugins()}
       switcher={{ nodes: [], devices: [], current: null, onSelect: () => {}, onReconnect: async () => false }}
       wireless={false}
       debugVideo={false}
@@ -252,7 +257,6 @@ test("phone desktop home renders status bar, widgets, unified app tiles and navi
   expect(statusHtml).toContain("86%");
   expect(statusHtml).toContain('aria-label="设备状态与快捷控制"');
   expect(statusHtml).not.toContain('aria-label="桌面设置"');
-  const { internalApps } = await import("../src/web/components/Launcher");
 
   const homeHtml = renderToStaticMarkup(
     <WorkspaceHome

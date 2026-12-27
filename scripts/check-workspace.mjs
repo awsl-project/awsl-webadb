@@ -307,7 +307,8 @@ export async function checkWorkspace(url) {
         const canvas = page.locator(".app-stream-layout canvas.live");
         await canvas.waitFor();
         await click("设备状态与快捷控制");
-        await page.getByRole("switch", { name: "视频调试信息" }).click();
+        await page.getByRole("button", { name: "调试信息", pressed: false }).click();
+        await page.getByRole("button", { name: "调试信息", pressed: true }).waitFor();
         await page.keyboard.press("Escape");
         await page.locator(".video-stats").filter({ hasText: /32×32 .*FPS/ }).waitFor();
         if (frames.length < 5)
@@ -462,6 +463,23 @@ async function checkHyperConnect(browser, url) {
   await page.getByRole("button", { name: "打开音乐" }).waitFor();
   await page.reload();
   await page.getByRole("button", { name: "打开音乐" }).waitFor();
+  const adbTools = '[data-tool="files"], [data-tool="controls"], [data-tool="phone"], [data-tool="camera"]';
+  const home = page.locator(".phone-home");
+  assert.equal(await home.locator(adbTools).count(), 0);
+  await click("设备状态与快捷控制");
+  assert.equal(await page.locator(".phone-quick-toggles").count(), 0);
+  await page.getByRole("button", { name: "调试信息", pressed: false }).waitFor();
+  await click("管理设备");
+  await click("关闭设备连接");
+  await click("全部应用");
+  const drawerTools = page.locator(".app-drawer:visible");
+  await drawerTools.getByRole("button", { name: "打开WebADB 设置" }).waitFor();
+  assert.equal(await drawerTools.locator(adbTools).count(), 0);
+  await click("抽屉选项");
+  await page.getByRole("menuitem", { name: "整理桌面" }).click();
+  await click("从桌面移除WebADB 设置");
+  await click("固定到桌面WebADB 设置");
+  await click("关闭全部应用");
   const keyframe = page.waitForRequest(req => req.url().endsWith("/desktop/keyframe"));
   await click("打开手机镜像");
   await keyframe;
@@ -565,6 +583,8 @@ async function checkHyperConnect(browser, url) {
   adbSelected = true;
   await page.locator(".device-card").filter({ hasText: ":5555" }).click();
   await desktopClosed;
+  await home.getByRole("button", { name: "打开文件管理" }).waitFor();
+  assert.equal(await home.locator(adbTools).count(), 4);
   const mirror = page.locator(".mirror-manager-window:visible");
   assert.equal(await mirror.count(), 0);
   await click("打开手机镜像");
@@ -642,8 +662,10 @@ async function checkHyperConnect(browser, url) {
   assert(closeButton.x + closeButton.width <= page.viewportSize().width);
   await click("显示桌面");
   adbOffline = true;
+  const offline = page.waitForResponse(res => res.url().endsWith("/api/health?devices=1") && res.status() === 503);
   await refresh();
-  await page.locator(".connection-banner").getByText(/ADB 服务不可用/).waitFor();
+  await offline;
+  assert.equal(await page.locator(".connection-banner").count(), 0);
   await page.getByRole("button", { name: "打开地图" }).waitFor();
   assert.deepEqual(errors, []);
   await page.close();

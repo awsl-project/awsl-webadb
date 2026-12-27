@@ -6,9 +6,9 @@ import {
   BatteryLow,
   Bell,
   Camera,
-  ChevronRight,
+  Gauge,
   ChevronDown,
-  Link2,
+  MonitorSmartphone,
   Power,
   Usb,
   Volume2,
@@ -18,11 +18,12 @@ import {
 import type { DeviceSnapshot, PanelView } from "../types";
 import type { CameraState } from "../../shared/sessions";
 import type { DeviceConnectionError } from "../lib/device-health";
-import { SettingSwitch } from "./ui/choice";
+import type { WorkspacePlugins } from "./Launcher";
 import { Button } from "./ui/button";
 import { DeviceSwitcher, type DeviceSwitcherProps } from "./DeviceSwitcher";
 
 interface PhoneStatusBarProps {
+  plugins: WorkspacePlugins;
   switcher: DeviceSwitcherProps;
   debugVideo: boolean;
   onDebugVideo: (value: boolean) => void;
@@ -46,6 +47,7 @@ const connectionLabels: Record<DeviceConnectionError["kind"], string> = {
 };
 
 export const PhoneStatusBar = memo(function PhoneStatusBar({
+  plugins,
   switcher,
   debugVideo,
   onDebugVideo,
@@ -66,6 +68,8 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
 
   const ConnectionIcon = wireless ? Wifi : Usb;
   const online = Boolean(deviceName) && !connectionError;
+  const showControls = online && plugins.supports("controls");
+  const showDebug = online && (plugins.supports("mirror") || plugins.capabilities.appWindows);
   const batteryNum = Number.parseInt(snapshot.batteryLevel, 10);
   const hasBattery = Number.isFinite(batteryNum);
   const lowBattery = hasBattery && batteryNum < 20;
@@ -124,7 +128,7 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
         </Button>
       </div>
 
-      {camera?.enabled ? (
+      {plugins.supports("camera") && camera?.enabled ? (
         <button
           type="button"
           onClick={onOpenCamera}
@@ -171,7 +175,7 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
               ? connectionLabels[connectionError]
               : deviceName || "未连接设备"}
           </span>
-          {online && !switcher.current?.hyperConnect && snapshot.batteryLevel !== "—" ? (
+          {showControls && hasBattery ? (
             <span
               className={`inline-flex items-center gap-1 border-l border-current/15 pl-1.5 font-mono text-xs tabular-nums ${
                 lowBattery ? "text-amber-400" : "opacity-85"
@@ -191,28 +195,7 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
             aria-label="设备状态与快捷控制"
           >
             <DeviceSwitcher {...switcher} onClose={() => setPopoverOpen(false)} />
-            {online && !switcher.current?.hyperConnect && <>
-              <div className="truncate px-1 text-xs opacity-75">
-                {[snapshot.manufacturer, snapshot.androidVersion !== "—" ? "Android " + snapshot.androidVersion : "",
-                  snapshot.resolution, snapshot.batteryStatus].filter(value => value && value !== "—").join(" · ")}
-              </div>
-              {hasBattery ? (
-                <div className="phone-battery-bar" aria-hidden="true">
-                  <div
-                    className={`phone-battery-fill ${
-                      snapshot.batteryStatus === "充电中"
-                        ? "is-charging"
-                        : lowBattery
-                          ? "is-low"
-                          : ""
-                    }`}
-                    style={{
-                      width: `${Math.min(100, Math.max(4, batteryNum))}%`,
-                    }}
-                  />
-                </div>
-              ) : null}
-
+            {showControls && (
               <div className="phone-quick-toggles">
                 <button
                   type="button"
@@ -265,28 +248,23 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
                   <span>音量+</span>
                 </button>
               </div>
-            </>}
-            {online && <div className="flex items-center justify-between gap-3 px-1">
-              <div>
-                <div className="text-sm font-medium">视频调试信息</div>
-                <div className="text-xs opacity-75">各窗口的分辨率、延迟、接收速率和帧率</div>
-              </div>
-              <SettingSwitch label="视频调试信息" checked={debugVideo} onChange={onDebugVideo} />
-            </div>}
-            <button
-              type="button"
-              className="phone-popover-footer-btn"
-              onClick={() => {
+            )}
+            <div className="flex gap-2">
+              {showDebug && (
+                <button type="button" className="phone-popover-footer-btn" aria-pressed={debugVideo}
+                  title="显示或隐藏所有窗口的视频调试信息" onClick={() => onDebugVideo(!debugVideo)}>
+                  <Gauge className="size-4" aria-hidden="true" />
+                  调试信息
+                </button>
+              )}
+              <button type="button" className="phone-popover-footer-btn" onClick={() => {
                 setPopoverOpen(false);
                 onOpen("connect");
-              }}
-            >
-              <span className="flex items-center gap-2">
-                <Link2 className="size-3.5 opacity-75" aria-hidden="true" />
-                <span>管理设备连接</span>
-              </span>
-              <ChevronRight className="size-4 opacity-60" aria-hidden="true" />
-            </button>
+              }}>
+                <MonitorSmartphone className="size-4" aria-hidden="true" />
+                管理设备
+              </button>
+            </div>
           </div>
         ) : null}
       </div>
