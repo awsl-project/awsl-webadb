@@ -7,6 +7,7 @@ import {
   Bell,
   Camera,
   ChevronRight,
+  ChevronDown,
   Link2,
   Power,
   Usb,
@@ -19,8 +20,10 @@ import type { CameraState } from "../../shared/sessions";
 import type { DeviceConnectionError } from "../lib/device-health";
 import { SettingSwitch } from "./ui/choice";
 import { Button } from "./ui/button";
+import { DeviceSwitcher, type DeviceSwitcherProps } from "./DeviceSwitcher";
 
 interface PhoneStatusBarProps {
+  switcher: DeviceSwitcherProps;
   debugVideo: boolean;
   onDebugVideo: (value: boolean) => void;
   deviceName?: string;
@@ -43,6 +46,7 @@ const connectionLabels: Record<DeviceConnectionError["kind"], string> = {
 };
 
 export const PhoneStatusBar = memo(function PhoneStatusBar({
+  switcher,
   debugVideo,
   onDebugVideo,
   deviceName,
@@ -147,19 +151,13 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
         <button
           type="button"
           className="phone-status-chip"
-          onClick={() => {
-            if (!online) {
-              onOpen("connect");
-              return;
-            }
-            setPopoverOpen((open) => !open);
-          }}
+          onClick={() => setPopoverOpen(open => !open)}
           aria-expanded={popoverOpen}
           aria-haspopup="dialog"
           aria-label="设备状态与快捷控制"
           title={
             online
-              ? `${deviceName} · ${wireless ? "无线" : "USB"} · 点击展开快捷状态`
+              ? `${deviceName} · ${wireless ? "无线" : "USB"} · 切换设备与快捷控制`
               : "管理设备连接"
           }
         >
@@ -173,7 +171,7 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
               ? connectionLabels[connectionError]
               : deviceName || "未连接设备"}
           </span>
-          {online && snapshot.batteryLevel !== "—" ? (
+          {online && !switcher.current?.hyperConnect && snapshot.batteryLevel !== "—" ? (
             <span
               className={`inline-flex items-center gap-1 border-l border-current/15 pl-1.5 font-mono text-xs tabular-nums ${
                 lowBattery ? "text-amber-400" : "opacity-85"
@@ -183,125 +181,98 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
               {snapshot.batteryLevel}
             </span>
           ) : null}
+          <ChevronDown className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
         </button>
 
-        {popoverOpen && online ? (
+        {popoverOpen ? (
           <div
             className="phone-status-popover"
             role="dialog"
             aria-label="设备状态与快捷控制"
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="size-2 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]" />
-                  <strong className="truncate text-sm font-semibold">
-                    {deviceName}
-                  </strong>
-                </div>
-                <p className="mt-1 mb-0 truncate text-xs opacity-70">
-                  {snapshot.manufacturer !== "—"
-                    ? `${snapshot.manufacturer} · `
-                    : ""}
-                  {snapshot.androidVersion !== "—"
-                    ? `Android ${snapshot.androidVersion}`
-                    : "已连接"}
-                  {snapshot.resolution !== "—"
-                    ? ` · ${snapshot.resolution}`
-                    : ""}
-                </p>
+            <DeviceSwitcher {...switcher} onClose={() => setPopoverOpen(false)} />
+            {online && !switcher.current?.hyperConnect && <>
+              <div className="truncate px-1 text-xs opacity-75">
+                {[snapshot.manufacturer, snapshot.androidVersion !== "—" ? "Android " + snapshot.androidVersion : "",
+                  snapshot.resolution, snapshot.batteryStatus].filter(value => value && value !== "—").join(" · ")}
               </div>
               {hasBattery ? (
-                <div
-                  className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 font-mono text-xs font-medium tabular-nums ${
-                    lowBattery
-                      ? "bg-amber-500/20 text-amber-300"
-                      : "bg-current/10"
-                  }`}
-                >
-                  <BatteryIcon className="size-3.5" aria-hidden="true" />
-                  <span>{snapshot.batteryLevel}</span>
+                <div className="phone-battery-bar" aria-hidden="true">
+                  <div
+                    className={`phone-battery-fill ${
+                      snapshot.batteryStatus === "充电中"
+                        ? "is-charging"
+                        : lowBattery
+                          ? "is-low"
+                          : ""
+                    }`}
+                    style={{
+                      width: `${Math.min(100, Math.max(4, batteryNum))}%`,
+                    }}
+                  />
                 </div>
               ) : null}
-            </div>
 
-            {hasBattery ? (
-              <div className="phone-battery-bar" aria-hidden="true">
-                <div
-                  className={`phone-battery-fill ${
-                    snapshot.batteryStatus === "充电中"
-                      ? "is-charging"
-                      : lowBattery
-                        ? "is-low"
-                        : ""
-                  }`}
-                  style={{
-                    width: `${Math.min(100, Math.max(4, batteryNum))}%`,
-                  }}
-                />
+              <div className="phone-quick-toggles">
+                <button
+                  type="button"
+                  className="phone-quick-btn"
+                  disabled={Boolean(controlPending)}
+                  onClick={onQuickScreenshot}
+                  title="截取设备主屏 PNG"
+                >
+                  <Camera className="size-4" aria-hidden="true" />
+                  <span>截屏</span>
+                </button>
+                <button
+                  type="button"
+                  className="phone-quick-btn"
+                  disabled={Boolean(controlPending)}
+                  onClick={() =>
+                    onQuickControl("电源", ["input", "keyevent", "26"])
+                  }
+                  title="唤醒或锁屏"
+                >
+                  <Power className="size-4" aria-hidden="true" />
+                  <span>电源</span>
+                </button>
+                <button
+                  type="button"
+                  className="phone-quick-btn"
+                  disabled={Boolean(controlPending)}
+                  onClick={() =>
+                    onQuickControl("通知栏", [
+                      "cmd",
+                      "statusbar",
+                      "expand-notifications",
+                    ])
+                  }
+                  title="展开手机通知栏"
+                >
+                  <Bell className="size-4" aria-hidden="true" />
+                  <span>通知</span>
+                </button>
+                <button
+                  type="button"
+                  className="phone-quick-btn"
+                  disabled={Boolean(controlPending)}
+                  onClick={() =>
+                    onQuickControl("音量+", ["input", "keyevent", "24"])
+                  }
+                  title="增大媒体音量"
+                >
+                  <Volume2 className="size-4" aria-hidden="true" />
+                  <span>音量+</span>
+                </button>
               </div>
-            ) : null}
-
-            <div className="phone-quick-toggles">
-              <button
-                type="button"
-                className="phone-quick-btn"
-                disabled={Boolean(controlPending)}
-                onClick={onQuickScreenshot}
-                title="截取设备主屏 PNG"
-              >
-                <Camera className="size-4" aria-hidden="true" />
-                <span>截屏</span>
-              </button>
-              <button
-                type="button"
-                className="phone-quick-btn"
-                disabled={Boolean(controlPending)}
-                onClick={() =>
-                  onQuickControl("电源", ["input", "keyevent", "26"])
-                }
-                title="唤醒或锁屏"
-              >
-                <Power className="size-4" aria-hidden="true" />
-                <span>电源</span>
-              </button>
-              <button
-                type="button"
-                className="phone-quick-btn"
-                disabled={Boolean(controlPending)}
-                onClick={() =>
-                  onQuickControl("通知栏", [
-                    "cmd",
-                    "statusbar",
-                    "expand-notifications",
-                  ])
-                }
-                title="展开手机通知栏"
-              >
-                <Bell className="size-4" aria-hidden="true" />
-                <span>通知</span>
-              </button>
-              <button
-                type="button"
-                className="phone-quick-btn"
-                disabled={Boolean(controlPending)}
-                onClick={() =>
-                  onQuickControl("音量+", ["input", "keyevent", "24"])
-                }
-                title="增大媒体音量"
-              >
-                <Volume2 className="size-4" aria-hidden="true" />
-                <span>音量+</span>
-              </button>
-            </div>
-
-            <div className="flex items-center justify-between gap-3 px-1">
+            </>}
+            {online && <div className="flex items-center justify-between gap-3 px-1">
               <div>
                 <div className="text-sm font-medium">视频调试信息</div>
                 <div className="text-xs opacity-75">各窗口的分辨率、延迟、接收速率和帧率</div>
               </div>
               <SettingSwitch label="视频调试信息" checked={debugVideo} onChange={onDebugVideo} />
-            </div>
+            </div>}
             <button
               type="button"
               className="phone-popover-footer-btn"
@@ -312,7 +283,7 @@ export const PhoneStatusBar = memo(function PhoneStatusBar({
             >
               <span className="flex items-center gap-2">
                 <Link2 className="size-3.5 opacity-75" aria-hidden="true" />
-                <span>管理设备连接与切换</span>
+                <span>管理设备连接</span>
               </span>
               <ChevronRight className="size-4 opacity-60" aria-hidden="true" />
             </button>

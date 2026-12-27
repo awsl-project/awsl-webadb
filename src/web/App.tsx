@@ -65,6 +65,7 @@ import { PairingApprovalDialog } from "./components/PairingApprovalDialog";
 import { UploadDialog } from "./components/UploadDialog";
 
 import { WorkspaceHome } from "./components/WorkspaceHome";
+import { createHyperConnectClient } from "./lib/hyperconnect";
 import { PhoneStatusBar } from "./components/PhoneStatusBar";
 import { PhoneDock } from "./components/PhoneDock";
 
@@ -1252,6 +1253,25 @@ export default function App() {
       <section className="desktop-workspace dex-desktop">
         {desktopPreferences.wallpaper === "ocean" && <LakeWallpaper />}
         <PhoneStatusBar
+          switcher={{
+            nodes: nodesHook.nodes,
+            devices: devicesHook.devices,
+            current: devicesHook.selectedDevice,
+            onSelect: handleSelectDevice,
+            onReconnect: async item => {
+              if (!item.accountId) return Boolean(await handleConnect(item.address, item.nodeId));
+              try {
+                const phone = await createHyperConnectClient(item.nodeId).connectDevice({
+                  accountId: item.accountId, ip: item.address,
+                });
+                handleUseHyperConnect(item.nodeId, phone);
+                return phone.state === "device";
+              } catch (error) {
+                showMessage(formatError(error));
+                return false;
+              }
+            },
+          }}
           debugVideo={debugVideo}
           onDebugVideo={(enabled) => {
             setDebugVideo(enabled);

@@ -252,7 +252,10 @@
   top: calc(100% + 10px);
   right: 0;
   z-index: 40;
-  width: min(320px, calc(100vw - 24px));
+  width: min(344px, calc(100vw - 32px));
+  max-height: calc(100dvh - var(--phone-statusbar-height) - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -273,6 +276,32 @@
   box-shadow:
     0 20px 48px rgba(15, 23, 42, 0.16),
     inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.phone-status-popover > * {
+  flex-shrink: 0;
+}
+
+.phone-device-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  text-align: left;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.phone-device-row:hover,
+.phone-device-row[aria-pressed="true"] {
+  background: var(--phone-glass-bg-hover);
+}
+
+.phone-device-row[aria-pressed="true"] > svg {
+  color: var(--primary);
 }
 
 .phone-popover-footer-btn {

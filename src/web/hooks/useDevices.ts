@@ -24,9 +24,28 @@ import { createHyperConnectClient } from "../lib/hyperconnect";
 
 const LAST_PHONE = "webadb.hyperconnect.last-phone";
 
-function phoneKey(device: DeviceRecord) {
+const LAST_DEVICE = "webadb.last-device";
+
+function deviceKey(device: DeviceRecord) {
   const phone = device.hyperConnect;
-  return phone && JSON.stringify([device.nodeId, phone.accountId, phone.ip]);
+  return JSON.stringify(phone
+    ? [device.nodeId, phone.accountId, phone.ip]
+    : [device.nodeId, device.serial]);
+}
+
+function readPreference() {
+  try {
+    return localStorage.getItem(LAST_DEVICE) ?? localStorage.getItem(LAST_PHONE);
+  } catch {
+    return null;
+  }
+}
+
+function rememberDevice(key: string) {
+  try {
+    localStorage.setItem(LAST_DEVICE, key);
+    localStorage.removeItem(LAST_PHONE);
+  } catch {}
 }
 
 function hyperConnectTransportId(deviceId: string): bigint {
@@ -68,6 +87,7 @@ export function useDevices(
     items: RememberedDevice[];
   }>({ nodeId: LOCAL_NODE_ID, items: [] });
   const [selection, setSelection] = useState<DeviceSelection>();
+  const [initialPreference] = useState(readPreference);
   const selectedSerial = selection?.serial ?? "";
   const [pendingAction, setPendingAction] = useState("");
   const [connectionError, setConnectionError] =
@@ -94,14 +114,10 @@ export function useDevices(
         device.state === "device",
     ) ?? null;
   const selectedTransportId = selectedDevice?.transportId.toString() ?? "";
-  const selectedPhone = selectedDevice && phoneKey(selectedDevice);
+  const currentKey = selectedDevice && deviceKey(selectedDevice);
   useEffect(() => {
-    if (!selectedTransportId) return;
-    try {
-      if (selectedPhone) localStorage.setItem(LAST_PHONE, selectedPhone);
-      else localStorage.removeItem(LAST_PHONE);
-    } catch {}
-  }, [selectedPhone, selectedTransportId]);
+    if (currentKey && !readPreference()) rememberDevice(currentKey);
+  }, [currentKey]);
 
   const refreshDevices = useCallback(
     (silent = false) => {
@@ -219,12 +235,12 @@ export function useDevices(
               ? localHealthError
               : null,
           );
-          let previous: DeviceRecord | undefined;
-          try {
-            const key = localStorage.getItem(LAST_PHONE);
-            if (key) previous = aggregated.find(item => item.state === "device" && phoneKey(item) === key);
-          } catch {}
-          setSelection(current => reconcileSelection(aggregated, current ?? previous));
+          setSelection(current => {
+            if (current || !initialPreference) return reconcileSelection(aggregated, current);
+            const matches = aggregated.filter(item => deviceKey(item) === initialPreference);
+            if (matches.length !== 1 || matches[0]?.state !== "device") return undefined;
+            return reconcileSelection(aggregated, matches[0]);
+          });
           if (!silent) onMessage(`已同步 ${aggregated.length} 台设备`);
         } catch (error) {
           if (!mountedRef.current || refreshGenRef.current !== gen) return;
@@ -249,12 +265,13 @@ export function useDevices(
       });
       return task;
     },
-    [onMessage, selectedNodeId],
+    [initialPreference, onMessage, selectedNodeId],
   );
 
   const selectDevice = useCallback(
     (device: DeviceRecord) => {
       if (device.state !== "device") return;
+      rememberDevice(deviceKey(device));
       setSelection(reconcileSelection(devices, device));
     },
     [devices],
@@ -270,6 +287,7 @@ export function useDevices(
           (!targetNode || normalizeNodeId(item.nodeId) === targetNode),
       );
       if (!device) return;
+      rememberDevice(deviceKey(device));
       setSelection(reconcileSelection(devices, device));
     },
     [devices],
@@ -279,6 +297,7 @@ export function useDevices(
     const node = nodesRef.current.find(item => item.id === nodeId);
     if (!node || device.state !== "device") return;
     const record = hyperConnectRecord(node, device);
+    rememberDevice(deviceKey(record));
     refreshGenRef.current++;
     setRefreshing(false);
     setDevices(items => [...items.filter(item => item.nodeId !== nodeId || item.hyperConnect?.id !== device.id), record]);
@@ -335,6 +354,7 @@ export function useDevices(
           (device) =>
             device.serial === parsed.address && device.state === "device",
         );
+        if (matched) rememberDevice(deviceKey(matched));
         await refreshDevices(true);
         setSelection((current) =>
           reconcileSelection(
