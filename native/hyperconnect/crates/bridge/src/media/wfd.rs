@@ -14,7 +14,7 @@ use std::{
 use tokio::{
     io::AsyncReadExt,
     net::{TcpStream, UdpSocket},
-    sync::broadcast,
+    sync::{Notify, broadcast},
     task::JoinHandle,
 };
 
@@ -25,6 +25,7 @@ const RTCP_RECEIVER_REPORT: [u8; 8] = [0x80, 201, 0, 1, 0x58, 0x43, 0x4c, 0x42];
 pub struct WfdStream {
     control: Arc<Control>,
     frames: broadcast::Sender<Vec<u8>>,
+    viewer_joined: Arc<Notify>,
     task: Option<JoinHandle<()>>,
 }
 
@@ -52,12 +53,30 @@ impl WfdStream {
         Ok(Self {
             control,
             frames,
+            viewer_joined: Arc::new(Notify::new()),
             task: Some(task),
         })
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Vec<u8>> {
-        self.frames.subscribe()
+        let rx = self.frames.subscribe();
+        self.viewer_joined.notify_one();
+        rx
+    }
+
+    pub fn viewer_timeout(&self) -> impl Future<Output = ()> + use<> {
+        let frames = self.frames.clone();
+        let joined = self.viewer_joined.clone();
+        async move {
+            loop {
+                frames.closed().await;
+                if tokio::time::timeout(Duration::from_secs(20), joined.notified()).await.is_err()
+                    && frames.receiver_count() == 0
+                {
+                    return;
+                }
+            }
+        }
     }
 
     pub fn request_keyframe(&self) {

@@ -52,6 +52,13 @@ export function useHyperConnectWindows(
     setRetry(undefined);
     setOpeningName("");
     if (!deviceId) return;
+    const cleanupKey = JSON.stringify(["webadb.cast.cleanup", nodeId, device?.accountId, deviceId]);
+    const release = (id: string) => void client.closeScreen(deviceId, id).catch(() => {});
+    try {
+      const ids = sessionStorage.getItem(cleanupKey);
+      sessionStorage.removeItem(cleanupKey);
+      if (ids) ids.split(",").forEach(release);
+    } catch {}
     const events = new EventSource(nodeApiPath(nodeId, "/api/hyperconnect/events"));
     events.onmessage = event => {
       let msg;
@@ -68,9 +75,13 @@ export function useHyperConnectWindows(
         patch(msg.screen.streamId, { screen: msg.screen });
       }
     };
-    const closeWindows = () => {
+    const closeWindows = (event?: PageTransitionEvent) => {
       pending.current = new Set();
-      for (const { id } of windowsRef.current) void client.closeScreen(deviceId, id).catch(() => {});
+      const ids = windowsRef.current.map(win => win.id);
+      if (event && !event.persisted && ids.length) {
+        try { sessionStorage.setItem(cleanupKey, ids.join(",")); } catch {}
+      }
+      ids.forEach(release);
       update([]);
       setRetry(undefined);
       setOpeningName("");

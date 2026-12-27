@@ -933,6 +933,7 @@ impl BridgeState {
             .context("failed to start WFD stream")?;
 
         let stream_id = Uuid::new_v4().to_string();
+        let viewer_timeout = wfd.viewer_timeout();
         let dto = config_to_dto(&stream_id, device_id, &resolved_kind, pkg.clone(), &cfg);
         let open = Arc::new(OpenScreen {
             info: RwLock::new(dto.clone()),
@@ -957,7 +958,19 @@ impl BridgeState {
         let kind_clone = resolved_kind.clone();
         let pkg_clone = pkg.clone();
         tokio::spawn(async move {
-            while let Ok(ev) = rx.recv().await {
+            tokio::pin!(viewer_timeout);
+            loop {
+                let ev = tokio::select! {
+                    _ = &mut viewer_timeout => {
+                        let _ = state.close_screen_internal(&did, &sid, "no media viewers").await;
+                        break;
+                    }
+                    event = rx.recv() => match event {
+                        Ok(ev) => ev,
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                };
                 match ev {
                     ScreenEvent::ConfigurationChanged(new_cfg) => {
                         if let Some(o) = open_weak.upgrade() {

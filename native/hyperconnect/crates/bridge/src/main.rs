@@ -695,7 +695,14 @@ async fn handle_media_ws(mut socket: WebSocket, open: Arc<state::OpenScreen>) {
         wfd.subscribe()
     };
     loop {
-        match rx.recv().await {
+        let frame = tokio::select! {
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                _ => continue,
+            },
+            frame = rx.recv() => frame,
+        };
+        match frame {
             Ok(frame) => {
                 if socket.send(Message::Binary(frame.into())).await.is_err() {
                     break;
