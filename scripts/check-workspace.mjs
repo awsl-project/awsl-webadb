@@ -398,7 +398,7 @@ async function checkHyperConnect(browser, url) {
   let adbOffline = false;
   let adbSelected = false;
   let failApp = true;
-  let closingMirror = false;
+  let busyMirrorReplies = 0;
   const adbApp = { packageName: "org.example.adb", name: "ADB 应用", userId: 0, system: false, metadataReady: true };
   const screens = [];
   const errors = [];
@@ -434,8 +434,8 @@ async function checkHyperConnect(browser, url) {
     }
     if (path.endsWith("/screens")) {
       const request = route.request().postDataJSON();
-      if (request.kind === "desktop" && closingMirror) {
-        closingMirror = false;
+      if (request.kind === "desktop" && busyMirrorReplies > 0) {
+        busyMirrorReplies--;
         return route.fulfill({ status: 400, json: { message: "this app or desktop mirror is already open; close the existing window first" } });
       }
       if (request.kind === "app" && failApp) {
@@ -560,10 +560,10 @@ async function checkHyperConnect(browser, url) {
   await released;
   await page.getByRole("button", { name: "打开地图" }).waitFor();
   assert.equal(await win.count(), 0);
-  closingMirror = true;
+  busyMirrorReplies = 7;
   await click("打开手机镜像");
-  await win.waitFor();
-  assert.equal(closingMirror, false);
+  await win.waitFor({ timeout: 15_000 });
+  assert.equal(busyMirrorReplies, 0);
   await click("显示桌面");
   adbOffline = true;
   await refresh();
