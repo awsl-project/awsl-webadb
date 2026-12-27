@@ -15,13 +15,13 @@
 }
 
 .desktop-shell .aspect-window:not(.filled) {
-  --chrome-height: calc(44px + var(--mirror-nav, 0px));
+  --frame-width: calc(2px + var(--sidebar-space, 0px));
   --available-height: min(var(--window-height), var(--window-limit));
   --content-height: min(
     var(--available-height) - var(--chrome-height),
-    (100vw - 2px) / var(--content-aspect)
+    (100vw - var(--frame-width)) / var(--content-aspect)
   );
-  --fitted-width: calc(var(--content-height) * var(--content-aspect) + 2px);
+  --fitted-width: calc(var(--content-height) * var(--content-aspect) + var(--frame-width));
   width: var(--fitted-width) !important;
   height: calc(var(--content-height) + var(--chrome-height)) !important;
   min-width: 0;
@@ -37,8 +37,8 @@
   top: clamp(var(--phone-statusbar-height), var(--fit-y, var(--phone-statusbar-height) + var(--room-y) / 2), var(--phone-statusbar-height) + var(--room-y)) !important;
 }
 
-.hyperconnect-mirror {
-  --mirror-nav: calc(40px + env(safe-area-inset-bottom));
+.mirror-manager-window {
+  --sidebar-space: var(--mirror-sidebar-width);
 }
 
 .app-window .window-titlebar {
@@ -63,7 +63,7 @@
   }
 }
 
-.desktop-shell :is(.android-app-stream-window, .hyperconnect-mirror) {
+.desktop-shell :is(.android-app-stream-window, .mirror-manager-window) {
   container-type: inline-size;
 }
 
@@ -72,7 +72,7 @@
 }
 
 @container (width < 355px) {
-  :is(.app-window, .hyperconnect-mirror) .window-action {
+  :is(.app-window, .mirror-manager-window) .window-action {
     min-width: 0;
     width: clamp(26px, 11cqw, 32px);
   }
@@ -136,7 +136,6 @@
 
   .mobile-shell .desktop-window.file-manager-window,
   .mobile-shell .desktop-window.mirror-manager-window,
-  .mobile-shell .desktop-window.hyperconnect-mirror,
   .mobile-shell .desktop-window.android-app-stream-window {
     position: fixed;
     inset: 0 0 0 !important;

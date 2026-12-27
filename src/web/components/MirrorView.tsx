@@ -43,6 +43,33 @@ interface MirrorSidebarProps {
   onScreenshot: () => void;
 }
 
+export function MirrorNavigation({
+  mirrorRunning, onPressBack, onPressHome, onPressAppSwitch, onRotate, onInput,
+}: Pick<MirrorSidebarProps, "mirrorRunning" | "onPressBack" | "onPressHome" | "onPressAppSwitch"> & {
+  onRotate?: () => void;
+  onInput?: () => void;
+}) {
+  const actions = [
+    { label: "返回 (Esc)", icon: "arrow_back", run: onPressBack },
+    { label: "主页 (Home)", icon: "home", run: onPressHome },
+    { label: "最近任务", icon: "apps", run: onPressAppSwitch },
+    { label: "旋转", icon: "screen_rotation", run: onRotate },
+    { label: "输入文字", icon: "keyboard", run: onInput },
+  ];
+  return (
+    <div className="screen-sidebar-group">
+      <div className="screen-icon-column">
+        {actions.map(({ label, icon, run }) => run && (
+          <Button key={icon} variant="unstyled" size="unstyled" className="ghost-button screen-icon-button"
+            disabled={!mirrorRunning} aria-label={label} title={label} onClick={run}>
+            <Icon name={icon} />
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function MirrorSidebar({
   onEnterFullscreen,
   mirrorPending,
@@ -176,58 +203,13 @@ export function MirrorSidebar({
         </div>
       </div>
 
-      <div className="screen-sidebar-group">
-        <div className="screen-icon-column">
-          <Button
-            variant="unstyled"
-            size="unstyled"
-            className="ghost-button screen-icon-button"
-            onClick={onPressBack}
-            disabled={!mirrorRunning}
-            aria-label="返回 (Esc)"
-            title="返回 (Esc)"
-          >
-            <Icon aria-hidden="true" className="ui-icon" name="arrow_back" />
-          </Button>
-          <Button
-            variant="unstyled"
-            size="unstyled"
-            className="ghost-button screen-icon-button"
-            onClick={onPressHome}
-            disabled={!mirrorRunning}
-            aria-label="主页 (Home)"
-            title="主页 (Home)"
-          >
-            <Icon aria-hidden="true" className="ui-icon" name="home" />
-          </Button>
-          <Button
-            variant="unstyled"
-            size="unstyled"
-            className="ghost-button screen-icon-button"
-            onClick={onPressAppSwitch}
-            disabled={!mirrorRunning}
-            aria-label="最近任务"
-            title="最近任务"
-          >
-            <Icon aria-hidden="true" className="ui-icon" name="apps" />
-          </Button>
-          <Button
-            variant="unstyled"
-            size="unstyled"
-            className="ghost-button screen-icon-button"
-            onClick={onRotate}
-            disabled={!mirrorRunning}
-            aria-label="旋转"
-            title="旋转"
-          >
-            <Icon
-              aria-hidden="true"
-              className="ui-icon"
-              name="screen_rotation"
-            />
-          </Button>
-        </div>
-      </div>
+      <MirrorNavigation
+        mirrorRunning={mirrorRunning}
+        onPressBack={onPressBack}
+        onPressHome={onPressHome}
+        onPressAppSwitch={onPressAppSwitch}
+        onRotate={onRotate}
+      />
 
       <div className="screen-sidebar-group">
         <div className="screen-icon-column">

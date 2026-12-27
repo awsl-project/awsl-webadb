@@ -403,11 +403,11 @@ input:focus-visible {
 
 .mirror-window-layout {
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr);
+  grid-template-columns: var(--mirror-sidebar-width) minmax(0, 1fr);
 }
 
 .mirror-window-layout .screen-sidebar {
-  max-width: 52px;
+  max-width: var(--mirror-sidebar-width);
   padding-top: 7px;
 }
 

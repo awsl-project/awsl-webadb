@@ -471,6 +471,13 @@ async function checkHyperConnect(browser, url) {
   assert.equal(await win.evaluate(el => getComputedStyle(el).resize), "none");
   assert.equal(await win.locator(".cursor-nwse-resize > span").count(), 0);
   assert.equal(await win.getByTitle("刷新画面关键帧").count(), 0);
+  const navigation = async mirror => {
+    const sidebar = mirror.locator(".screen-sidebar");
+    for (const name of ["返回 (Esc)", "主页 (Home)", "最近任务"]) {
+      await sidebar.getByRole("button", { name, exact: true }).waitFor();
+    }
+  };
+  await navigation(win);
   const display = win.locator(".hyperconnect-display");
   await win.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
   const beforeResize = await display.boundingBox();
@@ -515,6 +522,16 @@ async function checkHyperConnect(browser, url) {
   assert(Math.abs(size.width / size.height - 1.5) < 0.01);
   const body = await win.locator(".window-body").boundingBox();
   assert.equal((await display.boundingBox()).height, body.height);
+  await click("等比最大化地图");
+  const fitted = await display.boundingBox();
+  assert(Math.abs(fitted.width / fitted.height - 1.5) < 0.01);
+  await click("还原地图");
+  await win.getByRole("button", { name: "更多操作" }).click();
+  await page.getByRole("menuitem", { name: "铺满工作区" }).click();
+  assert.equal((await win.boundingBox()).width, page.viewportSize().width);
+  await win.getByRole("button", { name: "更多操作" }).click();
+  await page.getByRole("menuitem", { name: "还原", exact: true }).click();
+  assert.deepEqual(await win.locator(".window-body").boundingBox(), body);
   await page.setViewportSize({ width: 320, height: 590 });
   await page.locator(".mobile-shell .app-window:visible").waitFor();
   await win.getByRole("button", { name: "更多操作" }).click();
@@ -542,6 +559,7 @@ async function checkHyperConnect(browser, url) {
   assert.equal(await mirror.count(), 0);
   await click("打开手机镜像");
   await mirror.waitFor();
+  await navigation(mirror);
   await click("显示桌面");
   await click("全部应用");
   const drawer = page.locator(".app-drawer:visible");

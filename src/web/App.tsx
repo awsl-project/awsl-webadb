@@ -1262,6 +1262,7 @@ export default function App() {
 
         <DesktopWindow
           state={mirrorWindow}
+          showResizeGrip={false}
           title="手机镜像"
           icon="phone_android"
           active={activeTool === "mirror"}

@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { AppWindowMenu, WindowMenuItem, type AppControls } from "./AppWindowTools";
+import { mirrorSidebarWidth, windowChrome } from "../lib/window-frame";
 import { AppIconImage } from "./AppIconImage";
 
 export interface DesktopWindowState {
@@ -84,6 +85,7 @@ export function DesktopWindow({
   const windowRef = useRef<HTMLElement | null>(null);
   const observeResize = Boolean(onResize && (!contentAspect || filled));
   const expanded = state.maximized || filled;
+  const visibleGrip = showResizeGrip && !appControls;
   const resizeRef = useRef(onResize);
   resizeRef.current = onResize;
   const resizeDragRef = useRef<{
@@ -172,7 +174,7 @@ export function DesktopWindow({
     if (!r || r.pointerId !== event.pointerId || !onResize) return;
     const dx = event.clientX - r.startX;
     const dy = event.clientY - r.startY;
-    const nextW = Math.max(contentAspect && !showResizeGrip ? 190 : 260, Math.round(r.origW + dx));
+    const nextW = Math.max(260, Math.round(r.origW + dx));
     const nextH = Math.max(260, Math.round(r.origH + dy));
     onResize(nextW, nextH, Math.abs(dx) > Math.abs(dy));
   };
@@ -259,7 +261,7 @@ export function DesktopWindow({
       style={
         {
           display: state.minimized ? "none" : undefined,
-          resize: showResizeGrip ? undefined : "none",
+          resize: visibleGrip ? undefined : "none",
           left: contentAspect
             ? `clamp(0px, ${state.x}px, 100% - var(--fitted-width))`
             : Math.max(
@@ -269,6 +271,8 @@ export function DesktopWindow({
           width: contentAspect ? undefined : state.width,
           height: contentAspect ? undefined : state.height,
           zIndex: state.zIndex,
+          "--mirror-sidebar-width": mirrorSidebarWidth + "px",
+          "--chrome-height": windowChrome + "px",
           "--content-aspect": contentAspect,
           "--fit-x": state.fitPosition && `${state.fitPosition.x}px`,
           "--fit-y": state.fitPosition && `${state.fitPosition.y}px`,
@@ -348,7 +352,7 @@ export function DesktopWindow({
           onPointerUp={handleResizeUp}
           onPointerCancel={handleResizeUp}
         >
-          {showResizeGrip && <span className="pointer-events-none absolute right-1 bottom-1 block size-2.5 rounded-br border-r-2 border-b-2 border-muted-foreground/60" />}
+          {visibleGrip && <span className="pointer-events-none absolute right-1 bottom-1 block size-2.5 rounded-br border-r-2 border-b-2 border-muted-foreground/60" />}
         </div>
       ) : null}
     </section>
