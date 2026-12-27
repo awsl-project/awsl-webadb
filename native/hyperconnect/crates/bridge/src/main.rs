@@ -689,13 +689,13 @@ async fn ws_media(
 }
 
 async fn handle_media_ws(mut socket: WebSocket, open: Arc<state::OpenScreen>) {
-    let mut rx = {
-        let wfd = open.wfd.lock().await;
-        wfd.request_keyframe();
-        wfd.subscribe()
+    let Some((mut rx, control)) = open.wfd.lock().await.subscribe() else {
+        return;
     };
+    control.request_keyframe();
     loop {
         let frame = tokio::select! {
+            _ = control.wait_stopped() => break,
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                 _ => continue,
@@ -704,12 +704,17 @@ async fn handle_media_ws(mut socket: WebSocket, open: Arc<state::OpenScreen>) {
         };
         match frame {
             Ok(frame) => {
-                if socket.send(Message::Binary(frame.into())).await.is_err() {
+                let sent = tokio::select! {
+                    _ = control.wait_stopped() => break,
+                    result = socket.send(Message::Binary(frame.into())) => result,
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(8)) => break,
+                };
+                if sent.is_err() {
                     break;
                 }
             }
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                open.wfd.lock().await.request_keyframe();
+                control.request_keyframe();
             }
             Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
         }

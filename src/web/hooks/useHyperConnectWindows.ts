@@ -121,7 +121,8 @@ export function useHyperConnectWindows(
     try {
       setOpeningName(app?.name ?? "手机投屏");
       let screen: HyperConnectScreen;
-      const deadline = performance.now() + 6000;
+      // A lost pagehide can leave the RTC peer, viewer grace and phone close pending in sequence.
+      const deadline = performance.now() + (kind === "desktop" ? 40_000 : 6000);
       for (let delay = 250; ; delay = Math.min(delay * 2, 1500)) {
         if (opening !== pending.current) return;
         try {

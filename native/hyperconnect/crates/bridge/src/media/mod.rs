@@ -36,10 +36,10 @@ impl Control {
     }
 
     pub async fn wait_stopped(&self) {
-        if self.stopped.load(Ordering::Acquire) {
-            return;
+        let notified = self.stop_wake.notified();
+        if !self.stopped.load(Ordering::Acquire) {
+            notified.await;
         }
-        self.stop_wake.notified().await;
     }
 
     pub fn request_keyframe(&self) {

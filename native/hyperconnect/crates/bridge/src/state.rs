@@ -260,7 +260,7 @@ pub enum BridgeEvent {
 pub struct OpenScreen {
     pub info: RwLock<ScreenDto>,
     pub screen: Screen,
-    pub wfd: Mutex<WfdStream>,
+    pub wfd: Arc<Mutex<WfdStream>>,
 }
 
 pub struct ConnectedDevice {
@@ -928,17 +928,20 @@ impl BridgeState {
         };
 
         let cfg = screen.configuration();
-        let wfd = WfdStream::start(screen.local_ip(), cfg.phone_ip, cfg.port)
-            .await
-            .context("failed to start WFD stream")?;
+        let wfd = match WfdStream::start(screen.local_ip(), cfg.phone_ip, cfg.port).await {
+            Ok(wfd) => Arc::new(Mutex::new(wfd)),
+            Err(err) => {
+                let _ = screen.close().await;
+                return Err(err).context("failed to start WFD stream");
+            }
+        };
 
         let stream_id = Uuid::new_v4().to_string();
-        let viewer_timeout = wfd.viewer_timeout();
         let dto = config_to_dto(&stream_id, device_id, &resolved_kind, pkg.clone(), &cfg);
         let open = Arc::new(OpenScreen {
             info: RwLock::new(dto.clone()),
             screen,
-            wfd: Mutex::new(wfd),
+            wfd: wfd.clone(),
         });
 
         dev.screens
@@ -958,11 +961,12 @@ impl BridgeState {
         let kind_clone = resolved_kind.clone();
         let pkg_clone = pkg.clone();
         tokio::spawn(async move {
-            tokio::pin!(viewer_timeout);
+            let stream_end = WfdStream::wait_for_end(&wfd, std::time::Duration::from_secs(20));
+            tokio::pin!(stream_end);
             loop {
                 let ev = tokio::select! {
-                    _ = &mut viewer_timeout => {
-                        let _ = state.close_screen_internal(&did, &sid, "no media viewers").await;
+                    reason = &mut stream_end => {
+                        let _ = state.close_screen_internal(&did, &sid, reason).await;
                         break;
                     }
                     event = rx.recv() => match event {

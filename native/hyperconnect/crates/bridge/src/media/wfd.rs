@@ -14,7 +14,7 @@ use std::{
 use tokio::{
     io::AsyncReadExt,
     net::{TcpStream, UdpSocket},
-    sync::{Notify, broadcast},
+    sync::{Mutex, Notify, broadcast},
     task::JoinHandle,
 };
 
@@ -58,24 +58,39 @@ impl WfdStream {
         })
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<Vec<u8>> {
+    pub fn subscribe(&self) -> Option<(broadcast::Receiver<Vec<u8>>, Arc<Control>)> {
+        if self.control.stopped.load(Ordering::Acquire) {
+            return None;
+        }
         let rx = self.frames.subscribe();
         self.viewer_joined.notify_one();
-        rx
+        Some((rx, self.control.clone()))
     }
 
-    pub fn viewer_timeout(&self) -> impl Future<Output = ()> + use<> {
-        let frames = self.frames.clone();
-        let joined = self.viewer_joined.clone();
-        async move {
-            loop {
-                frames.closed().await;
-                if tokio::time::timeout(Duration::from_secs(20), joined.notified()).await.is_err()
-                    && frames.receiver_count() == 0
-                {
-                    return;
+    pub async fn wait_for_end(stream: &Mutex<Self>, grace: Duration) -> &'static str {
+        let (control, frames, joined) = {
+            let wfd = stream.lock().await;
+            (
+                wfd.control.clone(),
+                wfd.frames.clone(),
+                wfd.viewer_joined.clone(),
+            )
+        };
+        tokio::select! {
+            _ = control.wait_stopped() => "media stream ended",
+            reason = async {
+                loop {
+                    frames.closed().await;
+                    if tokio::time::timeout(grace, joined.notified()).await.is_ok() {
+                        continue;
+                    }
+                    let mut wfd = stream.lock().await;
+                    if frames.receiver_count() == 0 {
+                        wfd.stop();
+                        return "no media viewers";
+                    }
                 }
-            }
+            } => reason,
         }
     }
 
@@ -478,7 +493,44 @@ async fn run_wfd(
 
 #[cfg(test)]
 mod tests {
-    use super::server_ports;
+    use super::*;
+    use tokio::time::timeout;
+
+    fn stream() -> Mutex<WfdStream> {
+        Mutex::new(WfdStream {
+            control: Control::new(),
+            frames: broadcast::channel(1).0,
+            viewer_joined: Arc::new(Notify::new()),
+            task: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn only_expire_an_idle_stream_and_refuse_late_viewers() {
+        let stream = stream();
+        let (viewer, _) = stream.lock().await.subscribe().unwrap();
+        let end = WfdStream::wait_for_end(&stream, Duration::from_millis(5));
+        tokio::pin!(end);
+        assert!(timeout(Duration::from_millis(20), &mut end).await.is_err());
+        drop(viewer);
+        assert_eq!(
+            timeout(Duration::from_secs(1), end).await.unwrap(),
+            "no media viewers"
+        );
+        assert!(stream.lock().await.subscribe().is_none());
+    }
+
+    #[tokio::test]
+    async fn release_a_failed_stream_even_with_a_viewer() {
+        let stream = stream();
+        let (_viewer, control) = stream.lock().await.subscribe().unwrap();
+        control.stop();
+        let end = WfdStream::wait_for_end(&stream, Duration::from_secs(20));
+        assert_eq!(
+            timeout(Duration::from_secs(1), end).await.unwrap(),
+            "media stream ended"
+        );
+    }
 
     #[test]
     fn setup_only_uses_advertised_server_ports() {
