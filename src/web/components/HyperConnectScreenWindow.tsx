@@ -13,10 +13,10 @@ import { MirrorNavigation } from "./MirrorView";
 import { VideoStatsOverlay } from "./VideoStatsOverlay";
 import { Button } from "@/components/ui/button";
 import { WindowMenuItem, WindowTextDialog } from "./AppWindowTools";
-import { fittedWindowSize, windowBorder, windowChrome } from "../lib/window-frame";
+import { windowBorder, windowChrome } from "../lib/window-frame";
 import { DesktopWindow, type DesktopWindowState } from "./DesktopWindow";
 import { createHyperConnectClient } from "../lib/hyperconnect";
-import { displaySize } from "../hooks/useHyperConnectWindows";
+import { displaySize, initialSize } from "../lib/hyperconnect-display";
 import { ANDROID_KEYS } from "../lib/android-input";
 import { DEFAULT_ICE_SERVERS } from "../../shared/mesh/protocol";
 import { mediaSocket, monitorHyperConnectVideo, playHyperConnectVideo } from "../lib/hyperconnect-video";
@@ -58,15 +58,6 @@ function modifierMeta(event: KeyboardEvent): number {
   return meta;
 }
 
-function initialSize(resizable: boolean, sourceAspect: number) {
-  const aspect = !resizable ? sourceAspect : sourceAspect > 1 ? 3 / 2 : Math.max(9 / 16, sourceAspect);
-  return fittedWindowSize(
-    Math.min(window.innerWidth, 1060),
-    Math.max(260, Math.min(720 + windowChrome, window.innerHeight - 116)),
-    aspect,
-  );
-}
-
 export function HyperConnectScreenWindow({
   nodeId,
   screen, name, iconUrl, mobile, minimized, onMinimize,
@@ -88,6 +79,7 @@ export function HyperConnectScreenWindow({
     void client.requestKeyframe(screen.deviceId, screen.streamId).catch(() => {});
   }, [client, screen.deviceId, screen.streamId]);
   const lastMoveRef = useRef(0);
+  const [compact, setCompact] = useState(false);
   const [resizeError, setResizeError] = useState("");
   const [rtcState, setRtcState] = useState<"connecting" | "connected" | "error">(
     "connecting",
@@ -135,7 +127,7 @@ export function HyperConnectScreenWindow({
       const { width, height } = entry.contentRect;
       window.clearTimeout(timer);
       if (!width || !height) return;
-      const size = displaySize(width, height);
+      const size = displaySize(width, height, compact);
       const key = `${size.width}x${size.height}@${size.density}`;
       if (previous === key) return;
       timer = window.setTimeout(async () => {
@@ -154,7 +146,7 @@ export function HyperConnectScreenWindow({
       window.clearTimeout(timer);
       observer.disconnect();
     };
-  }, [client, minimized, resizable, screen.deviceId, screen.streamId]);
+  }, [client, compact, minimized, resizable, screen.deviceId, screen.streamId]);
 
   const playbackFailed = rtcState === "error";
 
@@ -588,6 +580,11 @@ export function HyperConnectScreenWindow({
         debugVideo,
         onDebugVideo,
         tools: isApp && <>
+          {resizable && (
+            <WindowMenuItem icon="high_quality" onSelect={() => setCompact(value => !value)}>
+              {compact ? "恢复标准显示" : "紧凑显示"}
+            </WindowMenuItem>
+          )}
           <WindowMenuItem icon="home" onSelect={() => sendNavKey(3)}>主页</WindowMenuItem>
           <WindowMenuItem icon="crop_square" onSelect={() => sendNavKey(187)}>多任务</WindowMenuItem>
         </>,

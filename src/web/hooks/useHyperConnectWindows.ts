@@ -3,12 +3,13 @@ import { PACKAGE_PATTERN } from "../../shared/apps";
 import type { HyperConnectDevice, HyperConnectScreen } from "../../shared/hyperconnect";
 import { nodeApiPath } from "../../shared/nodes";
 import { internalApps, type LauncherApp } from "../components/Launcher";
+import { initialAppDisplay } from "../lib/hyperconnect-display";
 import { createHyperConnectClient } from "../lib/hyperconnect";
 import type { InstalledApp } from "../types";
 import { formatError } from "../utils";
 import { phoneApp } from "./useHyperConnectApps";
 
-export type ScreenRequest = { kind: "desktop" | "attach" } | { kind: "app"; app: InstalledApp };
+export type ScreenRequest = { kind: "desktop" | "attach" } | { kind: "app"; app: InstalledApp; nativeSize?: boolean };
 
 interface ScreenWindow {
   id: string;
@@ -20,20 +21,10 @@ interface ScreenWindow {
   zIndex: number;
 }
 
-const MAX_APP_DENSITY = 320;
-
-export function displaySize(width: number, height: number) {
-  const scale = Math.min(2560 / Math.max(width, height), Math.max(720 / Math.min(width, height), window.devicePixelRatio || 1));
-  const pixels = (value: number) => Math.max(320, 2 * Math.round(value * scale / 2));
-  // Match Android dp to CSS pixels, allowing at least 420 dp on the short edge of small windows.
-  const shortEdge = pixels(Math.min(width, height));
-  const density = Math.round(Math.max(120, Math.min(MAX_APP_DENSITY, 160 * scale, 160 * shortEdge / 420)));
-  return { width: pixels(width), height: pixels(height), density };
-}
-
 export function useHyperConnectWindows(
   nodeId: string,
   device: HyperConnectDevice | undefined,
+  mobile: boolean,
   nextZIndex: () => number,
   onMessage: (message: string) => void,
 ) {
@@ -131,7 +122,9 @@ export function useHyperConnectWindows(
       for (let delay = 250; ; delay = Math.min(delay * 2, 1500)) {
         if (opening !== pending.current) return;
         try {
-          screen = await client.openScreen(deviceId, app ? { kind, packageName: app.packageName, density: MAX_APP_DENSITY } : { kind });
+          screen = await client.openScreen(deviceId, request.kind === "app"
+            ? { kind, packageName: request.app.packageName, ...(!request.nativeSize && initialAppDisplay(mobile)) }
+            : { kind });
           break;
         } catch (error) {
           if (!formatError(error).includes("app or desktop mirror is already open")) throw error;
@@ -156,7 +149,10 @@ export function useHyperConnectWindows(
       if (opening !== pending.current) return;
       const message = formatError(err);
       if (/timed out waiting for phone to create (app )?screen/.test(message)) {
-        setRetry({ request, message: app ? `${app.name} · 打开超时` : "等待手机镜像超时" });
+        setRetry({
+          request: request.kind === "app" ? { ...request, nativeSize: true } : request,
+          message: app ? `${app.name} · 打开超时` : "等待手机镜像超时",
+        });
         return;
       }
       onMessage(message);
@@ -164,7 +160,7 @@ export function useHyperConnectWindows(
       opening.delete(key);
       if (opening === pending.current && !opening.size) setOpeningName("");
     }
-  }, [client, deviceId, device?.capabilities?.appWindows, device?.capabilities?.mirror, focusWindow, nextZIndex, onMessage, update]);
+  }, [client, deviceId, device?.capabilities?.appWindows, device?.capabilities?.mirror, mobile, focusWindow, nextZIndex, onMessage, update]);
 
   const close = (id: string) => {
     if (!deviceId) return;
