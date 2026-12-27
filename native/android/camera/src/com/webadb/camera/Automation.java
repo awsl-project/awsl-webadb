@@ -29,6 +29,7 @@ final class Automation implements AutoCloseable {
     private UiAutomation service() throws Exception {
         if (automation != null) return automation;
         if (!threadStarted) { thread.start(); threadStarted = true; }
+        @SuppressWarnings("deprecation") // The Context constructor cannot select our handler thread.
         UiAutomation client = new UiAutomation(thread.getLooper(), new UiAutomationConnection());
         client.connectWithTimeout(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES, 3000);
         AccessibilityServiceInfo info = client.getServiceInfo();
@@ -56,6 +57,12 @@ final class Automation implements AutoCloseable {
         return nodes;
     }
 
+    @SuppressWarnings("deprecation")
+    private static boolean checked(AccessibilityNodeInfo node) {
+        if (android.os.Build.VERSION.SDK_INT < 36) return node.isChecked();
+        return node.getChecked() == AccessibilityNodeInfo.CHECKED_STATE_TRUE;
+    }
+
     private JSONArray snapshot(int displayId, List<AccessibilityNodeInfo> nodes) throws Exception {
         JSONArray elements = new JSONArray();
         Map<AccessibilityNodeInfo, Integer> indices = new HashMap<>();
@@ -72,7 +79,7 @@ final class Automation implements AutoCloseable {
                     .put("className", String.valueOf(node.getClassName()))
                     .put("packageName", String.valueOf(node.getPackageName()))
                     .put("clickable", node.isClickable()).put("editable", node.isEditable())
-                    .put("enabled", node.isEnabled()).put("visible", node.isVisibleToUser()).put("checked", node.isChecked())
+                    .put("enabled", node.isEnabled()).put("visible", node.isVisibleToUser()).put("checked", checked(node))
                     .put("bounds", new JSONArray(new int[]{bounds.left, bounds.top, bounds.right, bounds.bottom}));
             AccessibilityNodeInfo parent = node.getParent();
             element.put("parentIndex", indices.getOrDefault(parent, -1));

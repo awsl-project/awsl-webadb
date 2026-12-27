@@ -536,7 +536,7 @@ test("Worker /nearby discovers nodes registered in name-isolated Durable Object 
         idFromName(name: string) {
           return name;
         },
-        get(id: unknown) {
+        get(id: unknown): Pick<MeshRoom, "fetch"> {
           const key = String(id);
           let room = rooms.get(key);
           if (!room) {

@@ -24,9 +24,14 @@ public final class Probe {
         }
     }
 
+    @SuppressWarnings("deprecation") // app_process has no framework-created main looper.
+    private static void prepareShellLooper() {
+        if (Looper.getMainLooper() == null) Looper.prepareMainLooper();
+    }
+
     static Context context() throws Exception {
         initSharedMemory();
-        if (Looper.getMainLooper() == null) Looper.prepareMainLooper();
+        prepareShellLooper();
         Class<?> threadClass = Class.forName("android.app.ActivityThread");
         Object thread = threadClass.getMethod("systemMain").invoke(null);
         Context system = (Context) threadClass.getMethod("getSystemContext").invoke(thread);

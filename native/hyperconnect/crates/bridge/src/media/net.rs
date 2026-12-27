@@ -3,15 +3,20 @@
 //! Binding sockets with `SO_BINDTODEVICE` on Linux ensures LAN and Wi-Fi Direct
 //! traffic bypasses policy-routing TUN proxies that otherwise hijack replies to
 //! private LAN peers.
+#[cfg(any(target_os = "linux", test))]
+use std::net::IpAddr;
 use std::{
     io,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{Ipv4Addr, SocketAddr},
     os::fd::AsFd,
 };
-use tokio::net::{TcpListener, TcpSocket, TcpStream, UdpSocket};
+#[cfg(test)]
+use tokio::net::{TcpListener, UdpSocket};
+use tokio::net::{TcpSocket, TcpStream};
 
 /// Resolve the local network interface name that owns `local_ip`.
-pub fn iface_for_ip(local_ip: Ipv4Addr) -> Option<String> {
+#[cfg(any(target_os = "linux", test))]
+fn iface_for_ip(local_ip: Ipv4Addr) -> Option<String> {
     if local_ip.is_unspecified() {
         return None;
     }
@@ -43,14 +48,16 @@ pub fn bind_device<S: AsFd>(socket: &S, iface: Option<&str>, local_ip: Ipv4Addr)
 }
 
 /// Bind a UDP socket on `(local_ip, port)` and pin it to `iface` (or `local_ip`'s interface).
-pub async fn bind_udp(local_ip: Ipv4Addr, port: u16, iface: Option<&str>) -> io::Result<UdpSocket> {
+#[cfg(test)]
+async fn bind_udp(local_ip: Ipv4Addr, port: u16, iface: Option<&str>) -> io::Result<UdpSocket> {
     let socket = UdpSocket::bind((local_ip, port)).await?;
     bind_device(&socket, iface, local_ip);
     Ok(socket)
 }
 
 /// Bind a TCP listener on `(local_ip, port)` pinned to `iface` (or `local_ip`'s interface).
-pub fn bind_tcp_listener(
+#[cfg(test)]
+fn bind_tcp_listener(
     local_ip: Ipv4Addr,
     port: u16,
     iface: Option<&str>,

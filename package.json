@@ -21,7 +21,7 @@
     "build:cli": "bun run build:binary",
     "build:binary": "bun run build && bun run compile:aot --outfile bin/awsl-webadb",
     "build:binary:compat": "bun run build && bun run compile:compat --outfile bin/awsl-webadb-compat",
-    "compile:aot": "bun compile --trim --minify --sourcemap=external --compile-autoload-dotenv --asset ./dist src/cli/index.ts",
+    "compile:aot": "bun compile --trim --minify --sourcemap=external --compile-autoload-dotenv --asset ./package.json --asset ./dist src/cli/index.ts",
     "compile:compat": "bun build --compile --trim --minify --bytecode --bytecode-depth=0 --format=esm --asset ./dist src/cli/index.ts"
   },
   "dependencies": {

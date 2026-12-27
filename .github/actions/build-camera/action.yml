@@ -3,11 +3,11 @@ description: Compile the Android helper with pinned Android 16 and R8 tools
 runs:
   using: composite
   steps:
-    - uses: actions/setup-java@v4
+    - uses: actions/setup-java@v6
       with:
         distribution: temurin
         java-version: "21"
-    - uses: actions/cache@v4
+    - uses: actions/cache@v6
       with:
         path: .release/camera-tools
         key: camera-android16-13921718-r8-9.5.26

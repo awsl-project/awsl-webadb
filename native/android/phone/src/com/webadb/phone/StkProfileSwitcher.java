@@ -113,7 +113,9 @@ final class StkProfileSwitcher {
         uiaThread.start();
         UiAutomation uia = null;
         try {
-            uia = new UiAutomation(uiaThread.getLooper(), new UiAutomationConnection());
+            @SuppressWarnings("deprecation") // Keep callbacks on the dedicated STK thread.
+            UiAutomation client = new UiAutomation(uiaThread.getLooper(), new UiAutomationConnection());
+            uia = client;
             uia.connectWithTimeout(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES, 3000);
             AccessibilityServiceInfo info = uia.getServiceInfo();
             if (info != null) {
@@ -308,7 +310,7 @@ final class StkProfileSwitcher {
                         continue;
                     }
                 } finally {
-                    root.recycle();
+                    recycleLegacyNode(root);
                 }
                 Thread.sleep(800);
             }
@@ -342,6 +344,11 @@ final class StkProfileSwitcher {
                 }
             }
         } catch (Throwable ignored) {}
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void recycleLegacyNode(AccessibilityNodeInfo node) {
+        if (android.os.Build.VERSION.SDK_INT < 33) node.recycle();
     }
 
     private static void launchSimInfoActivity(Context ctx, int slot, int subId) {

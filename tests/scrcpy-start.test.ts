@@ -9,7 +9,7 @@ let removed: string[];
 let fetchMock: ReturnType<typeof spyOn>;
 let pushMock: ReturnType<typeof spyOn>;
 let startMock: ReturnType<typeof spyOn>;
-const options = new AdbScrcpyOptionsLatest({ cleanup: true });
+const options = new AdbScrcpyOptionsLatest({ cleanup: true, videoCodec: "h264" });
 const adb = {
   subprocess: {
     noneProtocol: {
