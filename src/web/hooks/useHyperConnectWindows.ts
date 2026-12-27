@@ -52,6 +52,13 @@ export function useHyperConnectWindows(
     setRetry(undefined);
     setOpeningName("");
     if (!deviceId) return;
+    const cleanupKey = JSON.stringify(["webadb.cast.cleanup", nodeId, device?.accountId, deviceId]);
+    const release = (id: string) => void client.closeScreen(deviceId, id).catch(() => {});
+    try {
+      const ids = sessionStorage.getItem(cleanupKey);
+      sessionStorage.removeItem(cleanupKey);
+      if (ids) ids.split(",").forEach(release);
+    } catch {}
     const events = new EventSource(nodeApiPath(nodeId, "/api/hyperconnect/events"));
     events.onmessage = event => {
       let msg;
@@ -68,11 +75,22 @@ export function useHyperConnectWindows(
         patch(msg.screen.streamId, { screen: msg.screen });
       }
     };
-    return () => {
-      events.close();
+    const closeWindows = (event?: PageTransitionEvent) => {
       pending.current = new Set();
-      for (const { id } of windowsRef.current) void client.closeScreen(deviceId, id).catch(() => {});
-      windowsRef.current = [];
+      const ids = windowsRef.current.map(win => win.id);
+      if (event && !event.persisted && ids.length) {
+        try { sessionStorage.setItem(cleanupKey, ids.join(",")); } catch {}
+      }
+      ids.forEach(release);
+      update([]);
+      setRetry(undefined);
+      setOpeningName("");
+    };
+    window.addEventListener("pagehide", closeWindows);
+    return () => {
+      window.removeEventListener("pagehide", closeWindows);
+      events.close();
+      closeWindows();
     };
   }, [client, deviceId, device?.accountId, nodeId, patch, update]);
 
@@ -102,9 +120,22 @@ export function useHyperConnectWindows(
     opening.add(key);
     try {
       setOpeningName(app?.name ?? "手机投屏");
-      const screen = await client.openScreen(deviceId, app
-        ? { kind, packageName: app.packageName }
-        : { kind });
+      let screen: HyperConnectScreen;
+      const deadline = performance.now() + 6000;
+      for (let delay = 250; ; delay = Math.min(delay * 2, 1500)) {
+        if (opening !== pending.current) return;
+        try {
+          screen = await client.openScreen(deviceId, app ? { kind, packageName: app.packageName } : { kind });
+          break;
+        } catch (error) {
+          if (!formatError(error).includes("app or desktop mirror is already open")) throw error;
+          if (performance.now() >= deadline) {
+            if (opening === pending.current) setRetry({ request, message: "投屏仍被占用，请先关闭其他窗口中的同一投屏" });
+            return;
+          }
+          await new Promise(resolve => window.setTimeout(resolve, delay));
+        }
+      }
       if (opening !== pending.current) {
         void client.closeScreen(deviceId, screen.streamId).catch(() => {});
         return;

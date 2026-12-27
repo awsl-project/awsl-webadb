@@ -41,6 +41,7 @@ interface DesktopWindowProps {
   contentAspect?: number;
   iconUrl?: string;
   onResize?: (width: number, height: number) => void;
+  showResizeGrip?: boolean;
   onRotate?: () => void;
   rotateLabel?: string;
   maximizeLabel?: string;
@@ -69,6 +70,7 @@ export function DesktopWindow({
   contentAspect,
   iconUrl,
   onResize,
+  showResizeGrip = true,
   onRotate,
   rotateLabel = "旋转",
   maximizeLabel = "最大化",
@@ -259,6 +261,7 @@ export function DesktopWindow({
       style={
         {
           display: state.minimized ? "none" : undefined,
+          resize: showResizeGrip ? undefined : "none",
           left: contentAspect
             ? `clamp(0px, ${state.x}px, 100% - var(--fitted-width))`
             : Math.max(
@@ -332,7 +335,7 @@ export function DesktopWindow({
           onPointerUp={handleResizeUp}
           onPointerCancel={handleResizeUp}
         >
-          <span className="pointer-events-none absolute right-1 bottom-1 block size-2.5 rounded-br border-r-2 border-b-2 border-muted-foreground/60" />
+          {showResizeGrip && <span className="pointer-events-none absolute right-1 bottom-1 block size-2.5 rounded-br border-r-2 border-b-2 border-muted-foreground/60" />}
         </div>
       ) : null}
     </section>

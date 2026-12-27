@@ -398,6 +398,7 @@ async function checkHyperConnect(browser, url) {
   let adbOffline = false;
   let adbSelected = false;
   let failApp = true;
+  let closingMirror = false;
   const adbApp = { packageName: "org.example.adb", name: "ADB 应用", userId: 0, system: false, metadataReady: true };
   const screens = [];
   const errors = [];
@@ -433,6 +434,10 @@ async function checkHyperConnect(browser, url) {
     }
     if (path.endsWith("/screens")) {
       const request = route.request().postDataJSON();
+      if (request.kind === "desktop" && closingMirror) {
+        closingMirror = false;
+        return route.fulfill({ status: 400, json: { message: "this app or desktop mirror is already open; close the existing window first" } });
+      }
       if (request.kind === "app" && failApp) {
         failApp = false;
         return route.fulfill({ status: 504, json: { message: "timed out waiting for phone to create app screen" } });
@@ -458,6 +463,9 @@ async function checkHyperConnect(browser, url) {
   await keyframe;
   const win = page.locator(".desktop-window:visible");
   await win.waitFor();
+  assert.equal(await win.getByText(/请在手机上解锁/).count(), 0);
+  assert.equal(await win.evaluate(el => getComputedStyle(el).resize), "none");
+  assert.equal(await win.locator(".cursor-nwse-resize > span").count(), 0);
   assert.equal(await win.getByTitle("刷新画面关键帧").count(), 0);
   await win.locator("video").click();
   await page.getByRole("button", { name: "打开地图" }).waitFor({ timeout: 8000 });
@@ -475,7 +483,7 @@ async function checkHyperConnect(browser, url) {
   assert.deepEqual(await results.allTextContents(), ["地图"]);
   await search.fill("");
   await list.getByRole("button", { name: "打开地图" }).click();
-  await click("已解锁，重试");
+  await click("重试投屏");
   await win.waitFor();
   await win.getByRole("button", { name: "视频调试信息" }).click();
   await win.locator(".video-stats").filter({ hasText: /H.264 .*FPS/ }).waitFor();
@@ -501,7 +509,10 @@ async function checkHyperConnect(browser, url) {
   adbSelected = true;
   await page.locator(".device-card").filter({ hasText: ":5555" }).click();
   await desktopClosed;
-  await page.locator(".mirror-window-layout:visible").waitFor();
+  const mirror = page.locator(".mirror-window-layout:visible");
+  assert.equal(await mirror.count(), 0);
+  await click("打开手机镜像");
+  await mirror.waitFor();
   await click("显示桌面");
   await click("全部应用");
   const drawer = page.locator(".app-drawer:visible");
@@ -525,6 +536,15 @@ async function checkHyperConnect(browser, url) {
   adbSelected = false;
   await switcher.getByRole("button", { name: /Hyper Connect/ }).click();
   await page.getByRole("button", { name: "打开地图" }).waitFor();
+  await click("设备状态与快捷控制");
+  adbSelected = true;
+  await switcher.getByRole("button", { name: /ADB/ }).click();
+  await page.getByRole("button", { name: "打开ADB 应用" }).waitFor();
+  assert.equal(await mirror.count(), 0);
+  await click("设备状态与快捷控制");
+  adbSelected = false;
+  await switcher.getByRole("button", { name: /Hyper Connect/ }).click();
+  await page.getByRole("button", { name: "打开地图" }).waitFor();
   connected = false;
   await page.reload();
   await click("设备状态与快捷控制");
@@ -533,6 +553,18 @@ async function checkHyperConnect(browser, url) {
   assert.deepEqual((await reconnect).postDataJSON(), { accountId: "example", ip: device.ip });
   await page.getByRole("button", { name: "打开地图" }).waitFor();
   assert.equal(await page.getByRole("button", { name: "打开ADB 应用" }).count(), 0);
+  await click("打开手机镜像");
+  await win.waitFor();
+  const released = page.waitForRequest(req => req.method() === "DELETE" && req.url().endsWith("/screens/desktop"));
+  await page.reload();
+  await released;
+  await page.getByRole("button", { name: "打开地图" }).waitFor();
+  assert.equal(await win.count(), 0);
+  closingMirror = true;
+  await click("打开手机镜像");
+  await win.waitFor();
+  assert.equal(closingMirror, false);
+  await click("显示桌面");
   adbOffline = true;
   await refresh();
   await page.locator(".connection-banner").getByText(/ADB 服务不可用/).waitFor();

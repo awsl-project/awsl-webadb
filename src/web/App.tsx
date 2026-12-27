@@ -377,8 +377,10 @@ export default function App() {
     showMessage(`已选择 ${device.name} · Hyper Connect`);
   };
   useEffect(() => {
+    setMirrorWindow(prev => prev.open ? { ...prev, open: false, minimized: false } : prev);
+  }, [deviceKey, isHyperConnectSelected]);
+  useEffect(() => {
     if (!isHyperConnectSelected) return;
-    setMirrorWindow(prev => prev.open ? { ...prev, open: false } : prev);
     setFileWindow(prev => prev.open ? { ...prev, open: false } : prev);
   }, [isHyperConnectSelected]);
   useEffect(() => {
@@ -549,10 +551,6 @@ export default function App() {
       devicesHook.setSelectedTransportId(nextId, nextNodeId);
       setAddingApps(false);
       setPanels([]);
-      if (!device.hyperConnect) {
-        const zIndex = nextZIndex();
-        setMirrorWindow(current => ({ ...current, open: true, minimized: false, zIndex }));
-      }
       const hostPrefix =
         nodesHook.nodes.length > 1 && device.nodeName
           ? `${device.nodeName} · `
@@ -564,7 +562,6 @@ export default function App() {
       devicesHook.selectedTransportId,
       devicesHook.selectedNodeId,
       nodesHook.nodes.length,
-      nextZIndex,
       mirror.stopMirrorSession,
       showMessage,
     ],
@@ -576,12 +573,10 @@ export default function App() {
       if (matched) {
         setAddingApps(false);
         setPanels([]);
-        const zIndex = nextZIndex();
-        setMirrorWindow(current => ({ ...current, open: true, minimized: false, zIndex }));
       }
       return matched;
     },
-    [devicesHook.connectNewDevice, nextZIndex],
+    [devicesHook.connectNewDevice],
   );
 
   const reconnectSaved = async (item: SavedConnection) => {
@@ -1480,12 +1475,11 @@ export default function App() {
             <div className="truncate font-medium">
               {hyperConnectWindows.retry?.message ?? `正在打开 ${hyperConnectWindows.openingName}`}
             </div>
-            <div className="text-xs opacity-80">若已锁屏，请在手机上解锁</div>
           </div>
           {hyperConnectWindows.retry && <>
             <button type="button" onClick={() => {
               if (hyperConnectWindows.retry) void hyperConnectWindows.open(hyperConnectWindows.retry.request);
-            }}>已解锁，重试</button>
+            }}>重试投屏</button>
             <button type="button" aria-label="关闭投屏提示" onClick={hyperConnectWindows.dismissRetry}>
               <Icon name="close" />
             </button>

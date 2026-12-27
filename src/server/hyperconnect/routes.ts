@@ -235,9 +235,13 @@ export function installHyperConnectRoutes(
           req.body ?? {},
           requestOwner(req),
         );
+        if (res.destroyed) {
+          await bridge.request("DELETE", `/devices/${deviceId}/screens/${encodeURIComponent(screen.streamId)}`, undefined, requestOwner(req));
+          return;
+        }
         res.json(screen);
       } catch (error) {
-        sendError(res, error);
+        if (!res.destroyed) sendError(res, error);
       }
     },
   );
