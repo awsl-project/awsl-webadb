@@ -1,6 +1,6 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { Icon } from "@/components/Icon";
-import { Button } from "@/components/ui/button";
+import { WindowAction, WindowBar, WindowTitle } from "./ui/window";
 import {
   useEffect,
   useRef,
@@ -288,7 +288,7 @@ export function DesktopWindow({
       }}
       aria-label={title}
     >
-      <div
+      <WindowBar
         className="window-titlebar"
         onDoubleClick={(event) => {
           if (canMaximize && event.currentTarget.contains(event.target as Node) && !(event.target as HTMLElement).closest("button"))
@@ -300,17 +300,14 @@ export function DesktopWindow({
         onPointerCancel={stopDragging}
       >
         {appControls?.onBack && (
-          <Button variant="ghost" size="icon" className="window-action size-8 max-[900px]:size-11" aria-label="返回" title="返回" onClick={appControls.onBack}>
+          <WindowAction aria-label="返回" title="返回" onClick={appControls.onBack}>
             <Icon name="arrow_back" />
-          </Button>
+          </WindowAction>
         )}
-        <div className="window-title" title={title}>
-          <span className="window-title-icon">
-            <Icon aria-hidden="true" className="ui-icon" name={icon} />
-            <AppIconImage src={iconUrl} />
-          </span>
-          <span>{title}</span>
-        </div>
+        <WindowTitle title={title} icon={<>
+          <Icon aria-hidden="true" className="ui-icon" name={icon} />
+          <AppIconImage src={iconUrl} />
+        </>}>{title}</WindowTitle>
         <div className="window-actions">
           {appControls?.microphoneActive && <Icon name="mic" className="text-green-500" title="正在使用本机麦克风" />}
           {appControls && (
@@ -327,22 +324,20 @@ export function DesktopWindow({
             .map((action) => (
               <Tooltip key={action.label}>
                 <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className={`window-action size-8 max-[900px]:size-11 ${action.tone || ""}`}
+                  <WindowAction
+                    className={action.tone}
                     onPointerDown={(event) => event.stopPropagation()}
                     onClick={action.action}
                     aria-label={action.label}
                   >
                     <Icon name={action.icon} />
-                  </Button>
+                  </WindowAction>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">{action.hint}</TooltipContent>
               </Tooltip>
             ))}
         </div>
-      </div>
+      </WindowBar>
       <div className="window-body">{children}</div>
       {!expanded && onResize ? (
         <div

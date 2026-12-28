@@ -1,3 +1,6 @@
+import { Alert } from "./ui/alert";
+import { Empty } from "./ui/empty";
+import { Card } from "./ui/card";
 import { Activity, useMemo, useState } from "react";
 import { ChevronDown, Monitor, Plus, ShieldCheck, Smartphone, Wifi } from "lucide-react";
 import { Icon } from "@/components/Icon";
@@ -231,8 +234,7 @@ export function ConnectView({
       )}
       {/* Global Auth/Connection Error */}
       {connectionError ? (
-        <div className="inline-error" role="alert">
-          <Icon aria-hidden="true" className="ui-icon" name="cloud_off" />
+        <Alert icon={<Icon aria-hidden="true" className="ui-icon" name="cloud_off" />}>
           <span>{connectionError.message}</span>
           {connectionError.kind === "login" ? (
             <Button variant="link" size="xs" asChild>
@@ -241,10 +243,10 @@ export function ConnectView({
               </a>
             </Button>
           ) : null}
-        </div>
+        </Alert>
       ) : null}
 
-      {networkError && <p role="alert" className="text-sm text-destructive">{networkError}</p>}
+      {networkError && <Alert>{networkError}</Alert>}
 
       <AddNodeForm
         active={view === "add-node"}
@@ -275,21 +277,11 @@ export function ConnectView({
 
       <Activity mode={view === "overview" ? "visible" : "hidden"}>
         {refreshing && !nodes.length ? <Loading label="正在查找设备" /> : nodes.length === 0 ? (
-          <div className="feature-empty">
-            <Icon aria-hidden="true" className="ui-icon" name="devices" />
-            <strong>还没有接入任何物理机</strong>
-            <p>
-              当前浏览器作为纯控制台运行。粘贴网络邀请码或添加物理机地址即可开始控制 Android 设备。
-            </p>
-            <Button
-              size="sm"
-              variant="default"
-              onClick={() => setView("add-node")}
-              type="button"
-            >
-              + 添加物理机
-            </Button>
-          </div>
+          <Empty icon={<Icon aria-hidden="true" className="ui-icon" name="devices" />}
+            title="还没有接入任何物理机"
+            description="当前浏览器作为纯控制台运行。粘贴网络邀请码或添加物理机地址即可开始控制 Android 设备。">
+            <Button size="sm" onClick={() => setView("add-node")}>+ 添加物理机</Button>
+          </Empty>
         ) : (
           <div className="grid gap-4">
             {nodes.map((node) => {
@@ -303,7 +295,7 @@ export function ConnectView({
                 : !nodeDevices.some(d => d.serial === item.address));
 
               return (
-                <section
+                <Card
                   key={node.id}
                   className="node-card"
                 >
@@ -321,7 +313,7 @@ export function ConnectView({
                       </p>
                     </div>
                     {(node.local || node.status === "online") && (
-                      <div className="flex items-center gap-1.5">
+                      <div className="node-tools flex items-center gap-1.5">
                         <Button size="sm" variant={isWirelessOpen ? "default" : "outline"}
                           disabled={busy || node.status !== "online"} onClick={() => {
                             setHyperConnectNodeId(null);
@@ -706,7 +698,7 @@ export function ConnectView({
                       使用 USB 连接手机并允许调试，或选择「无线连接」。
                     </p>
                   ) : null}
-                </section>
+                </Card>
               );
             })}
           </div>

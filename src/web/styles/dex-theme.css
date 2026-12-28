@@ -47,18 +47,6 @@
   gap: 6px;
 }
 
-.app-window-menu.choice-menu {
-  min-width: 204px;
-  max-height: min(560px, var(--radix-dropdown-menu-content-available-height));
-}
-
-@media (pointer: fine) {
-  .app-window-menu .choice-option {
-    min-height: 36px;
-    padding-block: 6px;
-  }
-}
-
 .desktop-shell :is(.android-app-stream-window, .mirror-manager-window) {
   container-type: inline-size;
 }
@@ -80,24 +68,6 @@
 
 .android-app-stream-window .window-action:disabled {
   opacity: 0.3;
-}
-
-.android-app-stream-window .mirror-empty {
-  gap: 12px;
-}
-
-.android-app-stream-window .mirror-empty button {
-  min-height: 36px;
-  padding: 0 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border-radius: 10px;
-  font-size: 0.68rem;
-}
-
-.android-app-stream-window .mirror-empty button .ui-icon {
-  font-size: 17px;
 }
 
 .app-stream-layout .mirror-display {

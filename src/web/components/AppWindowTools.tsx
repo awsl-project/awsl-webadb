@@ -1,3 +1,4 @@
+import { WindowAction } from "./ui/window";
 import type { ReactNode } from "react";
 import { DropdownMenu as Menu } from "radix-ui";
 import { Check, Ellipsis } from "lucide-react";
@@ -58,9 +59,9 @@ export function AppWindowMenu({ controls, children }: { controls: AppControls; c
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="window-action size-8 max-[900px]:size-11" aria-label="更多操作" title="更多操作">
+        <WindowAction aria-label="更多操作" title="更多操作">
           <Ellipsis />
-        </Button>
+        </WindowAction>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={4} collisionPadding={8} aria-label="窗口操作"
         className="app-window-menu"

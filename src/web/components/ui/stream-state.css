@@ -1,0 +1,79 @@
+.mirror-display:has(.stream-state)::after { display: none; }
+.stream-state {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  container: stream / size;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 18px;
+  padding: 16px;
+  text-align: center;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--oh-bg);
+  color: var(--oh-text);
+  touch-action: pan-y;
+}
+.stream-state > * { flex: none; max-width: 100%; }
+.stream-state strong { font-size: 17px; font-weight: 600; text-wrap: balance; }
+.stream-state p { margin: 5px 0 0; color: var(--oh-muted); font-size: 14px; }
+.stream-state .ui-spinner { display: inline-block; margin-right: 7px; color: var(--oh-blue); }
+.stream-art { color: var(--oh-blue); }
+.stream-art svg { width: 56px; height: 56px; stroke-width: 1.4; }
+[data-skin="liquid"] {
+  .stream-state, .device-prompt, .loading-state[data-layout="startup"] {
+    background: radial-gradient(ellipse at 50% 37%, var(--primary-soft), transparent 68%), var(--oh-bg);
+  }
+  .stream-state { gap: 22px; }
+  .stream-state strong { font-size: clamp(16px, 5cqw, 21px); }
+  .stream-state button { padding-inline: 22px; }
+  .stream-art {
+    position: relative;
+    width: 112px;
+    height: 78px;
+    margin: 0 12px 10px 0;
+    border-radius: 14px;
+    box-shadow: 0 10px 24px #001c5330;
+  }
+  .stream-art, .stream-art::after {
+    border: 3px solid var(--oh-panel);
+    background: url(/tide.svg) center / cover;
+    outline: 1px solid var(--oh-line-strong);
+  }
+  .stream-art::before, .stream-art::after { content: ""; position: absolute; }
+  .stream-art::before {
+    inset: 100% 32% auto;
+    height: 11px;
+    border-bottom: 4px solid var(--oh-panel);
+    background: linear-gradient(90deg, transparent 30%, var(--oh-panel) 30% 70%, transparent 70%);
+  }
+  .stream-art::after {
+    right: -15px;
+    bottom: -12px;
+    width: 38px;
+    height: 72px;
+    border-radius: 10px;
+    background-position: 74% center;
+    box-shadow: -3px 4px 12px #00143644;
+  }
+  .stream-art svg { display: none; }
+  .stream-state:has([role="alert"]) .stream-art svg {
+    display: block;
+    position: absolute;
+    z-index: 1;
+    right: -22px;
+    bottom: -16px;
+    width: 28px;
+    height: 28px;
+    color: var(--oh-red);
+    border-radius: 50%;
+    background: var(--oh-panel);
+  }
+}
+@container stream (max-height: 220px) or (max-width: 150px) {
+  .stream-state .stream-art { display: none; }
+}
+.hyperconnect-display .stream-state:has([role="status"]) { pointer-events: none; }

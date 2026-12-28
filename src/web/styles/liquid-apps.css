@@ -1,0 +1,192 @@
+[data-skin="liquid"] {
+  .console-entry { background: url(/tide.svg) center / cover; }
+  .console-entry .lake-wallpaper { display: none; }
+  .console-form { gap: 16px; }
+  .console-form > img { width: 52px; height: 52px; }
+  .console-form h1 { font-size: 24px; letter-spacing: -.025em; }
+  .console-form p { font-size: 14px; }
+  .app-shell .phone-status-popover {
+    padding: 14px;
+    background: light-dark(#f8fafffa, #172135fa);
+  }
+  .phone-device-row, .phone-quick-btn, .phone-popover-footer-btn { border-radius: 12px; }
+  .phone-device-row[aria-pressed="true"] { background: var(--primary-soft); }
+  .drawer-icon { border-radius: 26%; box-shadow: var(--polish); }
+  .drawer-search { border-radius: 15px; }
+  .drawer-search:focus-within { background: var(--oh-panel); }
+  .drawer-mode button { border-radius: 10px; }
+  .drawer-launch:focus-visible { outline: 2px solid var(--oh-blue); }
+
+  .mirror-manager-window .window-title-icon { background: linear-gradient(155deg, #52bcff, #175bea); }
+  .file-manager-window .window-title-icon { background: linear-gradient(155deg, #ffd65f, #ef8004); }
+  :is(.mirror-manager-window, .file-manager-window) .window-title-icon .ui-icon { font-size: 14px; color: white; }
+  .app-inspector {
+    background: var(--pane);
+    backdrop-filter: var(--blur);
+    border-radius: 14px 0 0 14px;
+    box-shadow: var(--edge), -8px 0 30px #05122a30;
+  }
+  .app-inspector :is(button, input, textarea) { background: var(--tile); border-radius: 10px; }
+  .inspector-elements button.selected { background: var(--primary-soft); color: var(--oh-blue); }
+  .mirror-status span, .video-stats { background: #0b1324cf; color: #fff; border-radius: 10px; }
+  .app-inspector > header button { width: 40px; height: 40px; border-radius: 50%; }
+
+  .desk-panel-main:has(.connect-page), .pl-root { background: transparent; }
+  .desk-settings, .device-controls, .camera-source-body { padding-top: 16px; }
+  .settings-group { background: var(--oh-line); gap: 1px; }
+  .settings-row, .settings-action { padding: 14px 16px; }
+  .settings-row h3, .settings-action strong { font-size: 14px; font-weight: 600; }
+  .settings-symbol, .node-glyph { border-radius: 12px; }
+  .settings-device, .control-device {
+    background: linear-gradient(112deg, var(--primary-soft), var(--tile));
+    box-shadow: var(--edge);
+  }
+  .control-keys, .control-shortcuts { gap: 8px; }
+  .control-keys .phone-cc-tile, .phone-cc-wide-tile {
+    border-radius: 14px;
+    box-shadow: var(--edge);
+    background: var(--tile);
+    font-size: 13px;
+  }
+  .phone-cc-wide-tile { background: var(--primary-soft); }
+  .device-controls button.is-triggered { color: var(--ui-on-primary); background: var(--oh-blue); }
+  .control-sections > div > span, .desk-settings h2, .camera-options h2 {
+    padding-left: 4px;
+    font-size: 13px;
+    color: var(--oh-muted);
+  }
+
+  .connect-page :is(.node-card, .connection-form) { padding: 15px; gap: 12px; border-radius: 16px; }
+  .connect-page :is(.device-card, .node-settings) { border-radius: 12px; background: var(--well); }
+  .connect-page .device-card.selected { background: var(--primary-soft); border-color: var(--oh-blue); }
+  .connect-page .node-heading { column-gap: 10px; }
+  .connect-page input { border-radius: var(--control-radius); }
+  .connect-page .choice-trigger { min-height: 40px; width: auto; padding-inline: 10px; font-size: 13px; }
+  .connect-page .connection-tools { flex-wrap: wrap; }
+  .connection-form .field { font-size: 13px; }
+  .connect-page .ok { color: var(--oh-green); }
+
+  .files-page { position: relative; }
+  .files-toolbar form { border-radius: var(--control-radius); background: var(--well); }
+  .files-toolbar form input { background: transparent; box-shadow: none; }
+  .files-locations button { border-radius: 10px; }
+  .files-locations button.active { background: var(--primary-soft); font-weight: 600; }
+  .files-page .file-list { gap: 0; padding-top: 6px; }
+  .files-page .file-row { background: transparent; border-radius: 10px; }
+  .files-page .file-row:nth-child(odd) { background: var(--tile); }
+  .files-page .file-row:hover { background: var(--primary-soft); }
+  .files-page .file-icon { color: var(--oh-blue); }
+  .files-page .files-status { padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+  .camera-monitor { background: var(--tile); color: var(--oh-text); border-radius: 16px; box-shadow: var(--edge); }
+  .camera-monitor-label { color: var(--oh-muted); }
+  .camera-stream-status { color: var(--oh-text); }
+  .camera-stage { border-radius: 12px; }
+  .camera-stage:has(.camera-placeholder), .camera-frame:has(.camera-placeholder) { background: var(--oh-bg); }
+  .camera-placeholder { color: var(--oh-muted); background: radial-gradient(ellipse at 50% 40%, var(--primary-soft), transparent 80%); }
+  .camera-placeholder > svg { color: var(--oh-blue); }
+
+  .camera-field, .camera-file { border-radius: 14px; background: var(--tile); box-shadow: var(--edge); }
+  .camera-options .segments { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .camera-options .segments button { border-radius: 11px; padding-inline: 1px; }
+  .file-camera-actions { background: var(--tile); border-top: 1px solid var(--oh-line); padding-block: 10px; }
+  .file-camera-actions .stream-stop { background: var(--warn-soft); color: var(--oh-red); }
+
+  .pl-root {
+    --pl-ok: var(--oh-green);
+    --pl-warn: var(--oh-amber);
+    --pl-danger: var(--oh-red);
+  }
+  .pl-btn--pending { color: #fff; background: #9b5300; }
+  .pl-btn--ok { background: #09854a; color: white; }
+  .pl-btn--danger { background: #c12a3a; color: white; }
+  .pl-dial-input { font-weight: 400; font-variant-numeric: tabular-nums; }
+  .pl-dial-input::placeholder { opacity: .8; font-size: 22px; }
+  .pl-dialpad { width: min(254px, 100%); gap: 9px 18px; justify-items: center; }
+  .pl-dialpad__key { width: min(100%, 60px); height: 60px; box-shadow: var(--edge); background: var(--tile); }
+  .pl-dialpad__key:hover { background: var(--oh-hover); }
+  .pl-dialpad__num { font-size: 24px; font-weight: 500; }
+  .pl-dial-cta__btn { min-width: 0; flex: 0 1 176px; padding-inline: 6px; }
+  .pl-dial-cta .pl-btn--ghost { flex-shrink: 0; }
+  .pl-bottom-nav {
+    background: var(--tile);
+    box-shadow: var(--edge);
+    border: 0;
+    border-radius: 24px;
+    margin: 0 12px 10px;
+    padding: 4px;
+  }
+  .pl-nav-btn { border-radius: 20px; }
+  .pl-nav-btn--active { background: var(--primary-soft); }
+  .pl-bubble--out { background: #0863d8; color: white; }
+  .pl-bubble--in, .pl-reply-bar, .pl-search-drawer { background: var(--tile); }
+  .pl-feed-row { border-color: var(--oh-line); }
+}
+
+@container files (min-width: 680px) and (min-height: 450px) {
+  [data-skin="liquid"] {
+    .files-locations {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 140px;
+      grid-template-columns: 1fr;
+      align-content: start;
+      padding: 12px 8px;
+      background: var(--well);
+      border-right: 1px solid var(--oh-line);
+    }
+    .files-locations button { justify-content: start; padding-left: 12px; }
+    .files-locations .ui-icon { color: var(--oh-blue); }
+    .files-page > :not(.files-locations) { margin-left: 140px; }
+    .file-filters { padding-block: 10px; }
+  }
+}
+@container files (min-width: 680px) and (max-width: 820px) and (min-height: 450px) {
+  [data-skin="liquid"] .file-filters {
+    grid-template-columns: minmax(0, 1fr) 116px;
+    grid-template-areas: "search sort" "path hidden";
+  }
+}
+@media (max-height: 560px) {
+  [data-skin="liquid"] {
+    .camera-source-body { padding-top: 4px; }
+    .camera-options .segments { padding: 0; }
+    .file-camera-actions { padding-block: 4px; }
+    .pl-bottom-nav { margin-bottom: 4px; }
+    .pl-nav-btn { flex-direction: row; min-height: 44px; }
+  }
+}
+
+@container (max-width: 460px) {
+  [data-skin="liquid"] .connect-page {
+    .node-heading { grid-template-columns: 36px minmax(0, 1fr); }
+    .node-glyph { display: grid; }
+    .node-tools { grid-column: 1 / -1; }
+    .node-tools button { flex: 1; }
+  }
+}
+
+@media (max-height: 710px) {
+  [data-skin="liquid"] {
+    .pl-dialer { padding: 6px 10px; gap: 5px; }
+    .pl-dial-display { min-height: 44px; padding: 0; }
+    .pl-dialpad { gap: 5px 12px; }
+    .pl-dialpad__key { width: 48px; height: 48px; }
+    .pl-dialpad__num { font-size: 20px; }
+  }
+}
+@media (min-width: 520px) and (max-height: 500px) {
+  [data-skin="liquid"] .phone-sheet-mobile .pl-main:has(.pl-dialer):not(:has(.pl-call-stage, [role="alert"])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(190px, 44%);
+    align-content: safe center;
+    align-items: center;
+    padding-inline: 10px;
+    gap: 0 12px;
+    .pl-toolbar { padding: 0; border: none; }
+    .pl-dialer { display: contents; }
+    .pl-dialpad { grid-area: 1 / 2 / 5 / 3; gap: 4px; }
+    .pl-dialpad__key { width: 54px; height: 44px; }
+    .pl-dial-cta { padding: 0; }
+  }
+}

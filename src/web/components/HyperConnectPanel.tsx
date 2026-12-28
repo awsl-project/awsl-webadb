@@ -1,3 +1,6 @@
+import { Alert } from "./ui/alert";
+import { Card } from "./ui/card";
+import { ChoiceMenu } from "./ui/choice";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, ClipboardCopy, ClipboardPaste, MonitorSmartphone, QrCode, RefreshCw, Send, Smartphone, Trash2, Unplug, Wifi } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -362,7 +365,7 @@ export function HyperConnectPanel({
   if (!active) return null;
 
   return (
-    <div className="mt-3 rounded-lg border border-border/60 bg-muted/20 p-3 text-sm space-y-3">
+    <Card className="mt-3 rounded-lg border border-border/60 bg-muted/20 p-3 text-sm space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <strong className="text-sm">小米澎湃互联 · Hyper Connect</strong>
@@ -388,11 +391,7 @@ export function HyperConnectPanel({
         </p>
       ) : null}
 
-      {error ? (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      ) : null}
+      {error && <Alert>{error}</Alert>}
 
       {/* Accounts & QR Login */}
       <div className="space-y-2 rounded-md border border-border/50 bg-background/60 p-2.5">
@@ -400,19 +399,9 @@ export function HyperConnectPanel({
           <span className="text-xs font-medium text-muted-foreground">
             小米账号（{accounts.length}）
           </span>
-          <div className="flex items-center gap-2">
-            <select
-              className="h-7 rounded-md border border-input bg-background px-2 text-xs"
-              value={region}
-              onChange={(e) => setRegion(e.target.value)}
-              disabled={busy}
-            >
-              {REGIONS.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <ChoiceMenu label="小米账号地区" value={region} onChange={setRegion}
+              options={REGIONS.map(({ id, label }) => ({ value: id, label }))} disabled={busy} />
             <Button
               size="xs"
               variant="default"
@@ -821,6 +810,6 @@ export function HyperConnectPanel({
           </Button>
         </div>
       </div>
-    </div>
+    </Card>
   );
 }

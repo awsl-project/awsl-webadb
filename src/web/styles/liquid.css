@@ -13,6 +13,19 @@
 
 :root[data-skin="liquid"] {
   --oh-bg: light-dark(#f2f5fb, #171c27);
+  --oh-bg-deep: light-dark(#e6ebf3, #101522);
+  --oh-line: light-dark(#2434551a, #c5d7ff20);
+  --oh-line-strong: light-dark(#3247693b, #c5d7ff44);
+  --oh-green: light-dark(#087449, #59df9a);
+  --oh-amber: light-dark(#925200, #ffbc5b);
+  --oh-red: light-dark(#c02636, #ff858b);
+  --oh-hover: color-mix(in srgb, var(--oh-blue) 10%, transparent);
+  --primary-soft: color-mix(in srgb, var(--oh-blue) 14%, transparent);
+  --control-radius: 12px;
+  --pane: light-dark(#f4f7fbef, #171f30ef);
+  --tile: light-dark(#ffffffd9, #f1f6ff0e);
+  --well: light-dark(#283c6710, #030a1b4d);
+  --edge: inset 0 0 0 1px var(--oh-line), inset 0 1px 0 var(--rim);
   --oh-panel: light-dark(#fff, #242a37);
   --oh-panel-high: light-dark(#e4eaf4, #323b4d);
   --oh-text: light-dark(#1b2334, #f0f4ff);
@@ -101,25 +114,13 @@
   [data-tool="camera"] { background-image: linear-gradient(155deg, #ff896a, #df205c); }
   [data-tool="phone"] { background-image: linear-gradient(155deg, #65e680, #009f4b); }
 
-  .running-picker, .desk-panel:not(.phone-sheet-mobile) {
+  .running-picker {
     background: color-mix(in srgb, var(--oh-bg) 83%, transparent);
     backdrop-filter: var(--blur);
     box-shadow: inset 0 0 0 1px var(--rim), var(--oh-window-shadow);
   }
-  .settings-group, .settings-device { border-radius: 20px; }
-  .settings-group { gap: 1px; background: var(--oh-line); }
+  .settings-device { border-radius: 16px; }
   .settings-row, .settings-action { border-radius: 0; }
-  .settings-row .segments {
-    padding: 3px;
-    background: var(--oh-bg-deep);
-    border-radius: 14px;
-  }
-  .settings-row .segments button { border-radius: 11px; min-height: 36px; }
-  .settings-row .segments button[data-state="checked"] {
-    background: var(--oh-panel);
-    color: var(--oh-accent-text);
-    box-shadow: 0 1px 4px #0002;
-  }
   .desktop-shell .desktop-window:not(.mirror-fullscreen) {
     border-radius: 18px;
     box-shadow: 0 12px 38px #07183c40, 0 0 0 1px #06194126;
@@ -128,7 +129,6 @@
     box-shadow: 0 22px 64px #03153752, 0 0 0 1px var(--rim);
   }
   .desktop-shell .desktop-window .window-titlebar {
-    background: linear-gradient(var(--oh-panel), var(--oh-bg));
     padding-inline: 9px;
     gap: 2px;
   }
@@ -165,7 +165,7 @@
   [data-skin="liquid"] .desktop-shell .window-action:is(.zoom, .close, .minimize) svg {
     opacity: 1;
   }
-  [data-skin="liquid"] .settings-row .segments button { min-height: 44px; }
+  [data-skin="liquid"] .segments button { min-height: 44px; }
 }
 @media (max-width: 719px) {
   [data-skin="liquid"] .running-picker {

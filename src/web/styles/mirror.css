@@ -88,21 +88,6 @@
   backdrop-filter: blur(10px);
 }
 
-.mirror-empty {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 16px;
-  text-align: center;
-  padding: 14px 16px;
-  border-radius: 18px;
-  background: rgba(12, 20, 31, 0.56);
-  color: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(10px);
-}
-
 .mirror-display > .video-stats,
 .hyperconnect-display > .video-stats {
   position: absolute;

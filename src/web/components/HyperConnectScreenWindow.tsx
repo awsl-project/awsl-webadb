@@ -9,6 +9,7 @@ import {
   type PointerEvent,
   type WheelEvent,
 } from "react";
+import { StreamState } from "./ui/stream-state";
 import { MirrorNavigation } from "./MirrorView";
 import { VideoStatsOverlay } from "./VideoStatsOverlay";
 import { Button } from "@/components/ui/button";
@@ -449,7 +450,7 @@ export function HyperConnectScreenWindow({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (textOpen) return;
+    if (textOpen || playbackFailed || event.target instanceof HTMLButtonElement) return;
     const code = ANDROID_KEYS[event.code];
     if (!code) return;
     event.preventDefault();
@@ -463,7 +464,7 @@ export function HyperConnectScreenWindow({
   };
 
   const handleKeyUp = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (textOpen) return;
+    if (textOpen || playbackFailed || event.target instanceof HTMLButtonElement) return;
     const code = ANDROID_KEYS[event.code];
     if (!code) return;
     event.preventDefault();
@@ -659,7 +660,7 @@ export function HyperConnectScreenWindow({
             </div>
           ) : null}
           {dropNotice || resizeError ? (
-            <div className="pointer-events-none absolute bottom-3 rounded bg-black/80 px-2.5 py-1 text-xs text-white">
+            <div className="pointer-events-none absolute bottom-3 z-10 rounded bg-black/80 px-2.5 py-1 text-xs text-white">
               {dropNotice || resizeError}
               {!dropNotice && resizeError && (
                 <button type="button" className="pointer-events-auto ml-2 underline" aria-label="重试调整窗口尺寸"
@@ -668,20 +669,16 @@ export function HyperConnectScreenWindow({
             </div>
           ) : null}
           {rtcState !== "connected" ? (
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 text-xs text-white">
-              <span>
-                {rtcState === "connecting"
-                  ? "正在连接手机画面…"
-                  : rtcError || "画面连接失败"}
-              </span>
+            <StreamState pending={!playbackFailed} failed={playbackFailed}
+              label={playbackFailed ? rtcError || "画面连接失败" : "正在连接手机画面…"}>
               {playbackFailed && (
-                <Button size="sm" className="pointer-events-auto" onClick={() => {
+                <Button onClick={() => {
                   setRtcState("connecting");
                   setFallback(false);
                   setAttempt(value => value + 1);
                 }}>重试画面</Button>
               )}
-            </div>
+            </StreamState>
           ) : null}
         </div>
 

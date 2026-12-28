@@ -1,3 +1,5 @@
+import { Alert } from "./ui/alert";
+import { Empty } from "./ui/empty";
 import { useListPage, type ListMemory } from "../hooks/useListPage";
 import { DevicePrompt } from "./DevicePrompt";
 import { ChoiceMenu, SettingSwitch } from "./ui/choice";
@@ -261,8 +263,7 @@ export function FilesView({
         </label>
       </div>
       {filesError ? (
-        <div className="inline-error" role="alert">
-          <Icon aria-hidden="true" className="ui-icon" name="error" />
+        <Alert>
           <span>{filesError}</span>
           <Button
             variant="unstyled"
@@ -273,23 +274,15 @@ export function FilesView({
           >
             重试
           </Button>
-        </div>
+        </Alert>
       ) : null}
       <div ref={root} className="file-list">
         {!entries.length && !busy && !filesError ? (
-          <div className="feature-empty">
-            <Icon
-              aria-hidden="true"
-              className="ui-icon"
-              name={query ? "search_off" : "folder_open"}
-            />
-            <strong>{query ? "没有匹配的文件" : "此目录为空"}</strong>
-            <p>
-              {query
-                ? "试试其他名称，或清空搜索。"
-                : "可使用路径栏访问其他目录。"}
-            </p>
-          </div>
+          <Empty
+            icon={<Icon aria-hidden="true" className="ui-icon" name={query ? "search_off" : "folder_open"} />}
+            title={query ? "没有匹配的文件" : "此目录为空"}
+            description={query ? "试试其他名称，或清空搜索。" : "可使用路径栏访问其他目录。"}
+          />
         ) : null}
         {busy && !filesEntries.length ? (
           <Loading label={filesPending} layout="files" />

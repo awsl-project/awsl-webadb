@@ -93,6 +93,22 @@ export async function checkWorkspace(url) {
         await page.reload();
         await tiles.nth(15).waitFor();
       }
+      await click("打开手机镜像");
+      const mirror = page.locator(".mirror-manager-window");
+      await mirror.locator('[data-slot="stream-state"]').getByText("Demo").waitFor();
+      await click("更多操作");
+      const mirrorMenu = page.locator(".app-window-menu");
+      await mirrorMenu.getByText("开始镜像", { exact: true }).waitFor();
+      if (height >= 590)
+        assert(await mirrorMenu.evaluate(el => el.scrollHeight <= el.clientHeight), "Mirror actions should fit in portrait");
+      await page.keyboard.press("Escape");
+      await click("关闭手机镜像窗口");
+      await click("打开文件管理");
+      const files = page.locator(".file-manager-window");
+      const locations = await files.locator(".files-locations").boundingBox();
+      const bar = await files.locator('[data-slot="window-bar"]').boundingBox();
+      assert(locations.y >= bar.y + bar.height - 1, "File locations must clear the window title");
+      await click("关闭文件管理窗口");
       const trigger = page.locator(".phone-dock .drawer-trigger");
       assert.equal(await trigger.count(), 1);
       assert.equal(await trigger.innerText(), "");
@@ -419,10 +435,26 @@ async function checkAppearance(browser, url) {
   });
   const click = name => page.getByRole("button", { name, exact: true }).click();
   const choose = name => page.getByRole("radio", { name, exact: true }).click();
+  await page.route("**/auth/status", route => route.fulfill({
+    json: { initialized: true, authenticated: false, totpEnabled: false, passkeyCount: 0 },
+  }));
   await page.goto(url);
+  await page.locator('html[data-skin="liquid"][data-theme="light"] .console-form').waitFor();
+  await page.evaluate(() => {
+    const key = "webadb.desktop-settings.v1";
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), theme: "system" }));
+  });
+  await page.reload();
+  await page.locator('html[data-theme="dark"] .console-form').waitFor();
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.locator('html[data-theme="light"] .console-form').waitFor();
+  await page.unroute("**/auth/status");
+  await page.reload();
   await page.locator('html[data-skin="liquid"] .desktop-shell.reduce-motion[data-theme="light"][data-wallpaper="ocean"][data-icon-size="compact"]').waitFor();
   await click("快捷打开WebADB 设置");
   await page.locator(".desk-panel:not(.phone-sheet-mobile)").waitFor();
+  assert(await page.getByRole("radio", { name: "Liquid" }).evaluate(el => el.getBoundingClientRect().height >= 44));
+  await page.emulateMedia({ colorScheme: "dark" });
   await choose("潮汐");
   await choose("自动");
   await choose("One Half");

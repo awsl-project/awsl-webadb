@@ -35,7 +35,7 @@ export function PairingApprovalDialog({
           请确认对方终端或屏幕上显示的 6 位验证码与下方完全一致：
         </DialogDescription>
         <div className="grid gap-3 py-2 text-center">
-          <div className="text-sm font-medium">
+          <div className="text-sm font-medium break-all">
             {current.name}{" "}
             <span className="font-mono text-xs text-muted-foreground">
               ({current.peerId})

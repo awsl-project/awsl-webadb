@@ -61,6 +61,18 @@
   animation: reveal-menu 140ms ease-out;
 }
 
+.app-window-menu.choice-menu {
+  min-width: 204px;
+  max-height: min(560px, var(--radix-dropdown-menu-content-available-height));
+}
+
+@media (pointer: fine) {
+  .app-window-menu .choice-option {
+    min-height: 36px;
+    padding-block: 6px;
+  }
+}
+
 @keyframes reveal-menu {
   from { opacity: 0; transform: translateY(-3px); }
 }

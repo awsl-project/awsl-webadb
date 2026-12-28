@@ -1,3 +1,4 @@
+import { Card } from "./ui/card";
 import {
   AppWindow,
   Contrast,
@@ -100,7 +101,7 @@ export function DesktopSettingsView({
         <ChevronRight size={18} />
       </button>
       <h2>个性化</h2>
-      <section className="settings-group">
+      <Card className="settings-group">
         <div className="settings-row">
           <h3>
             <Layers />
@@ -192,9 +193,9 @@ export function DesktopSettingsView({
             ]}
           />
         </div>
-      </section>
+      </Card>
       <h2>系统</h2>
-      <section className="settings-group">
+      <Card className="settings-group">
         <label className="settings-action">
           <AppWindow aria-hidden="true" />
           <span className="grid gap-1">
@@ -215,7 +216,7 @@ export function DesktopSettingsView({
           <RotateCcw aria-hidden="true" />
           恢复默认设置
         </button>
-      </section>
+      </Card>
     </section>
   );
 }
