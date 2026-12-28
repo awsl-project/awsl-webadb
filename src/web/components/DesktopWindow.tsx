@@ -219,6 +219,7 @@ export function DesktopWindow({
       hint: "最小化",
       icon: "remove",
       action: onMinimize,
+      tone: "minimize",
       show: true,
     },
     {
@@ -234,6 +235,7 @@ export function DesktopWindow({
       hint: state.maximized ? "还原" : maximizeLabel,
       icon: state.maximized ? "filter_none" : maximizeIcon,
       action: onMaximize,
+      tone: "zoom",
       show: canMaximize,
     },
     {

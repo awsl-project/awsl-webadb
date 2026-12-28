@@ -4,6 +4,8 @@ import { memo } from "react";
 import { LauncherIcon, launcherLabel, type internalApps, type LauncherApp, type WorkspaceTool } from "./Launcher";
 
 interface PhoneDockProps {
+  shortcuts?: typeof internalApps;
+  runningPackages: ReadonlySet<string>;
   openTools: typeof internalApps;
   openApps: { id: string; app: LauncherApp; minimized: boolean }[];
   activeAppId: string;
@@ -12,6 +14,8 @@ interface PhoneDockProps {
 }
 
 export const PhoneDock = memo(function PhoneDock({
+  shortcuts,
+  runningPackages,
   openTools,
   openApps,
   activeAppId,
@@ -26,6 +30,20 @@ export const PhoneDock = memo(function PhoneDock({
           onClick={() => onOpen("apps")}>
           <Grip size={30} strokeWidth={2.6} aria-hidden="true" />
         </button>
+        {shortcuts?.filter(({ tool }) => ["connect", "mirror", "files", "settings"].includes(tool)).map(app => (
+          <button key={app.key} type="button" className="dock-shortcut" title={app.name}
+            aria-label={`快捷打开${app.name}`} data-running={runningPackages.has(app.key)}
+            onClick={() => onOpen(app.tool)}>
+            <LauncherIcon app={app} className="size-full" />
+          </button>
+        ))}
+        {shortcuts && openApps.filter(win => !("tool" in win.app)).slice(-3).map(win => (
+          <button key={win.id} type="button" className="dock-shortcut dock-instance" data-running
+            title={launcherLabel(win.app)} aria-label={`切换窗口 ${launcherLabel(win.app)}`}
+            onClick={() => onFocusApp(win.id)}>
+            <LauncherIcon app={win.app} className="size-full" />
+          </button>
+        ))}
         {count > 0 ? (
           <Popover.Root>
             <Popover.Trigger className="phone-dock-item" aria-label={`运行中的应用，${count} 个`}>

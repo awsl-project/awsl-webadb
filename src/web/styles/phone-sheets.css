@@ -126,7 +126,7 @@
 .settings-action .setting-switch { margin-left: auto; }
 .settings-device:hover, .settings-action:hover { background: var(--oh-panel-high); }
 .settings-action:focus-visible { outline-offset: -4px; }
-.wallpaper-choices { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 10px; }
+.wallpaper-choices { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 10px; }
 .phone-wallpaper-card { border-radius: 18px; padding: 3px; }
 .phone-wallpaper-card[data-state="checked"] { box-shadow: 0 0 0 3px var(--oh-accent-text); }
 .phone-wallpaper-thumb {

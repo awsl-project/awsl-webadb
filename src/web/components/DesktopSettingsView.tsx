@@ -1,6 +1,7 @@
 import {
   AppWindow,
   Contrast,
+  Layers,
   Grid2X2,
   Wallpaper,
   Check,
@@ -14,9 +15,10 @@ import {
 import { RadioGroup } from "radix-ui";
 import { Segments, SettingSwitch } from "./ui/choice";
 
-export type WallpaperId = "ocean" | "mist" | "night" | "sunset" | "forest";
+export type WallpaperId = "tide" | "ocean" | "mist" | "night" | "sunset" | "forest";
 
 export interface DesktopPreferences {
+  skin: "liquid" | "one-half";
   theme: "system" | "dark" | "light";
   wallpaper: WallpaperId;
   iconSize: "compact" | "standard" | "large";
@@ -38,6 +40,11 @@ const WALLPAPERS: ReadonlyArray<{
   label: string;
   preview: string;
 }> = [
+  {
+    id: "tide",
+    label: "潮汐",
+    preview: "url(/tide.svg) center / cover",
+  },
   {
     id: "ocean",
     label: "湖光山色",
@@ -96,9 +103,24 @@ export function DesktopSettingsView({
       <section className="settings-group">
         <div className="settings-row">
           <h3>
+            <Layers />
+            桌面风格
+          </h3>
+          <Segments<DesktopPreferences["skin"]>
+            label="桌面风格"
+            value={preferences.skin}
+            onChange={(skin) => onChange({ ...preferences, skin })}
+            options={[
+              { value: "liquid", label: "Liquid" },
+              { value: "one-half", label: "One Half" },
+            ]}
+          />
+        </div>
+        <div className="settings-row">
+          <h3>
             <Contrast />
             外观主题
-            <span>One Half {resolvedTheme === "dark" ? "Dark" : "Light"}</span>
+            <span>{resolvedTheme === "dark" ? "深色" : "浅色"}</span>
           </h3>
           <Segments<DesktopPreferences["theme"]>
             label="外观主题"

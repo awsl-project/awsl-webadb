@@ -17,6 +17,7 @@
 @import "./controls-ui.css";
 @import "./camera.css";
 @import "./phonelink.css";
+@import "./liquid.css";
 
 .ios-pwa-status-strip {
   display: none;
