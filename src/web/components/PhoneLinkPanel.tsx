@@ -1,3 +1,4 @@
+import { Card } from "./ui/card";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
@@ -2173,7 +2174,7 @@ export function PhoneLinkPanel({
               )}
 
               {inCall && (
-                <section className="pl-call-stage" aria-live="polite">
+                <Card className="pl-call-stage" aria-live="polite">
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <span className="pl-pill pl-pill--ok">{callPhaseLabel(call)}</span>
                     {isCallAnswered && (
@@ -2284,7 +2285,7 @@ export function PhoneLinkPanel({
                       </>
                     )}
                   </div>
-                </section>
+                </Card>
               )}
 
               <div className="pl-dial-display">
@@ -2989,7 +2990,7 @@ export function PhoneLinkPanel({
             </div>
 
             <div className="pl-status-wrap">
-              <section className="pl-card">
+              <Card className="pl-card">
                 <div className="pl-card__head">
                   <div className="pl-card__title">
                     <Smartphone size={16} />
@@ -3078,9 +3079,9 @@ export function PhoneLinkPanel({
                     </div>
                   </div>
                 )}
-              </section>
+              </Card>
 
-              <section className="pl-card">
+              <Card className="pl-card">
                 <div className="pl-card__head">
                   <div className="pl-card__title">SIM 卡与 eSIM 切换（{sims.length}）</div>
                   <button
@@ -3412,10 +3413,10 @@ export function PhoneLinkPanel({
                     </div>
                   );
                 })}
-              </section>
+              </Card>
 
               {audioDiag && (
-                <section className="pl-card">
+                <Card className="pl-card">
                   <div className="pl-card__head">
                     <div className="pl-card__title">
                       <Activity size={15} />
@@ -3453,7 +3454,7 @@ export function PhoneLinkPanel({
                       <span>{audioDiag.writtenFrames}</span>
                     </div>
                   </div>
-                </section>
+                </Card>
               )}
             </div>
           </>

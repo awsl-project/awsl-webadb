@@ -1,3 +1,4 @@
+import { Card } from "./ui/card";
 import { useState } from "react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -22,7 +23,7 @@ export function NetworkSettings({
   return (
     <div className="grid min-w-0 gap-4">
       {/* Identity + Invite */}
-      <section className="connection-form">
+      <Card className="connection-form">
         <h2>当前节点身份与邀请码</h2>
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
           <dt className="text-muted-foreground">节点 ID</dt>
@@ -70,11 +71,11 @@ export function NetworkSettings({
             </Button>
           </div>
         ) : null}
-      </section>
+      </Card>
 
       {/* Pending SAS Knocks */}
       {meshStatus.pendingKnocks && meshStatus.pendingKnocks.length > 0 ? (
-        <section className="connection-form">
+        <Card className="connection-form">
           <h2>待确认配对（核对 6 位验证码）</h2>
           <div className="grid gap-2">
             {meshStatus.pendingKnocks.map((knock) => (
@@ -117,12 +118,12 @@ export function NetworkSettings({
               </div>
             ))}
           </div>
-        </section>
+        </Card>
       ) : null}
 
       {/* Signed Roster Members */}
       {meshStatus.members && meshStatus.members.length > 0 ? (
-        <section className="connection-form">
+        <Card className="connection-form">
           <h2>已授权设备（Ed25519 签名名册）</h2>
           <div className="grid gap-1.5">
             {meshStatus.members.map((member) => (
@@ -149,7 +150,7 @@ export function NetworkSettings({
               </div>
             ))}
           </div>
-        </section>
+        </Card>
       ) : null}
 
       {/* Relay & Join Network */}

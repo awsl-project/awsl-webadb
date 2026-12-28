@@ -1,3 +1,4 @@
+import { DESKTOP_SETTINGS_STORAGE, readAppearance, readStoredPreferences } from "./lib/appearance";
 import { appKey, appLabel, MAX_DESKTOP_APPS } from "../shared/apps";
 import { DevicePrompt } from "./components/DevicePrompt";
 import { LakeWallpaper } from "./components/LakeWallpaper";
@@ -85,10 +86,8 @@ interface DeviceSession {
 
 const DESKTOP_APPS_STORAGE = "webadb.desktop-apps.v2";
 const LEGACY_DESKTOP_APPS_STORAGE = "webadb.desktop-apps";
-const DESKTOP_SETTINGS_STORAGE = "webadb.desktop-settings.v1";
 const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences = {
-  skin: "liquid",
-  theme: "system",
+  ...readAppearance(null),
   wallpaper: "tide",
   iconSize: "standard",
   reduceMotion: false,
@@ -168,9 +167,7 @@ function writeDesktopPackages(deviceId: string, packages: string[]) {
 
 function readDesktopPreferences(): DesktopPreferences {
   try {
-    const stored = JSON.parse(
-      localStorage.getItem(DESKTOP_SETTINGS_STORAGE) ?? "null",
-    ) as (Partial<DesktopPreferences> & { launcherVersion?: number }) | null;
+    const stored = readStoredPreferences();
     if (!stored) {
       return DEFAULT_DESKTOP_PREFERENCES;
     }
@@ -187,10 +184,7 @@ function readDesktopPreferences(): DesktopPreferences {
       shortcuts.unshift(...missing.map(({ key }, position) => ({ key, position })));
     }
     return {
-      skin: stored.skin === "one-half" ? "one-half" : DEFAULT_DESKTOP_PREFERENCES.skin,
-      theme: ["system", "dark", "light"].includes(stored.theme ?? "")
-        ? (stored.theme as DesktopPreferences["theme"])
-        : DEFAULT_DESKTOP_PREFERENCES.theme,
+      ...readAppearance(stored),
       wallpaper: ["tide", "ocean", "mist", "night", "sunset", "forest"].includes(
         stored.wallpaper ?? "",
       )
@@ -638,6 +632,7 @@ export default function App() {
     <div className="mirror-window-layout">
       <MirrorDisplay
         debugVideo={(mirrorDebugVideo ?? debugVideo) && !mirrorWindow.minimized}
+        deviceName={selectedDeviceName}
         mirrorNode={selectedNodeId}
         canvasRef={mirror.canvasRef}
         activeMirrorViewport={mirror.activeMirrorViewport}

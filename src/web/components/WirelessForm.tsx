@@ -1,3 +1,4 @@
+import { Card } from "./ui/card";
 import { useState } from "react";
 import { parseDeviceAddress } from "../../shared/address";
 import { Button } from "./ui/button";
@@ -18,7 +19,7 @@ export function WirelessForm({ nodeId, busy, pendingAction, onConnect, onPair, o
   const [pairCode, setPairCode] = useState("");
 
   return (
-    <div className="grid gap-3 rounded-xl border border-border bg-background p-3">
+    <Card className="grid gap-3 rounded-xl border border-border bg-background p-3">
       <Segments
         label="无线连接方式"
         value={wirelessStep}
@@ -102,6 +103,6 @@ export function WirelessForm({ nodeId, busy, pendingAction, onConnect, onPair, o
           </Button>
         </form>
       )}
-    </div>
+    </Card>
   );
 }

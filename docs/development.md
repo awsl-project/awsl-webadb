@@ -131,7 +131,9 @@ Android 先求变化范围，再在范围内划分 64×64 像素的块。跳过�
 
 ## 界面与 PWA
 
-通用控件使用 shadcn/ui 与 Radix，布局使用 Tailwind CSS 4，图标使用 Lucide。主题变量见 [ui.css](../src/web/styles/ui.css)。优先复用现有按钮、弹层和焦点管理。改动 [PWA 图标源](../src/web/public/pwa-icon.svg) 后运行 `bun run icons:generate` 和 `bun run icons:check`，再构建网页并执行 `bun run pwa:check`。
+通用控件使用 shadcn/ui 与 Radix，布局使用 Tailwind CSS 4，图标使用 Lucide。主题变量见 [ui.css](../src/web/styles/ui.css)。共享组件放在 [components/ui](../src/web/components/ui)，从对应文件直接导入。窗口复用 `WindowBar`、`WindowTitle`、`WindowAction`，内容分组使用 `Card`，无数据时使用 `Empty`，镜像与独立应用共用 `StreamState`。组件只接收展示数据和事件，设备请求、拖拽和投屏生命周期由调用方管理。
+
+Liquid 的共享外观放在 [ui/liquid.css](../src/web/components/ui/liquid.css)，应用专用布局放在 [liquid-apps.css](../src/web/styles/liquid-apps.css)。弹层会挂在 `body` 下，主题从 `html[data-skin]` 继承。修改后用 `bun run test:ui <独立可执行文件路径>` 检查桌面、手机横竖屏、主题切换和投屏保留。改动 [PWA 图标源](../src/web/public/pwa-icon.svg) 后运行 `bun run icons:generate` 和 `bun run icons:check`，再构建网页并执行 `bun run pwa:check`。
 
 工作台、镜像和弹层跟随可视区域高度。页面内全屏复用窗口和画布，退出时恢复尺寸和位置。验收覆盖软键盘、横竖屏切换和安全区。触屏 WebKit 独立 PWA 的状态栏兼容逻辑在 [index.html](../index.html)。旧主屏入口可能保留安装时的状态栏样式，需与重新添加的入口分别检查。
 

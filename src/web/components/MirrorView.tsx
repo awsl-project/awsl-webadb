@@ -2,6 +2,7 @@ import { WindowMenuItem, WindowSubmenu } from "./AppWindowTools";
 import { VideoStatsOverlay } from "./VideoStatsOverlay";
 import { Icon } from "@/components/Icon";
 import { Spinner } from "./ui/loading";
+import { StreamState } from "./ui/stream-state";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenuRadioGroup,
@@ -92,6 +93,7 @@ export function MirrorTools({
 
 interface MirrorDisplayProps {
   debugVideo?: boolean;
+  deviceName?: string;
   mirrorNode?: string;
   canvasRef: RefObject<HTMLCanvasElement | null>;
   activeMirrorViewport: MirrorViewport;
@@ -115,6 +117,7 @@ interface MirrorDisplayProps {
 export function MirrorDisplay({
   debugVideo,
   mirrorNode,
+  deviceName,
   canvasRef,
   activeMirrorViewport,
   mirrorRunning,
@@ -288,8 +291,8 @@ export function MirrorDisplay({
           <Icon aria-hidden="true" name="close_fullscreen" />
         </Button>
       ) : null}
-      {mirrorNotice && (mirrorPending || mirrorRunning) ? (
-        <div className={`mirror-status ${mirrorRunning ? "inline" : "empty"}`}>
+      {mirrorNotice && mirrorRunning ? (
+        <div className="mirror-status inline">
           <span role={onRetry && !mirrorPending ? "alert" : "status"}>
             {mirrorPending && <Spinner />}{mirrorNotice}
           </span>
@@ -300,22 +303,16 @@ export function MirrorDisplay({
           ) : null}
         </div>
       ) : null}
-      {!mirrorRunning && !mirrorPending ? (
-        <div className="mirror-empty">
-          {onStart && <Icon aria-hidden="true" className="ui-icon mirror-symbol" name="phone_android" />}
-          <strong>{emptyLabel}</strong>
-          {onStart && (
-            <Button onClick={onStart} type="button">
-              <Icon name="play_arrow" />启动手机镜像
-            </Button>
+      {!mirrorRunning ? (
+        <StreamState label={mirrorPending ? pendingLabel : emptyLabel} device={deviceName}
+          pending={!!mirrorPending} failed={!mirrorPending && !!onRetry}>
+          {!mirrorPending && onStart && (
+            <Button onClick={onStart}><Icon name="play_arrow" />启动手机镜像</Button>
           )}
-          {onRetry ? (
-            <Button variant="outline" onClick={onRetry} type="button">
-              <Icon aria-hidden="true" className="ui-icon" name="refresh" />
-              重新启动
-            </Button>
-          ) : null}
-        </div>
+          {!mirrorPending && onRetry && (
+            <Button onClick={onRetry}><Icon aria-hidden="true" name="refresh" />重新启动</Button>
+          )}
+        </StreamState>
       ) : null}
     </div>
   );

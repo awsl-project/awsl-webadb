@@ -1,3 +1,4 @@
+import { Card } from "./ui/card";
 import { DevicePrompt } from "./DevicePrompt";
 import { useEffect, useState } from "react";
 import { Spinner } from "./ui/loading";
@@ -82,7 +83,7 @@ export function ControlsView({
 
   return (
     <section className="device-controls">
-      <section className="control-device space-y-3">
+      <Card className="control-device space-y-3">
         <div className="flex items-center gap-3">
           <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-primary/10 text-primary">
             <Icon aria-hidden="true" className="ui-icon text-xl" name="android" />
@@ -135,7 +136,7 @@ export function ControlsView({
             </div>
           </div>
         ) : null}
-      </section>
+      </Card>
 
       <section className="control-sections">
         {CONTROL_GROUPS.map((group) => (

@@ -543,7 +543,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 onClick={() => void handleBeginTotp()}
                 type="button"
               >
-                绑定 2FA (Authenticator / 1Password)
+                绑定双重验证 (2FA)
               </Button>
             ) : null}
             {pendingTotp ? (

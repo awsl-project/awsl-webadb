@@ -1,3 +1,5 @@
+import { X } from "lucide-react";
+import { Alert } from "./ui/alert";
 import { Loading } from "./ui/loading";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -126,13 +128,12 @@ export function AppInspector({
       <header>
         <strong>页面与元素</strong>
         <Button
-          variant="outline"
-          size="sm"
-          type="button"
+          variant="ghost"
+          size="icon"
           onClick={onClose}
           aria-label="关闭元素面板"
         >
-          ×
+          <X aria-hidden="true" />
         </Button>
       </header>
       <code title={id}>{id}</code>
@@ -347,11 +348,7 @@ export function AppInspector({
       >
         发送文字
       </Button>
-      {error ? (
-        <div className="inline-error" role="alert">
-          {error}
-        </div>
-      ) : null}
+      {error && <Alert>{error}</Alert>}
     </aside>
   );
 }

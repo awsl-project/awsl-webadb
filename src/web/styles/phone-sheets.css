@@ -41,7 +41,7 @@
   gap: 8px;
   padding: 10px calc(var(--gutter) - 6px) 10px var(--gutter);
 }
-.phone-sheet-header h2 { margin-right: auto; font-size: 24px; font-weight: 500; }
+.phone-sheet-header .window-title { margin-right: auto; font-size: 24px; font-weight: 500; }
 .phone-sheet-header button {
   display: grid;
   place-items: center;
@@ -67,10 +67,10 @@
   transition: transform 180ms ease;
 }
 .phone-sheet-mobile .phone-sheet-header { touch-action: none; padding-block: 6px; }
-.phone-sheet-mobile .phone-sheet-header h2 { font-size: 22px; }
+.phone-sheet-mobile .phone-sheet-header .window-title { font-size: 22px; }
 @media (max-height: 500px) {
   .phone-sheet-mobile .phone-sheet-header { padding-block: 0; }
-  .phone-sheet-mobile .phone-sheet-header h2 { font-size: 19px; }
+  .phone-sheet-mobile .phone-sheet-header .window-title { font-size: 19px; }
 }
 .device-controls, .desk-settings {
   display: grid;
@@ -412,32 +412,7 @@
 .window-action {
   border-radius: 50px;
 }
-.mirror-display:has(.mirror-empty)::after { display: none; }
-.mirror-display .mirror-empty {
-  background: #101b20;
-  z-index: 2;
-  border-radius: 0;
-  font-weight: 500;
-}
-.mirror-empty .mirror-symbol {
-  display: grid;
-  place-items: center;
-  width: 72px;
-  height: 72px;
-  border-radius: 28px;
-  font-size: 36px;
-  background: #203a3f;
-  color: #a9eee0;
-}
-.mirror-empty [data-slot="button"] {
-  border: 0;
-  border-radius: 30px;
-  color: #0a332f;
-  background: #a9eee0;
-}
-@media (max-height: 480px) {
-  .mirror-empty .mirror-symbol { display: none; }
-}
+.phone-sheet-header .window-title-icon, .phone-sheet-header .panel-x { display: none; }
 
 .device-prompt {
   display: flex;

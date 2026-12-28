@@ -301,13 +301,13 @@ export function FileCameraPanel({
                   {enabled ? (
                     "正在等待画面"
                   ) : fileMode ? (
-                    <button
+                    <Button
                       type="button"
                       disabled={pending}
                       onClick={() => inputRef.current?.click()}
                     >
                       选择{fileLabel}文件
-                    </button>
+                    </Button>
                   ) : kind === "webcam" ? (
                     "开始推流后显示摄像头画面"
                   ) : (

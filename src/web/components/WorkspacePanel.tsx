@@ -1,3 +1,4 @@
+import { WindowBar, WindowTitle } from "./ui/window";
 import { Suspense, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, X } from "lucide-react";
 import { Loading } from "./ui/loading";
@@ -16,7 +17,7 @@ export function WorkspacePanel({ active, mobile, deviceName, onBack, onClose, ch
   const start = useRef(0);
   const pull = useRef<{ x: number; y: number } | null>(null);
   const drawer = active === "apps";
-  const { title } = tools[active];
+  const { title, icon: ToolIcon } = tools[active];
   return (
     <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent
@@ -39,7 +40,7 @@ export function WorkspacePanel({ active, mobile, deviceName, onBack, onClose, ch
         style={mobile && offset ? { transform: `translateY(${offset}px)`, transition: "none" } : undefined}
         className={mobile ? "desk-panel phone-sheet-mobile" : "desk-panel"}
       >
-        <header className={drawer ? "drawer-handle" : "phone-sheet-header"}
+        <WindowBar className={drawer ? "drawer-handle" : "phone-sheet-header"}
           onPointerDown={event => {
             if (!mobile || !event.isPrimary || (event.target as Element).closest("button")) return;
             start.current = event.clientY;
@@ -57,17 +58,25 @@ export function WorkspacePanel({ active, mobile, deviceName, onBack, onClose, ch
           onLostPointerCapture={() => setOffset(0)}
         >
           {!drawer && (
-            <button type="button" aria-label={onBack ? "返回上一级" : `关闭${title}`}
+            <button type="button" className={onBack ? "panel-back" : "panel-close"}
+              aria-label={onBack ? "返回上一级" : `关闭${title}`}
               title={onBack ? "返回上一级" : "返回桌面"} onClick={onBack ?? onClose}>
-              <ArrowLeft size={22} />
+              <ArrowLeft className="panel-arrow" size={22} />
+              {!onBack && <X className="panel-x" size={14} />}
             </button>
           )}
-          <DialogTitle className={drawer ? "sr-only" : undefined}>{title}</DialogTitle>
+          {drawer ? <DialogTitle className="sr-only">{title}</DialogTitle> : (
+            <DialogTitle asChild>
+              <WindowTitle icon={<span className="builtin-icon" data-tool={active}><ToolIcon /></span>}>
+                {title}
+              </WindowTitle>
+            </DialogTitle>
+          )}
           <DialogDescription className="sr-only">{deviceName || "尚未连接设备"}</DialogDescription>
-          {!drawer && onBack && <button type="button" aria-label={`关闭${title}`} onClick={onClose}>
+          {!drawer && onBack && <button type="button" className="panel-close" aria-label={`关闭${title}`} onClick={onClose}>
             <X size={19} />
           </button>}
-        </header>
+        </WindowBar>
         <div key={active} className="desk-panel-main"
           onTouchStart={event => {
             if (!mobile || !drawer) return;
