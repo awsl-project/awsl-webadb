@@ -297,6 +297,7 @@ test("phone desktop home renders status bar, widgets, unified app tiles and navi
 
   const dockHtml = renderToStaticMarkup(
     <PhoneDock
+      runningPackages={new Set()}
       openTools={[]}
       openApps={[]}
       activeAppId=""

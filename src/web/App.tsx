@@ -9,6 +9,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -86,8 +87,9 @@ const DESKTOP_APPS_STORAGE = "webadb.desktop-apps.v2";
 const LEGACY_DESKTOP_APPS_STORAGE = "webadb.desktop-apps";
 const DESKTOP_SETTINGS_STORAGE = "webadb.desktop-settings.v1";
 const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences = {
+  skin: "liquid",
   theme: "system",
-  wallpaper: "ocean",
+  wallpaper: "tide",
   iconSize: "standard",
   reduceMotion: false,
   shortcuts: internalApps.map(({ key }, position) => ({ key, position })),
@@ -164,7 +166,7 @@ function writeDesktopPackages(deviceId: string, packages: string[]) {
   } catch {}
 }
 
-function readDesktopPreferences() {
+function readDesktopPreferences(): DesktopPreferences {
   try {
     const stored = JSON.parse(
       localStorage.getItem(DESKTOP_SETTINGS_STORAGE) ?? "null",
@@ -185,10 +187,11 @@ function readDesktopPreferences() {
       shortcuts.unshift(...missing.map(({ key }, position) => ({ key, position })));
     }
     return {
+      skin: stored.skin === "one-half" ? "one-half" : DEFAULT_DESKTOP_PREFERENCES.skin,
       theme: ["system", "dark", "light"].includes(stored.theme ?? "")
         ? (stored.theme as DesktopPreferences["theme"])
         : DEFAULT_DESKTOP_PREFERENCES.theme,
-      wallpaper: ["ocean", "mist", "night", "sunset", "forest"].includes(
+      wallpaper: ["tide", "ocean", "mist", "night", "sunset", "forest"].includes(
         stored.wallpaper ?? "",
       )
         ? (stored.wallpaper as WallpaperId)
@@ -204,7 +207,8 @@ function readDesktopPreferences() {
   }
 }
 
-const mobileLayoutQuery = "(max-width: 560px), (max-width: 900px) and (pointer: coarse)";
+const mobileLayoutQuery =
+  "(max-width: 560px), (pointer: coarse) and (max-width: 719px), (pointer: coarse) and (max-height: 560px)";
 
 export default function App() {
   const [isCompactViewport, setIsCompactViewport] = useState(
@@ -281,7 +285,8 @@ export default function App() {
     return () => media.removeEventListener("change", updateTheme);
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    document.documentElement.dataset.skin = desktopPreferences.skin;
     document.documentElement.dataset.theme = resolvedTheme;
     document.documentElement.dataset.wallpaper = desktopPreferences.wallpaper;
     document.documentElement.style.colorScheme = resolvedTheme;
@@ -295,7 +300,7 @@ export default function App() {
         "content",
         resolvedTheme === "dark" ? "#0f172a" : "#eef6ff",
       );
-  }, [resolvedTheme, desktopPreferences.wallpaper, desktopPreferences.reduceMotion]);
+  }, [resolvedTheme, desktopPreferences.skin, desktopPreferences.wallpaper, desktopPreferences.reduceMotion]);
 
   const { toast, showToast, dismissToast } = useToast();
 
@@ -1212,6 +1217,8 @@ export default function App() {
         />
 
         <PhoneDock
+          shortcuts={desktopPreferences.skin === "liquid" ? plugins.apps : undefined}
+          runningPackages={runningPackages}
           openTools={openTools}
           openApps={taskWindows.windows}
           activeAppId={taskWindows.activeId}

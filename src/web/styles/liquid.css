@@ -1,0 +1,200 @@
+.app-shell[data-wallpaper="tide"] .desktop-workspace.dex-desktop {
+  background: linear-gradient(#11337133, #09216b40), url(/tide.svg) center / cover;
+}
+
+.app-shell[data-wallpaper="tide"][data-theme="dark"] .desktop-workspace.dex-desktop {
+  background-image: linear-gradient(#060f456b, #02092cb8), url(/tide.svg);
+}
+
+.app-shell[data-wallpaper="tide"] :is(.phone-clock-hero, .phone-clock-meta, .phone-app-label, .home-pages, .drawer-trigger) {
+  color: white;
+  text-shadow: 0 1px 4px #001440b3, 0 0 12px #04255288;
+}
+
+:root[data-skin="liquid"] {
+  --oh-bg: light-dark(#f2f5fb, #171c27);
+  --oh-panel: light-dark(#fff, #242a37);
+  --oh-panel-high: light-dark(#e4eaf4, #323b4d);
+  --oh-text: light-dark(#1b2334, #f0f4ff);
+  --oh-muted: light-dark(#555f75, #b0bad0);
+  --oh-blue: light-dark(#1467dc, #78baff);
+  --oh-accent-text: var(--oh-blue);
+  --glass: light-dark(#f7fbffb0, #121d39a8);
+  --rim: light-dark(#ffffff92, #ffffff35);
+  --polish: inset 0 1px 0 #ffffff50, inset 0 -1px 0 #ffffff18, 0 8px 30px #03142b24;
+  --blur: saturate(155%) blur(24px);
+  --phone-dock-clearance: calc(75px + env(safe-area-inset-bottom, 0px));
+}
+
+[data-skin="liquid"] {
+  .phone-statusbar {
+    background: light-dark(#ffffff70, #0b173476);
+    border-bottom: 1px solid var(--rim);
+    backdrop-filter: var(--blur);
+  }
+
+  .mobile-shell .desktop-window:not(.mirror-fullscreen) { border-radius: 0; }
+  .phone-brand-pill img { width: 24px; height: 24px; }
+  .phone-clock-time { font-weight: 300; letter-spacing: -.065em; }
+  .phone-clock-meta { font-size: 15px; font-weight: 500; }
+  .phone-clock-hero { flex-direction: column-reverse; }
+  .phone-clock-meta span { white-space: nowrap; }
+  .home-pages button[aria-current]::before { width: 18px; transform: none; border-radius: 8px; }
+  .phone-search-pill-box, .phone-dock {
+    background: var(--glass);
+    border: 1px solid var(--rim);
+    backdrop-filter: var(--blur);
+    box-shadow: var(--polish);
+  }
+  .phone-search-pill-box:focus-within {
+    background: var(--oh-panel);
+    outline: 2px solid var(--oh-blue);
+  }
+  .phone-dock {
+    align-items: center;
+    gap: clamp(4px, 1.4vw, 12px);
+    padding: 7px 10px;
+    border-radius: 23px;
+  }
+  .drawer-trigger, .dock-shortcut {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    cursor: pointer;
+    transition: transform 160ms ease;
+  }
+  .drawer-trigger {
+    background: linear-gradient(145deg, #838da7, #35425b);
+    border-radius: 26%;
+    color: white;
+    box-shadow: inset 0 1px #ffffff65, 0 2px 5px #0c1a3826;
+  }
+  .dock-shortcut[data-running="true"]::after {
+    content: "";
+    position: absolute;
+    bottom: -6px;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .phone-dock-item {
+    background: light-dark(#ffffff66, #ffffff18);
+    border-radius: 16px;
+    padding-inline: 10px;
+    backdrop-filter: none;
+  }
+  .phone-app-tile .phone-app-squircle, .phone-search-result-row > span:first-child,
+  .dock-shortcut > span {
+    border-radius: 26%;
+    box-shadow: inset 0 1px 1px #fff9, inset 0 -1px 2px #0002, 0 4px 10px #00112f33;
+  }
+  .builtin-icon {
+    background-image: linear-gradient(160deg, #ffffff42, transparent 64%, #0912392b);
+  }
+  [data-tool="connect"] { background-image: linear-gradient(160deg, #24d4bc, #007a8a); }
+  [data-tool="mirror"] { background-image: linear-gradient(155deg, #52bcff, #175bea); }
+  [data-tool="files"] { background-image: linear-gradient(155deg, #ffd65f, #ef8004); }
+  [data-tool="controls"] { background-image: linear-gradient(155deg, #ae8aff, #5144d5); }
+  [data-tool="camera"] { background-image: linear-gradient(155deg, #ff896a, #df205c); }
+  [data-tool="phone"] { background-image: linear-gradient(155deg, #65e680, #009f4b); }
+
+  .running-picker, .desk-panel:not(.phone-sheet-mobile) {
+    background: color-mix(in srgb, var(--oh-bg) 83%, transparent);
+    backdrop-filter: var(--blur);
+    box-shadow: inset 0 0 0 1px var(--rim), var(--oh-window-shadow);
+  }
+  .settings-group, .settings-device { border-radius: 20px; }
+  .settings-group { gap: 1px; background: var(--oh-line); }
+  .settings-row, .settings-action { border-radius: 0; }
+  .settings-row .segments {
+    padding: 3px;
+    background: var(--oh-bg-deep);
+    border-radius: 14px;
+  }
+  .settings-row .segments button { border-radius: 11px; min-height: 36px; }
+  .settings-row .segments button[data-state="checked"] {
+    background: var(--oh-panel);
+    color: var(--oh-accent-text);
+    box-shadow: 0 1px 4px #0002;
+  }
+  .desktop-shell .desktop-window:not(.mirror-fullscreen) {
+    border-radius: 18px;
+    box-shadow: 0 12px 38px #07183c40, 0 0 0 1px #06194126;
+  }
+  .desktop-shell .desktop-window.active:not(.mirror-fullscreen) {
+    box-shadow: 0 22px 64px #03153752, 0 0 0 1px var(--rim);
+  }
+  .desktop-shell .desktop-window .window-titlebar {
+    background: linear-gradient(var(--oh-panel), var(--oh-bg));
+    padding-inline: 9px;
+    gap: 2px;
+  }
+  .desktop-shell .window-actions { display: contents; }
+  .desktop-shell .window-title { flex: 1; margin-inline: 6px; }
+  .desktop-shell .window-action {
+    &.close { --light: #ff6058; order: -3; }
+    &.minimize { --light: #ffbd44; order: -2; }
+    &.zoom { --light: #2acb52; order: -1; }
+    &:is(.close, .minimize, .zoom) {
+      width: 24px;
+      min-width: 0;
+      min-height: 0;
+      height: 32px;
+      color: #18202d;
+      background: radial-gradient(circle, var(--light) 6px, #0002 6.5px, transparent 7px);
+    }
+    &:is(.close, .minimize, .zoom) svg { width: 11px; height: 11px; opacity: 0; }
+    &:is(.close, .minimize, .zoom):is(:hover, :focus-visible) svg { opacity: 1; }
+  }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  [data-skin="liquid"] .app-shell:not(.reduce-motion) .phone-dock > button:hover {
+    transform: translateY(-4px) scale(1.06);
+  }
+}
+@media (pointer: coarse) {
+  [data-skin="liquid"] .desktop-shell .window-action:is(.zoom, .close, .minimize) {
+    width: 32px;
+    height: 40px;
+    background: radial-gradient(circle, var(--light) 9px, #0002 9.5px, transparent 10px);
+  }
+  [data-skin="liquid"] .desktop-shell .window-action:is(.zoom, .close, .minimize) svg {
+    opacity: 1;
+  }
+  [data-skin="liquid"] .settings-row .segments button { min-height: 44px; }
+}
+@media (max-width: 719px) {
+  [data-skin="liquid"] .running-picker {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  [data-skin="liquid"] .running-item {
+    flex-direction: column;
+    background: var(--oh-panel);
+    padding: 12px;
+    font-size: 13px;
+  }
+  [data-skin="liquid"] .running-item span { max-width: 100%; }
+  [data-skin="liquid"] .running-item small { margin-left: 0; }
+  [data-skin="liquid"] {
+    .dock-instance { display: none; }
+    .phone-dock { gap: clamp(4px, 2vw, 10px); padding-inline: 8px; }
+    .drawer-trigger, .dock-shortcut { width: clamp(40px, 12vw, 46px); height: clamp(40px, 12vw, 46px); }
+    .phone-dock-item { padding-inline: 6px; gap: 3px; }
+  }
+}
+@media (min-width: 540px) and (max-height: 500px) and (orientation: landscape) {
+  [data-skin="liquid"] .mobile-shell {
+    --phone-dock-clearance: calc(54px + env(safe-area-inset-bottom, 0px));
+    .phone-dock { padding: 0; border: none; background: none; box-shadow: none; backdrop-filter: none; }
+    .dock-shortcut { display: none; }
+    .phone-clock-meta { font-size: 12px; }
+    .phone-clock-time { font-size: min(50px, 30cqw, 26cqh); }
+    .phone-dock-item { background: var(--glass); }
+  }
+}

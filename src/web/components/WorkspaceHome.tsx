@@ -101,7 +101,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
   const firstPageSize = side ? (columns - 2) * rows : columns * (rows - 2);
   const pageCount = 1 + Math.ceil(Math.max(0, apps.length - firstPageSize) / pageSize);
   const currentPage = Math.min(page, pageCount - 1);
-  const swipe = useRef<{ x: number; y: number; atBottom: boolean } | null>(null);
+  const swipe = useRef<{ x: number; y: number; atTop: boolean; atBottom: boolean } | null>(null);
   const longPressTimer = useRef<number | null>(null);
 
   const scrollToPage = useCallback((index: number, behavior: ScrollBehavior = "auto") => {
@@ -424,6 +424,7 @@ export const WorkspaceHome = memo(function WorkspaceHome({
         swipe.current = !searchFocused && event.touches.length === 1 ? {
           x: touch.clientX,
           y: touch.clientY,
+          atTop: el.scrollTop <= 0,
           atBottom: el.scrollTop + el.clientHeight >= el.scrollHeight - 1,
         } : null;
       }}
@@ -439,9 +440,9 @@ export const WorkspaceHome = memo(function WorkspaceHome({
         if (!start) return;
         const dx = start.x - event.changedTouches[0].clientX;
         const dy = start.y - event.changedTouches[0].clientY;
-        if (!editMode && start.atBottom && dy > Math.max(72, Math.abs(dx))) {
-          onOpen("apps");
-        }
+        if (editMode || Math.abs(dy) <= Math.max(72, Math.abs(dx))) return;
+        if (start.atBottom && dy > 0) onOpen("apps");
+        if (start.atTop && dy < 0 && index === 0) searchInputRef.current?.focus();
       }}
       onTouchCancel={() => { swipe.current = null; }}
       onClick={(event) => {

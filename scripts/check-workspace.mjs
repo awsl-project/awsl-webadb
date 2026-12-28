@@ -4,6 +4,7 @@ import { chromium } from "playwright-core";
 export async function checkWorkspace(url) {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
+    await checkAppearance(browser, url);
     await checkHyperConnect(browser, url);
     for (const [width, height] of [[1360, 850], [390, 844], [320, 590], [812, 375]]) {
       const page = await browser.newPage({
@@ -92,10 +93,10 @@ export async function checkWorkspace(url) {
         await page.reload();
         await tiles.nth(15).waitFor();
       }
-      const trigger = page.locator(".phone-dock button");
+      const trigger = page.locator(".phone-dock .drawer-trigger");
       assert.equal(await trigger.count(), 1);
       assert.equal(await trigger.innerText(), "");
-      assert.equal(await trigger.evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
+      assert.equal(await page.locator(".dock-shortcut:visible").count(), width === 812 ? 0 : 4);
       if (width === 812) {
         for (const size of [{ width: 568, height: 320 }, { width, height }]) {
           await page.setViewportSize(size);
@@ -316,6 +317,7 @@ export async function checkWorkspace(url) {
             response.url().includes("/api/app-sessions/scroll/screenshot?") && response.status() === 204);
         assert.deepEqual(frames.slice(0, 5), ["0", "a", "b", "0", "a"],
           "Render the tile strip, then request a full frame after an invalid tile");
+        await checkLiveThemeSwitch(page, canvas);
         await click("等比最大化Beta");
         await page.waitForFunction(() => {
           const canvas = document.querySelector(".maximized canvas.live");
@@ -378,6 +380,11 @@ export async function checkWorkspace(url) {
           req.postDataJSON().nativeKeyboard === true);
         await page.getByRole("menuitemradio", { name: "手机软键盘" }).click();
         await phoneKeyboard;
+        await page.setViewportSize({ width, height: 480 });
+        const wideDock = page.locator(".desktop-shell .phone-dock");
+        assert.equal(await wideDock.locator(".dock-shortcut:visible").count(), 5);
+        const bounds = await wideDock.boundingBox();
+        assert(Math.abs(bounds.x * 2 + bounds.width - width) < 2, "Keep the desktop dock centered");
       }
       assert.deepEqual(errors, []);
       await page.close();
@@ -386,6 +393,69 @@ export async function checkWorkspace(url) {
   } finally {
     await browser.close();
   }
+}
+
+async function checkLiveThemeSwitch(page, surface) {
+  const original = await surface.elementHandle();
+  await page.getByRole("button", { name: "快捷打开WebADB 设置" }).click();
+  for (const name of ["One Half", "Liquid"]) {
+    await page.getByRole("radio", { name, exact: true }).click();
+    assert(await original.evaluate(el => el.isConnected), "Changing style should retain the projection");
+  }
+  await page.getByRole("button", { name: "关闭WebADB 设置" }).click();
+  await page.locator(".desk-panel").waitFor({ state: "hidden" });
+}
+
+async function checkAppearance(browser, url) {
+  const page = await browser.newPage({
+    viewport: { width: 820, height: 1180 }, hasTouch: true, colorScheme: "dark", serviceWorkers: "block",
+  });
+  page.setDefaultTimeout(6000);
+  await page.addInitScript(() => {
+    const key = "webadb.desktop-settings.v1";
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
+      wallpaper: "ocean", theme: "light", iconSize: "compact", reduceMotion: true,
+    }));
+  });
+  const click = name => page.getByRole("button", { name, exact: true }).click();
+  const choose = name => page.getByRole("radio", { name, exact: true }).click();
+  await page.goto(url);
+  await page.locator('html[data-skin="liquid"] .desktop-shell.reduce-motion[data-theme="light"][data-wallpaper="ocean"][data-icon-size="compact"]').waitFor();
+  await click("快捷打开WebADB 设置");
+  await page.locator(".desk-panel:not(.phone-sheet-mobile)").waitFor();
+  await choose("潮汐");
+  await choose("自动");
+  await choose("One Half");
+  await click("关闭WebADB 设置");
+  await page.reload();
+  await page.locator('html[data-skin="one-half"] .app-shell[data-theme="dark"][data-wallpaper="tide"]').waitFor();
+  assert.equal(await page.locator(".phone-dock button").count(), 1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await click("打开WebADB 设置");
+  await page.locator(".phone-sheet-mobile").waitFor();
+  await choose("Liquid");
+  await click("关闭WebADB 设置");
+  await page.reload();
+  await page.locator('html[data-skin="liquid"] .mobile-shell .dock-shortcut').first().waitFor();
+  await click("快捷打开手机镜像");
+  await page.locator(".desktop-window:visible").waitFor();
+  await click("最小化手机镜像");
+  await page.setViewportSize({ width: 320, height: 590 });
+  assert(await page.locator(".phone-dock").evaluate(el =>
+    [...el.querySelectorAll("button")].every(button => {
+      const bounds = button.getBoundingClientRect();
+      return bounds.left >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight;
+    })));
+  await click("运行中的应用，1 个");
+  await page.locator(".running-item").first().click();
+  await page.setViewportSize({ width: 932, height: 430 });
+  await page.locator(".mobile-shell .desktop-window:visible").waitFor();
+  await page.waitForFunction(() => document.querySelector(".desktop-window").offsetWidth === innerWidth);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.locator(".desktop-shell .desktop-window:visible").waitFor();
+  await click("关闭手机镜像窗口");
+  await page.close();
+  console.log("Liquid / One Half preferences, touch layouts and task switching passed");
 }
 
 async function checkHyperConnect(browser, url) {
@@ -472,6 +542,7 @@ async function checkHyperConnect(browser, url) {
   const adbTools = '[data-tool="files"], [data-tool="controls"], [data-tool="phone"], [data-tool="camera"]';
   const home = page.locator(".phone-home");
   assert.equal(await home.locator(adbTools).count(), 0);
+  assert.equal(await page.locator(".phone-dock").locator(adbTools).count(), 0);
   await click("设备状态与快捷控制");
   assert.equal(await page.locator(".phone-quick-toggles").count(), 0);
   await page.getByRole("button", { name: "调试信息", pressed: false }).waitFor();
@@ -491,6 +562,7 @@ async function checkHyperConnect(browser, url) {
   await keyframe;
   const win = page.locator(".desktop-window:visible");
   await win.waitFor();
+  await checkLiveThemeSwitch(page, win.locator("video"));
   assert.equal(await win.getByText(/请在手机上解锁/).count(), 0);
   assert.equal(await win.evaluate(el => getComputedStyle(el).resize), "none");
   assert.equal(await win.locator(".cursor-nwse-resize > span").count(), 0);
