@@ -76,5 +76,4 @@
 @container stream (max-height: 220px) or (max-width: 150px) {
   .stream-state .stream-art { display: none; }
 }
-.hyperconnect-display .stream-state { pointer-events: none; }
-.hyperconnect-display .stream-state button { pointer-events: auto; }
+.hyperconnect-display .stream-state:has([role="status"]) { pointer-events: none; }

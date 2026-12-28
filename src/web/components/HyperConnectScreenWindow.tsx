@@ -450,7 +450,7 @@ export function HyperConnectScreenWindow({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (textOpen) return;
+    if (textOpen || playbackFailed || event.target instanceof HTMLButtonElement) return;
     const code = ANDROID_KEYS[event.code];
     if (!code) return;
     event.preventDefault();
@@ -464,7 +464,7 @@ export function HyperConnectScreenWindow({
   };
 
   const handleKeyUp = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (textOpen) return;
+    if (textOpen || playbackFailed || event.target instanceof HTMLButtonElement) return;
     const code = ANDROID_KEYS[event.code];
     if (!code) return;
     event.preventDefault();
