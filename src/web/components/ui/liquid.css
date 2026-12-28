@@ -149,7 +149,9 @@
     border-radius: 14px;
   }
   .segments button { border-radius: 11px; background: transparent; }
-  .settings-row .segments button { min-height: 36px; }
+  @media (pointer: fine) {
+    .settings-row .segments button { min-height: 36px; }
+  }
   .segments button[data-state="checked"] {
     background: var(--oh-panel);
     color: var(--oh-accent-text);

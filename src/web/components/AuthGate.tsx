@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { readAppearance, readStoredPreferences } from "../lib/appearance";
 import { LakeWallpaper } from "./LakeWallpaper";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 import { Loading } from "./ui/loading";
@@ -45,6 +46,24 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [confirmTotpCode, setConfirmTotpCode] = useState("");
   const [passkeyName, setPasskeyName] = useState("");
   const [notice, setNotice] = useState("");
+
+  const showConsole = authSupported === false || status?.authenticated === true;
+  useLayoutEffect(() => {
+    if (showConsole) return;
+    const { skin, theme } = readAppearance(readStoredPreferences());
+    const root = document.documentElement;
+    root.dataset.skin = skin;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const applyTheme = () => {
+      const resolved = theme === "system" ? (media.matches ? "dark" : "light") : theme;
+      root.dataset.theme = resolved;
+      root.style.colorScheme = resolved;
+    };
+    applyTheme();
+    if (theme !== "system") return;
+    media.addEventListener("change", applyTheme);
+    return () => media.removeEventListener("change", applyTheme);
+  }, [showConsole]);
 
   const fetchStatus = useCallback(async () => {
     setStatusError("");

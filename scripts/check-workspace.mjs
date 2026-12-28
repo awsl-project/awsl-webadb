@@ -440,11 +440,21 @@ async function checkAppearance(browser, url) {
   }));
   await page.goto(url);
   await page.locator('html[data-skin="liquid"][data-theme="light"] .console-form').waitFor();
+  await page.evaluate(() => {
+    const key = "webadb.desktop-settings.v1";
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), theme: "system" }));
+  });
+  await page.reload();
+  await page.locator('html[data-theme="dark"] .console-form').waitFor();
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.locator('html[data-theme="light"] .console-form').waitFor();
   await page.unroute("**/auth/status");
   await page.reload();
   await page.locator('html[data-skin="liquid"] .desktop-shell.reduce-motion[data-theme="light"][data-wallpaper="ocean"][data-icon-size="compact"]').waitFor();
   await click("快捷打开WebADB 设置");
   await page.locator(".desk-panel:not(.phone-sheet-mobile)").waitFor();
+  assert(await page.getByRole("radio", { name: "Liquid" }).evaluate(el => el.getBoundingClientRect().height >= 44));
+  await page.emulateMedia({ colorScheme: "dark" });
   await choose("潮汐");
   await choose("自动");
   await choose("One Half");
