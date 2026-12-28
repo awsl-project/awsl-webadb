@@ -380,6 +380,11 @@ export async function checkWorkspace(url) {
           req.postDataJSON().nativeKeyboard === true);
         await page.getByRole("menuitemradio", { name: "手机软键盘" }).click();
         await phoneKeyboard;
+        await page.setViewportSize({ width, height: 480 });
+        const wideDock = page.locator(".desktop-shell .phone-dock");
+        assert.equal(await wideDock.locator(".dock-shortcut:visible").count(), 5);
+        const bounds = await wideDock.boundingBox();
+        assert(Math.abs(bounds.x * 2 + bounds.width - width) < 2, "Keep the desktop dock centered");
       }
       assert.deepEqual(errors, []);
       await page.close();

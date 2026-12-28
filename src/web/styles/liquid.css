@@ -189,8 +189,8 @@
   }
 }
 @media (min-width: 540px) and (max-height: 500px) and (orientation: landscape) {
-  :root[data-skin="liquid"] { --phone-dock-clearance: calc(54px + env(safe-area-inset-bottom, 0px)); }
-  [data-skin="liquid"] {
+  [data-skin="liquid"] .mobile-shell {
+    --phone-dock-clearance: calc(54px + env(safe-area-inset-bottom, 0px));
     .phone-dock { padding: 0; border: none; background: none; box-shadow: none; backdrop-filter: none; }
     .dock-shortcut { display: none; }
     .phone-clock-meta { font-size: 12px; }
