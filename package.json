@@ -79,7 +79,7 @@
     "file-type": "21.3.4",
     "filelist": "2.0.2",
     "glob": "14.0.6",
-    "minimatch": "11.0.10",
+    "minimatch": "11.0.25",
     "qs": "6.17.1",
     "serialize-javascript": "7.1.4",
     "shell-quote": "1.12.0",
