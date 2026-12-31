@@ -1,3 +1,8 @@
+# v0.9.2
+
+- macOS 改用 Apple Cross 构建和校验，跳过 Xcode 和 SDK 下载。Apple Silicon 版保留 Bun AOT 编译及启动检查，Intel 版继续交叉打包。
+- 更新 WebSocket 依赖 ws 和构建依赖 glob、minimatch，修复依赖审计告警。
+
 # v0.9.1
 
 - 内置应用、ADB 和 Hyper Connect 窗口共用标题栏和操作按钮，镜像启动和失败重试界面跟随桌面风格。
