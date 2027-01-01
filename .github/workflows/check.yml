@@ -111,7 +111,9 @@ jobs:
           - runner: ubuntu-24.04-arm
             platform: linux-arm64
           - runner: ubuntu-24.04-arm
-            platform: macos
+            platform: macos-amd64
+          - runner: ubuntu-24.04-arm
+            platform: macos-arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
@@ -127,16 +129,11 @@ jobs:
         with:
           name: frontend
           path: dist
-      - name: Package macOS Intel
-        if: matrix.platform == 'macos'
+      - name: Build and verify ${{ matrix.platform }}
+        if: startsWith(matrix.platform, 'macos-')
         uses: ./.github/actions/build-macos
         with:
-          platform: macos-amd64
-      - name: Build macOS ARM64 with iDroid AOT
-        if: matrix.platform == 'macos'
-        uses: ./.github/actions/build-macos
-        with:
-          platform: macos-arm64
+          platform: ${{ matrix.platform }}
       - name: Build and verify AOT binary
         if: startsWith(matrix.platform, 'linux-')
         env:
@@ -149,9 +146,7 @@ jobs:
         if: inputs.tag
         with:
           name: binaries-${{ matrix.platform }}
-          path: |
-            bin/awsl-webadb-${{ matrix.platform == 'macos' && 'macos-*' || matrix.platform }}
-            !bin/*.map*
+          path: bin/awsl-webadb-${{ matrix.platform }}
           if-no-files-found: error
 
   hyperconnect-bridge:

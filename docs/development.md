@@ -167,8 +167,8 @@ Git 节点要求工作区无已修改的跟踪文件，并且上游可快进。�
 
 ## 发布与 Homebrew
 
-1. [Check](../.github/workflows/check.yml) 对主分支和 PR 运行回归。类型检查与依赖审计、普通测试、AOT 测试、前端与 Android 辅助程序构建、Rust 桥接并行运行。网页通过 PWA 检查后，Linux 两种架构与 macOS 并行构建。Linux amd64 还运行浏览器回归。主分支保护检查 `check` 汇总各项结果。
-2. [Build and Release](../.github/workflows/ci-docker-build.yml) 验证标签与 `package.json` 中的版本严格匹配，形式为 `vX.Y.Z`。发布复用同一套检查，同时构建两种架构的 Docker 桥接程序。每个 Linux 程序在原生运行器上编译并执行冒烟测试。[macOS 构建](../.github/actions/build-macos/action.yml)在 Ubuntu ARM64 上由 Apple Cross 执行构建命令并验证两份 Mach-O 的架构与动态链接。Intel 版使用 Bun 交叉打包。[Apple Silicon 版](../.github/actions/build-macos/arm64.sh)借助 owngoal 的启动脚本准备 iDroid，在 Darwin 内执行 Bun AOT 编译并运行 `--version` 和 `--help`，最后校验签名结构。两种构建均跳过 Xcode 和 SDK 下载。升级时使用正式版标签，并同步更新 Apple Cross 构建与校验步骤。发布内容包括四份程序、`SHA256SUMS`、`awsl-webadb.rb`，以及带版本和 `latest` 标签的双架构 Linux 镜像。
+1. [Check](../.github/workflows/check.yml) 对主分支和 PR 运行回归。类型检查与依赖审计、普通测试、AOT 测试、前端与 Android 辅助程序构建、Rust 桥接并行运行。网页通过 PWA 检查后，Linux 和 macOS 的 amd64、arm64 分成四个并行任务，每个任务独立校验，发版时按架构上传单个程序。Linux amd64 还运行浏览器回归。主分支保护检查 `check` 汇总各项结果。
+2. [Build and Release](../.github/workflows/ci-docker-build.yml) 验证标签与 `package.json` 中的版本严格匹配，形式为 `vX.Y.Z`。发布复用同一套检查，同时构建两种架构的 Docker 桥接程序。每个 Linux 程序在原生运行器上编译并执行冒烟测试。[macOS 构建](../.github/actions/build-macos/action.yml)在 Ubuntu ARM64 上由 Apple Cross 执行构建命令并验证两份 Mach-O 的架构与动态链接。Intel 版使用 Bun 交叉打包。[Apple Silicon 版](../.github/actions/build-macos/arm64.sh)借助 owngoal 的启动脚本准备 iDroid，在 Darwin 内执行 Bun AOT 编译并运行 `--version` 和 `--help`，最后校验签名结构。两个 macOS 任务均跳过 Xcode 和 SDK 下载，按运行器架构共享 Apple Cross 的 Rust 校验程序缓存。ARM64 额外缓存 iDroid 内核、固件工具和启动脚本。冷启动时下载固件与编译工具并行，每次构建都重新解包 macOS，系统文件和项目代码不写入这些缓存。升级时使用正式版标签，并同步更新 Apple Cross 构建与校验步骤。发布内容包括四份程序、`SHA256SUMS`、`awsl-webadb.rb`，以及带版本和 `latest` 标签的双架构 Linux 镜像。
 3. [Update Homebrew Formula](../.github/workflows/update-homebrew.yml) 按四份程序的校验值生成 [Formula](../Formula/awsl-webadb.rb)。有变化时创建或复用 PR，主动触发检查并回写结果，通过后为指定提交启用自动 Squash 合并。只有配方变更时，主检查会重建配方、逐字节比对并检查 Ruby 语法。配方合并本身不会再次触发版本发布。
 
 本地复核时在仓库根目录运行以下命令。将 `SHA256SUMS` 放在当前目录，使用与当前版本匹配的发布文件。输出到临时文件，避免覆盖工作区配方。
