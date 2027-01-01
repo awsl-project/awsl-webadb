@@ -7,6 +7,12 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Cache iDroid runtime tools
+      if: inputs.platform == 'macos-arm64'
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/idroid-tools
+        key: idroid-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/build-macos/arm64.sh') }}
     - name: Compile and run the Apple Silicon CLI in iDroid
       if: inputs.platform == 'macos-arm64'
       uses: ShintoKosei/apple-cross-action@v2.1.0
@@ -22,7 +28,14 @@ runs:
           mkdir -p bin
           bun build --compile --minify --format=esm --asset ./dist src/cli/index.ts \
             --target=bun-darwin-x64-baseline --outfile bin/awsl-webadb-macos-amd64
+    - name: Cache Apple Cross verifier
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/apple-cross/apple-cross-core/*/*/apple-cross-core
+        key: apple-cross-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/actions/build-macos/action.yml') }}
     - uses: ShintoKosei/apple-cross-action/actions/verify@v2.1.0
+      env:
+        APPLE_CROSS_TOOL_CACHE: ${{ runner.temp }}/apple-cross
       with:
         path: bin/awsl-webadb-${{ inputs.platform }}
         arches: ${{ inputs.platform == 'macos-arm64' && 'arm64' || 'x86_64' }}
